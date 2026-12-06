@@ -9,6 +9,9 @@ concurrency:
   group: android-debug-apk-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   build-debug-apk:
     name: Build arm64-v8a Debug APK
@@ -81,10 +84,106 @@ jobs:
         run: |
           ./gradlew :app:assembleDebug --stacktrace
 
-      - name: Upload Debug APK artifact
+      - name: Re-align, sign (V1+V2+V3) & verify APK integrity
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS="$SDK_ROOT/build-tools/37.0.0"
+          RAW_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          ALIGNED_APK="android/app/build/outputs/apk/debug/app-debug-aligned.apk"
+          FINAL_APK="android/app/build/outputs/apk/debug/G68-debug.apk"
+
+          test -f "$RAW_APK"
+
+          # Strip any pre-existing JAR signature entries before rewriting & re-signing cleanly
+          cp -f "$RAW_APK" "$ALIGNED_APK.tmp"
+          zip -d "$ALIGNED_APK.tmp" 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/MANIFEST.MF' >/dev/null 2>&1 || true
+
+          # Rewrite ZIP central directory cleanly with standard 4-byte + 16 KB .so page alignment
+          "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$ALIGNED_APK.tmp" "$ALIGNED_APK"
+          rm -f "$ALIGNED_APK.tmp"
+
+          # Reuse Android debug keystore or create a clean standard RSA debug keystore
+          KEYSTORE="${HOME}/.android/debug.keystore"
+          if [ ! -f "$KEYSTORE" ]; then
+            mkdir -p "$(dirname "$KEYSTORE")"
+            keytool -genkeypair -v \
+              -keystore "$KEYSTORE" \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          # Sign cleanly with V1 + V2 + V3 schemes for universal Android & installer compatibility
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$KEYSTORE" \
+            --ks-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --key-pass pass:android \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --min-sdk-version 28 \
+            --out "$FINAL_APK" \
+            "$ALIGNED_APK"
+
+          cp -f "$FINAL_APK" "$RAW_APK"
+          rm -f "$ALIGNED_APK" "${FINAL_APK}.idsig"
+
+          echo "=== 1. ZIP CRC & structure check ==="
+          unzip -t "$FINAL_APK" >/dev/null
+          echo "unzip -t passed"
+
+          echo "=== 2. 16 KB page alignment check ==="
+          "$BUILD_TOOLS/zipalign" -c -P 16 4 "$FINAL_APK"
+          echo "zipalign -c -P 16 4 passed"
+
+          echo "=== 3. APK signature verification ==="
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs --min-sdk-version 28 "$FINAL_APK"
+
+          echo "=== 4. Manifest & native ABI badging ==="
+          "$BUILD_TOOLS/aapt2" dump badging "$FINAL_APK" | head -n 40
+
+          echo "=== 5. Verify native libs, shaders & assets inside APK ==="
+          unzip -l "$FINAL_APK" | grep -E 'libg68_android\.so|libc\+\+_shared\.so|\.spv|rifle\.glb|\.wav'
+
+          echo "=== 6. Final APK size & SHA-256 ==="
+          ls -lh "$FINAL_APK"
+          sha256sum "$FINAL_APK"
+
+      - name: Upload Debug APK artifact (uncompressed)
         uses: actions/upload-artifact@v4
         with:
           name: g68-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/G68-debug.apk
+          compression-level: 0
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish direct-download APK to GitHub Releases
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="latest-debug"
+          APK="android/app/build/outputs/apk/debug/G68-debug.apk"
+          SHA="$(sha256sum "$APK" | awk '{print $1}')"
+          NOTES="$(printf 'Automated arm64-v8a Debug APK build for commit %s.\n\nDownload **G68-debug.apk** directly from Assets below (no ZIP extraction required).\nSHA-256: `%s`' "${GITHUB_SHA}" "${SHA}")"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "G68 Latest Debug APK" --notes "$NOTES" --prerelease
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --title "G68 Latest Debug APK" \
+              --notes "$NOTES" \
+              --prerelease \
+              --target "${GITHUB_SHA}"
+          fi
+

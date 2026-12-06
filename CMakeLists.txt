@@ -209,8 +209,11 @@ if(G68_ANDROID_APP)
     )
 
     target_compile_options(g68_android PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
-    # Export ANativeActivity / GameActivity entry symbols cleanly
-    target_link_options(g68_android PRIVATE -u Java_com_google_androidgamesdk_GameActivity_initializeNativeCode)
+    # Export ANativeActivity / GameActivity entry symbols cleanly and enforce 16 KB ELF page alignment
+    target_link_options(g68_android PRIVATE
+        -u Java_com_google_androidgamesdk_GameActivity_initializeNativeCode
+        -Wl,-z,max-page-size=16384
+    )
 else()
     find_package(glfw3 3.3 REQUIRED)
 
