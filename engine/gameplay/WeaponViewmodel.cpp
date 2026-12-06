@@ -125,8 +125,6 @@ void WeaponViewmodel::refillAllAmmo() noexcept {
     m_state = WeaponState::Ready;
     m_reloadTimer = 0.0f;
     m_swapTimer = 0.0f;
-    m_inspectTimer = 0.0f;
-    m_inspectSample = MastercraftInspectSample{};
 }
 
 void WeaponViewmodel::requestSwap(u32 targetSlot) noexcept {
@@ -139,7 +137,6 @@ void WeaponViewmodel::requestSwap(u32 targetSlot) noexcept {
     if (isSwapping() && targetSlot == m_pendingSlot) {
         return;
     }
-    cancelInspect();
     m_pendingSlot = targetSlot;
     m_state = WeaponState::SwappingOut;
     m_swapTimer = 0.0f;
@@ -147,37 +144,11 @@ void WeaponViewmodel::requestSwap(u32 targetSlot) noexcept {
     m_weaponSwapTriggered = true;
 }
 
-void WeaponViewmodel::requestInspect() noexcept {
-    if (isReloading() || isSwapping()) {
-        return;
-    }
-    if (isInspecting() && m_inspectTimer < 0.35f) {
-        return;
-    }
-    m_state = WeaponState::Inspecting;
-    m_inspectTimer = 0.0f;
-    m_inspectSample = MastercraftInspectSample{};
-    m_cueInspectBreathPlayed = false;
-    m_cueInspectLockPlayed = false;
-    m_inspectStartTriggered = true;
-    m_posSpring.impulse({-0.08f, 0.22f, -0.06f});
-    m_rotSpring.impulse({0.26f, 0.34f, -0.32f});
-}
-
-void WeaponViewmodel::cancelInspect() noexcept {
-    if (m_state == WeaponState::Inspecting) {
-        m_state = WeaponState::Ready;
-        m_inspectTimer = 0.0f;
-        m_inspectSample = MastercraftInspectSample{};
-    }
-}
-
 void WeaponViewmodel::beginReload(bool emptyReload) noexcept {
     auto& cur = m_slots[m_activeSlot];
     if (cur.reserveAmmo == 0 || cur.magAmmo >= cur.spec.magCapacity || isReloading() || isSwapping()) {
         return;
     }
-    cancelInspect();
     m_state = emptyReload ? WeaponState::ReloadEmpty : WeaponState::ReloadTactical;
     m_reloadTimer = 0.0f;
     m_reloadDuration = emptyReload ? cur.spec.reloadEmptySec : cur.spec.reloadTacticalSec;
@@ -188,16 +159,12 @@ void WeaponViewmodel::beginReload(bool emptyReload) noexcept {
 
 void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps) noexcept {
     dt = std::clamp(dt, 0.0001f, 0.05f);
-    m_animTime += dt;
     m_firedThisFrame = false;
     m_dryFireTriggered = false;
     m_reloadMagOutTriggered = false;
     m_reloadMagInTriggered = false;
     m_reloadBoltTriggered = false;
     m_weaponSwapTriggered = false;
-    m_inspectStartTriggered = false;
-    m_inspectBreathTriggered = false;
-    m_inspectLockTriggered = false;
 
     m_shootBlur = std::max(0.0f, m_shootBlur - dt * 11.0f);
     m_muzzleFlash = std::max(0.0f, m_muzzleFlash - dt * 24.0f);
@@ -279,48 +246,14 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         }
     }
 
-    // Mastercraft weapon inspect request (immediately interruptible by combat actions)
-    if (input.inspectPressed && !isReloading() && !isSwapping() && !fps.isSprinting()) {
-        requestInspect();
-    }
-    if (isInspecting() && (input.fireHeld || input.fireJustPressed || input.adsHeld ||
-                           input.reloadPressed || fps.isSprinting())) {
-        cancelInspect();
-    }
-
-    // Advance Ice Drake Mastercraft Inspection timeline + synchronized cryo breath / lock cues
-    if (isInspecting()) {
-        m_inspectTimer += dt;
-        const f32 p = inspectProgress();
-        m_inspectSample = evaluateMastercraftInspect(p, m_animTime);
-
-        if (!m_cueInspectBreathPlayed && p >= 0.42f) {
-            m_cueInspectBreathPlayed = true;
-            m_inspectBreathTriggered = true;
-            m_posSpring.impulse({0.04f, 0.14f, 0.12f});
-            m_rotSpring.impulse({0.18f, -0.26f, 0.22f});
-        }
-        if (!m_cueInspectLockPlayed && p >= 0.74f) {
-            m_cueInspectLockPlayed = true;
-            m_inspectLockTriggered = true;
-            m_posSpring.impulse({0.0f, -0.22f, 0.08f});
-            m_rotSpring.impulse({-0.28f, 0.10f, -0.18f});
-        }
-        if (m_inspectTimer >= kInspectDurationSec) {
-            cancelInspect();
-        }
-    } else {
-        m_inspectSample = MastercraftInspectSample{};
-    }
-
     // ADS, tactical sprint, and slide pose blends
-    const f32 targetAds = (input.adsHeld && !isReloading() && !isSwapping() && !isInspecting() && !fps.isSprinting()) ? 1.0f : 0.0f;
+    const f32 targetAds = (input.adsHeld && !isReloading() && !isSwapping() && !fps.isSprinting()) ? 1.0f : 0.0f;
     m_adsBlend = glm::mix(m_adsBlend, targetAds, 1.0f - std::exp(-16.0f * dt));
 
-    const f32 targetSprint = (fps.isSprinting() && !isReloading() && !isSwapping() && !isInspecting()) ? 1.0f : 0.0f;
+    const f32 targetSprint = (fps.isSprinting() && !isReloading() && !isSwapping()) ? 1.0f : 0.0f;
     m_sprintBlend = glm::mix(m_sprintBlend, targetSprint, 1.0f - std::exp(-12.0f * dt));
 
-    const f32 targetSlide = (fps.isSliding() && !input.adsHeld && !isReloading() && !isSwapping() && !isInspecting()) ? 1.0f : 0.0f;
+    const f32 targetSlide = (fps.isSliding() && !input.adsHeld && !isReloading() && !isSwapping()) ? 1.0f : 0.0f;
     m_slideBlend = glm::mix(m_slideBlend, targetSlide, 1.0f - std::exp(-12.0f * dt));
 
     // Look inertia sway + Figure-8 movement bob
@@ -337,7 +270,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
 
     // Full-auto firing + weapon-specific spring recoil & bloom
     m_fireCooldown = std::max(0.0f, m_fireCooldown - dt);
-    if (!isReloading() && !isSwapping() && !isInspecting()) {
+    if (!isReloading() && !isSwapping()) {
         if ((input.fireHeld || input.fireJustPressed) && m_fireCooldown <= 0.0f) {
             if (cur.magAmmo > 0) {
                 --cur.magAmmo;
@@ -388,19 +321,6 @@ f32 WeaponViewmodel::reloadProgress() const noexcept {
     return std::clamp(m_reloadTimer / m_reloadDuration, 0.0f, 1.0f);
 }
 
-f32 WeaponViewmodel::inspectProgress() const noexcept {
-    if (!isInspecting() || kInspectDurationSec <= 1e-4f) {
-        return 0.0f;
-    }
-    return std::clamp(m_inspectTimer / kInspectDurationSec, 0.0f, 1.0f);
-}
-
-f32 WeaponViewmodel::mastercraftGlowIntensity() const noexcept {
-    const f32 idleBreath = 0.18f + 0.07f * (0.5f + 0.5f * std::sin(m_animTime * 2.4f));
-    const f32 fireSurge = m_muzzleFlash * 0.55f;
-    return std::clamp(std::max({idleBreath, fireSurge, m_inspectSample.glowPulse}), 0.0f, 1.0f);
-}
-
 glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noexcept {
     const WeaponSpec& spec = m_slots[m_activeSlot].spec;
     const glm::mat4 camWorld = glm::inverse(fps.viewMatrix());
@@ -436,14 +356,6 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
         rollRad += glm::radians(28.0f) * tiltEnvelope - glm::radians(10.0f) * boltRack;
         pitchRad += glm::radians(16.0f) * tiltEnvelope + glm::radians(6.0f) * slamBump;
         yawRad += glm::radians(18.0f) * tiltEnvelope;
-    }
-
-    // Stylish "Ice Drake" Mastercraft Inspection showcase pose
-    if (isInspecting()) {
-        localPos += glm::vec3(m_inspectSample.rootPosX, m_inspectSample.rootPosY, m_inspectSample.rootPosZ);
-        yawRad += m_inspectSample.rootYawRad;
-        pitchRad += m_inspectSample.rootPitchRad;
-        rollRad += m_inspectSample.rootRollRad;
     }
 
     glm::mat4 root = camWorld;
@@ -515,50 +427,6 @@ glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcep
             offset = glm::mix(toMag, glm::vec3(0.0f), u);
         }
         m = glm::translate(m, offset);
-    } else if (role == WeaponPartRole::LeftHand && isInspecting()) {
-        // Support hand steps back cleanly so the unfolding dragon wings & floating cryo core are unobstructed
-        const f32 rel = m_inspectSample.leftHandRelease;
-        m = glm::translate(m, glm::vec3(-0.055f * rel, -0.14f * rel, 0.095f * rel));
-        m = glm::rotate(m, glm::radians(-18.0f * rel), {0.0f, 0.0f, 1.0f});
-    } else if (role == WeaponPartRole::MastercraftWingLeft || role == WeaponPartRole::MastercraftWingRight) {
-        const f32 sx = (role == WeaponPartRole::MastercraftWingLeft) ? -1.0f : 1.0f;
-        const f32 sc = (m_activeSlot == 0u) ? 1.0f : 0.78f;
-        const glm::vec3 hinge(sx * 0.033f, spec.opticMountLocalPos.y - 0.024f, spec.opticMountLocalPos.z - 0.055f * sc);
-
-        const f32 idleBreath = std::sin(m_animTime * 2.2f) * glm::radians(1.6f);
-        const f32 fireKick = m_muzzleFlash * glm::radians(13.0f);
-        const f32 unfold = m_inspectSample.wingUnfold;
-
-        const f32 spreadYaw = sx * (glm::radians(58.0f) * unfold + fireKick + idleBreath);
-        const f32 liftRoll = -sx * (glm::radians(26.0f) * unfold + m_inspectSample.wingFlapRad + fireKick * 0.5f);
-        const f32 sweepPitch = glm::radians(14.0f) * unfold;
-
-        m = glm::translate(m, hinge);
-        m = glm::rotate(m, spreadYaw, {0.0f, 1.0f, 0.0f});
-        m = glm::rotate(m, liftRoll, {0.0f, 0.0f, 1.0f});
-        m = glm::rotate(m, sweepPitch, {1.0f, 0.0f, 0.0f});
-        m = glm::translate(m, -hinge);
-    } else if (role == WeaponPartRole::MastercraftSpine) {
-        const f32 lift = 0.013f * m_inspectSample.spineFlare + 0.004f * m_muzzleFlash;
-        m = glm::translate(m, {0.0f, lift, 0.0f});
-    } else if (role == WeaponPartRole::MastercraftCore) {
-        const f32 sc = (m_activeSlot == 0u) ? 1.0f : 0.78f;
-        const glm::vec3 corePivot(0.0f, spec.opticMountLocalPos.y - 0.002f, spec.opticMountLocalPos.z - 0.072f * sc);
-        const f32 idleHover = 0.0018f * std::sin(m_animTime * 3.6f);
-        const f32 spinY = m_animTime * 1.4f + m_inspectSample.coreSpinRad;
-        const f32 spinX = m_inspectSample.coreSpinRad * 0.55f;
-
-        m = glm::translate(m, corePivot + glm::vec3(0.0f, m_inspectSample.coreLiftMeters + idleHover, 0.0f));
-        m = glm::rotate(m, spinY, {0.0f, 1.0f, 0.0f});
-        m = glm::rotate(m, spinX, {1.0f, 0.0f, 0.0f});
-        m = glm::translate(m, -corePivot);
-    } else if (role == WeaponPartRole::MastercraftJaw) {
-        const f32 sc = (m_activeSlot == 0u) ? 1.0f : 0.78f;
-        const glm::vec3 jawHinge(0.0f, spec.muzzleLocalPos.y - 0.020f, spec.muzzleLocalPos.z + 0.095f * sc);
-        const f32 openAng = m_inspectSample.jawOpenRad + m_muzzleFlash * glm::radians(7.0f);
-        m = glm::translate(m, jawHinge);
-        m = glm::rotate(m, -openAng, {1.0f, 0.0f, 0.0f});
-        m = glm::translate(m, -jawHinge);
     }
     return m;
 }
@@ -572,11 +440,6 @@ glm::mat4 WeaponViewmodel::weaponViewProjMatrix(const FpsController& fps, f32 as
 
 glm::vec3 WeaponViewmodel::muzzleWorldPos(const FpsController& fps) const noexcept {
     return glm::vec3(weaponRootMatrix(fps) * glm::vec4(m_slots[m_activeSlot].spec.muzzleLocalPos, 1.0f));
-}
-
-glm::vec3 WeaponViewmodel::muzzleWorldForward(const FpsController& fps) const noexcept {
-    const glm::mat4 root = weaponRootMatrix(fps);
-    return glm::normalize(glm::vec3(root * glm::vec4(0.0f, 0.0f, -1.0f, 0.0f)));
 }
 
 glm::vec3 WeaponViewmodel::ejectionPortWorldPos(const FpsController& fps) const noexcept {

@@ -248,7 +248,6 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
     const f32 swapW = 78.0f * L.uiScale;
     const f32 swapH = 66.0f * L.uiScale;
     L.swapBtn    = {L.reloadBtn.x - swapW - btnGap, L.reloadBtn.y + (btnSize - swapH) * 0.5f, swapW, swapH};
-    L.inspectBtn = {L.adsBtn.x - swapW - btnGap, L.adsBtn.y + (btnSize - swapH) * 0.5f, swapW, swapH};
 
     // Centered interactive Graphics Settings modal (fits phones & desktop cleanly)
     const f32 modalW = std::min(L.screenWidth - 40.0f * L.uiScale, 520.0f * L.uiScale);
@@ -302,7 +301,7 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
         loadoutW - 24.0f * L.uiScale,
         30.0f * L.uiScale
     };
-    L.lobbyDeathFxBtn = {
+    L.lobbyPerkBtn = {
         loadoutX + 12.0f * L.uiScale,
         loadoutY + loadoutH - 38.0f * L.uiScale,
         loadoutW - 24.0f * L.uiScale,
@@ -640,24 +639,26 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
                      hs, {0.94f, 0.98f, 1.00f, 1.0f}, hdrTxt);
         }
 
-        // Bottom-left OPERATOR LOADOUT card (with Mastercraft Blueprint + Death FX selector)
+        // Bottom-left OPERATOR LOADOUT card (with Armor Perk: Standard 3-Plate vs Tempered 2-Plate)
         {
             const f32 cardW = std::min(308.0f * uiScale, W * 0.36f);
             const f32 cardH = 204.0f * uiScale;
             const f32 cardX = L.margin;
             const f32 cardY = H - L.margin - cardH;
             pushSolidRect(cardX, cardY, cardW, cardH, {0.03f, 0.055f, 0.09f, 0.84f});
-            pushSolidRect(cardX, cardY, cardW, 2.5f * uiScale, {0.20f, 0.84f, 1.00f, 0.94f});
+            pushSolidRect(cardX, cardY, cardW, 2.5f * uiScale,
+                          stats.temperedPerkEnabled ? glm::vec4(1.00f, 0.58f, 0.14f, 0.96f)
+                                                    : glm::vec4(0.20f, 0.84f, 1.00f, 0.94f));
             pushRectOutline(cardX, cardY, cardW, cardH, 1.4f * uiScale, {0.28f, 0.76f, 0.96f, 0.74f});
 
             const f32 hdrS = textScale * 0.78f;
             pushText(cardX + 12.0f * uiScale, cardY + 11.0f * uiScale, hdrS,
                      {0.58f, 0.88f, 1.00f, 0.98f}, "OPERATOR LOADOUT");
-            const char* bpTag = stats.blueTracersEnabled ? "ICE DRAKE" : "STANDARD";
+            const char* perkTag = stats.temperedPerkEnabled ? "TEMPERED 2P" : "3-PLATE ARMOR";
             const f32 bpS = textScale * 0.62f;
-            pushText(cardX + cardW - measureTextWidth(bpTag, bpS) - 12.0f * uiScale, cardY + 13.0f * uiScale, bpS,
-                     stats.blueTracersEnabled ? glm::vec4(0.32f, 0.92f, 1.00f, 0.98f)
-                                              : glm::vec4(0.68f, 0.74f, 0.82f, 0.88f), bpTag);
+            pushText(cardX + cardW - measureTextWidth(perkTag, bpS) - 12.0f * uiScale, cardY + 13.0f * uiScale, bpS,
+                     stats.temperedPerkEnabled ? glm::vec4(1.00f, 0.64f, 0.18f, 0.98f)
+                                               : glm::vec4(0.28f, 0.82f, 1.00f, 0.96f), perkTag);
 
             const char* slotNames[2] = {
                 stats.primaryWeaponName ? stats.primaryWeaponName : "M4A1",
@@ -699,23 +700,23 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             pushText(wb.x + (wb.w - measureTextWidth(swapTxt, sws)) * 0.5f,
                      wb.y + (wb.h - 7.0f * sws) * 0.5f, sws, {0.92f, 0.98f, 1.0f, 1.0f}, swapTxt);
 
-            // DEATH FX cycle button
-            const HudRect& dfb = L.lobbyDeathFxBtn;
-            const f32 dFlash = (stats.frontendFlashBtn == 3 && stats.frontendFlashTimer > 0.0f)
+            // ARMOR PERK toggle button (Standard 3-Plate Blue vs Tempered 2-Plate Orange)
+            const HudRect& pb = L.lobbyPerkBtn;
+            const f32 pFlash = (stats.frontendFlashBtn == 3 && stats.frontendFlashTimer > 0.0f)
                 ? std::clamp(stats.frontendFlashTimer * 4.0f, 0.0f, 1.0f) : 0.0f;
-            const bool blueFx = (stats.deathEffect != DeathEffectType::Standard);
-            pushSolidRect(dfb.x, dfb.y, dfb.w, dfb.h,
-                          glm::mix(blueFx ? glm::vec4(0.06f, 0.20f, 0.34f, 0.92f) : glm::vec4(0.10f, 0.12f, 0.16f, 0.90f),
-                                   glm::vec4(0.18f, 0.62f, 0.86f, 0.98f), dFlash));
-            pushRectOutline(dfb.x, dfb.y, dfb.w, dfb.h, 1.3f * uiScale,
-                            blueFx ? glm::vec4(0.24f, 0.86f, 1.00f, 0.92f) : glm::vec4(0.46f, 0.54f, 0.64f, 0.75f));
-            char fxLbl[48];
-            std::snprintf(fxLbl, sizeof(fxLbl), "DEATH FX: %s", deathEffectDisplayName(stats.deathEffect));
-            const f32 fxFit = std::min(1.0f, (dfb.w - 16.0f * uiScale) / std::max(1.0f, measureTextWidth(fxLbl, sws)));
-            const f32 fxs = sws * fxFit;
-            pushText(dfb.x + (dfb.w - measureTextWidth(fxLbl, fxs)) * 0.5f,
-                     dfb.y + (dfb.h - 7.0f * fxs) * 0.5f, fxs,
-                     blueFx ? glm::vec4(0.76f, 0.96f, 1.00f, 1.0f) : glm::vec4(0.84f, 0.88f, 0.92f, 0.96f), fxLbl);
+            const bool tempered = stats.temperedPerkEnabled;
+            pushSolidRect(pb.x, pb.y, pb.w, pb.h,
+                          glm::mix(tempered ? glm::vec4(0.30f, 0.16f, 0.04f, 0.94f) : glm::vec4(0.06f, 0.20f, 0.34f, 0.92f),
+                                   tempered ? glm::vec4(0.76f, 0.42f, 0.10f, 0.98f) : glm::vec4(0.18f, 0.62f, 0.86f, 0.98f), pFlash));
+            pushRectOutline(pb.x, pb.y, pb.w, pb.h, 1.3f * uiScale,
+                            tempered ? glm::vec4(1.00f, 0.60f, 0.16f, 0.94f) : glm::vec4(0.24f, 0.78f, 1.00f, 0.92f));
+            char perkLbl[48];
+            std::snprintf(perkLbl, sizeof(perkLbl), "PERK: %s", armorPerkLabel(tempered));
+            const f32 pFit = std::min(1.0f, (pb.w - 16.0f * uiScale) / std::max(1.0f, measureTextWidth(perkLbl, sws)));
+            const f32 ps = sws * pFit;
+            pushText(pb.x + (pb.w - measureTextWidth(perkLbl, ps)) * 0.5f,
+                     pb.y + (pb.h - 7.0f * ps) * 0.5f, ps,
+                     tempered ? glm::vec4(1.00f, 0.86f, 0.62f, 1.0f) : glm::vec4(0.76f, 0.95f, 1.00f, 1.0f), perkLbl);
         }
 
         // Bottom-right DEPLOYMENT MAP SUMMARY + SELECT MAP button + PRIMARY START CTA
@@ -1178,7 +1179,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 3. Crisp 45-Degree Diagonal Hitmarkers (Blue Tracer cyan/ice-white or standard white/crimson)
+    // 3. Crisp 45-Degree Diagonal Hitmarkers (Standard White / Critical Crimson)
     // -------------------------------------------------------------------------
     if (stats.hitMarkerAlpha > 0.01f) {
         const f32 hmA = std::clamp(stats.hitMarkerAlpha, 0.0f, 1.0f);
@@ -1186,11 +1187,9 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const f32 dist = (11.0f + punch) * uiScale;
         const f32 len = (stats.hitMarkerCritical ? 11.5f : 9.0f) * uiScale;
         const f32 thick = (stats.hitMarkerCritical ? 2.6f : 2.1f) * uiScale;
-        const glm::vec4 hmCol = stats.hitMarkerBlue
-            ? (stats.hitMarkerCritical ? glm::vec4(0.84f, 0.98f, 1.0f, hmA)
-                                       : glm::vec4(0.24f, 0.86f, 1.0f, hmA))
-            : (stats.hitMarkerCritical ? glm::vec4(1.0f, 0.16f, 0.14f, hmA)
-                                       : glm::vec4(0.98f, 0.99f, 1.0f, hmA));
+        const glm::vec4 hmCol = stats.hitMarkerCritical
+            ? glm::vec4(1.0f, 0.16f, 0.14f, hmA)
+            : glm::vec4(0.98f, 0.99f, 1.0f, hmA);
 
         constexpr f32 kDiag = 0.70710678f;
         constexpr f32 kAng1 = 0.78539816f;  // +45 deg
@@ -1205,9 +1204,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         if (stats.hitMarkerCritical) {
             const f32 outerDist = dist + 7.5f * uiScale;
             const f32 outerLen = 6.5f * uiScale;
-            const glm::vec4 outerCol = stats.hitMarkerBlue
-                ? glm::vec4(0.12f, 0.72f, 1.0f, hmA * 0.94f)
-                : glm::vec4(1.0f, 0.28f, 0.18f, hmA * 0.90f);
+            const glm::vec4 outerCol(1.0f, 0.28f, 0.18f, hmA * 0.90f);
             pushRotatedRect(cx - outerDist * kDiag, cy - outerDist * kDiag, outerLen, thick * 0.85f, kAng1, outerCol);
             pushRotatedRect(cx + outerDist * kDiag, cy + outerDist * kDiag, outerLen, thick * 0.85f, kAng1, outerCol);
             pushRotatedRect(cx + outerDist * kDiag, cy - outerDist * kDiag, outerLen, thick * 0.85f, kAng2, outerCol);
@@ -1216,7 +1213,112 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 4. Reload Progress Bar OR Mastercraft "Ice Drake" Inspect Banner Under Reticle
+    // 3B. Warzone Directional Armor / Flesh Damage Indicator Arcs ("Gestures")
+    //     - Blue   = Standard 3-Plate Armor hit (base health protected)
+    //     - Orange = Tempered Perk 2-Plate Armor hit
+    //     - Red    = Flesh / Base Health hit (or Classic Red visibility mode)
+    // -------------------------------------------------------------------------
+    if (stats.damageArcs && stats.damageArcCount > 0) {
+        const f32 baseR = std::clamp(118.0f * uiScale, 82.0f, std::min(W, H) * 0.24f);
+        constexpr u32 kArcSegs = 9u;
+
+        for (u32 i = 0; i < stats.damageArcCount; ++i) {
+            const DamageIndicatorArc& arc = stats.damageArcs[i];
+            if (!arc.active) {
+                continue;
+            }
+            const f32 dur = std::max(arc.durationSec, 0.05f);
+            const f32 tNorm = std::clamp(arc.ageSec / dur, 0.0f, 1.0f);
+            const f32 fade = (tNorm < 0.28f)
+                ? 1.0f
+                : std::pow(std::max(0.0f, 1.0f - (tNorm - 0.28f) / 0.72f), 1.35f);
+            if (fade <= 0.01f) {
+                continue;
+            }
+
+            const f32 theta = computeRelativeThreatAngleRad(
+                arc.attackerDirX, arc.attackerDirZ,
+                stats.playerFwdXZ.x, stats.playerFwdXZ.y,
+                stats.playerRightXZ.x, stats.playerRightXZ.y);
+
+            const f32 freshFlash = 1.0f - std::clamp(arc.ageSec / 0.16f, 0.0f, 1.0f);
+            const f32 r = baseR + freshFlash * 13.0f * uiScale + (arc.armorBrokenOnHit ? 5.0f * uiScale : 0.0f);
+            const f32 halfSpan = arc.armorBrokenOnHit ? 0.47f : 0.41f;
+            const f32 segLen = (2.0f * halfSpan * r / static_cast<f32>(kArcSegs)) * 1.24f;
+            const f32 apexThick = (11.5f * arc.strength + freshFlash * 3.0f) * uiScale;
+            const DamageColorRgb rgb = damageIndicatorRgb(arc.hitType, stats.damageIndicatorMode);
+
+            // Subtle dark contrast backing halo so Blue/Orange arcs stay legible against bright sky
+            for (u32 s = 0; s < kArcSegs; ++s) {
+                const f32 u = ((static_cast<f32>(s) + 0.5f) / static_cast<f32>(kArcSegs)) * 2.0f - 1.0f;
+                const f32 a = theta + u * halfSpan;
+                const f32 taper = std::max(0.10f, std::cos(u * 1.46f));
+                const f32 segThick = apexThick * (0.20f + 0.80f * taper);
+                const f32 px = cx + std::sin(a) * r;
+                const f32 py = cy - std::cos(a) * r;
+                pushRotatedRect(px, py, segLen + 4.5f * uiScale, segThick + 5.0f * uiScale, a,
+                                {0.02f, 0.04f, 0.07f, 0.46f * fade * taper});
+            }
+
+            // Main colored curved directional arc + luminous core ridge
+            for (u32 s = 0; s < kArcSegs; ++s) {
+                const f32 u = ((static_cast<f32>(s) + 0.5f) / static_cast<f32>(kArcSegs)) * 2.0f - 1.0f;
+                const f32 a = theta + u * halfSpan;
+                const f32 taper = std::max(0.10f, std::cos(u * 1.46f));
+                const f32 segThick = apexThick * (0.20f + 0.80f * taper);
+                const f32 px = cx + std::sin(a) * r;
+                const f32 py = cy - std::cos(a) * r;
+                pushRotatedRect(px, py, segLen, segThick, a,
+                                {rgb.r, rgb.g, rgb.b, 0.95f * fade * (0.34f + 0.66f * taper)});
+
+                if (taper > 0.38f) {
+                    const f32 coreR = std::min(1.0f, rgb.r + 0.42f);
+                    const f32 coreG = std::min(1.0f, rgb.g + 0.42f);
+                    const f32 coreB = std::min(1.0f, rgb.b + 0.42f);
+                    pushRotatedRect(px, py, segLen * 0.92f, segThick * 0.36f, a,
+                                    {coreR, coreG, coreB, (0.32f + 0.56f * freshFlash) * fade * taper});
+                }
+            }
+
+            // Outward-pointing directional apex chevron pointing directly at the shooter
+            const f32 apexR = r + apexThick * 0.58f;
+            const f32 chevLen = 11.5f * uiScale;
+            const f32 chevThick = 3.0f * uiScale;
+            const f32 tipX = cx + std::sin(theta) * (apexR + 5.0f * uiScale);
+            const f32 tipY = cy - std::cos(theta) * (apexR + 5.0f * uiScale);
+            const glm::vec2 radOut(std::sin(theta), -std::cos(theta));
+            const glm::vec2 tanDir(std::cos(theta), std::sin(theta));
+            const glm::vec2 leftWing = glm::vec2(tipX, tipY) - radOut * (3.2f * uiScale) - tanDir * (4.2f * uiScale);
+            const glm::vec2 rightWing = glm::vec2(tipX, tipY) - radOut * (3.2f * uiScale) + tanDir * (4.2f * uiScale);
+            pushRotatedRect(leftWing.x, leftWing.y, chevLen + 2.5f * uiScale, chevThick + 2.5f * uiScale,
+                            theta - 0.62f, {0.02f, 0.04f, 0.07f, 0.45f * fade});
+            pushRotatedRect(rightWing.x, rightWing.y, chevLen + 2.5f * uiScale, chevThick + 2.5f * uiScale,
+                            theta + 0.62f, {0.02f, 0.04f, 0.07f, 0.45f * fade});
+            pushRotatedRect(leftWing.x, leftWing.y, chevLen, chevThick,
+                            theta - 0.62f, {rgb.r, rgb.g, rgb.b, 0.98f * fade});
+            pushRotatedRect(rightWing.x, rightWing.y, chevLen, chevThick,
+                            theta + 0.62f, {rgb.r, rgb.g, rgb.b, 0.98f * fade});
+
+            // Ceramic plate crack ticks when the incoming shot shattered armor
+            if (arc.armorBrokenOnHit) {
+                const f32 crackAlpha = std::clamp(fade * 1.15f, 0.0f, 1.0f);
+                const glm::vec4 crackCol = stats.temperedPerkEnabled
+                    ? glm::vec4(1.00f, 0.78f, 0.32f, crackAlpha)
+                    : glm::vec4(0.56f, 0.90f, 1.00f, crackAlpha);
+                const f32 offsets[2] = {-0.23f, 0.23f};
+                for (f32 off : offsets) {
+                    const f32 ca = theta + off;
+                    const f32 cr = r + apexThick * 0.75f + (1.0f - fade) * 9.0f * uiScale;
+                    const f32 sx = cx + std::sin(ca) * cr;
+                    const f32 sy = cy - std::cos(ca) * cr;
+                    pushRotatedRect(sx, sy, 9.5f * uiScale, 2.4f * uiScale, ca + (off > 0.0f ? 0.45f : -0.45f), crackCol);
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Reload Progress Bar Under Reticle & Perk / Mode Toggle Toast
     // -------------------------------------------------------------------------
     if (stats.reloading) {
         const f32 barW = 140.0f * uiScale;
@@ -1233,55 +1335,37 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const char* rTxt = "RELOADING";
         pushText(cx - measureTextWidth(rTxt, rs) * 0.5f, by + barH + 5.0f * uiScale, rs,
                  {1.0f, 0.90f, 0.58f, 0.96f}, rTxt);
-    } else if (stats.inspecting) {
-        const f32 prog = std::clamp(stats.inspectProgress, 0.0f, 1.0f);
-        const f32 fadeIn = std::clamp(prog / 0.12f, 0.0f, 1.0f);
-        const f32 fadeOut = std::clamp((1.0f - prog) / 0.14f, 0.0f, 1.0f);
-        const f32 alpha = std::min(fadeIn, fadeOut);
-        const f32 barW = 186.0f * uiScale;
-        const f32 barH = 5.0f * uiScale;
-        const f32 bx = cx - barW * 0.5f;
-        const f32 by = H - L.margin - 92.0f * uiScale;
-
-        const char* mcTxt = (prog >= 0.44f && prog <= 0.72f)
-            ? "MASTERCRAFT // ICE DRAKE  -  CRYO BREATH"
-            : "MASTERCRAFT // ICE DRAKE";
-        const f32 ms = textScale * 0.76f;
-        const f32 cardW = std::max(barW + 24.0f * uiScale, measureTextWidth(mcTxt, ms) + 28.0f * uiScale);
-        const f32 cardH = 34.0f * uiScale;
-        pushSolidRect(cx - cardW * 0.5f, by - 20.0f * uiScale, cardW, cardH, {0.02f, 0.07f, 0.14f, 0.76f * alpha});
-        pushRectOutline(cx - cardW * 0.5f, by - 20.0f * uiScale, cardW, cardH, 1.3f * uiScale,
-                        {0.24f, 0.88f, 1.0f, 0.88f * alpha});
-        pushText(cx - measureTextWidth(mcTxt, ms) * 0.5f, by - 14.0f * uiScale, ms,
-                 {0.72f, 0.96f, 1.0f, alpha}, mcTxt);
-        pushSolidRect(bx, by + 3.0f * uiScale, barW, barH, {0.04f, 0.10f, 0.18f, 0.85f * alpha});
-        pushSolidRect(bx + 1.0f * uiScale, by + 4.0f * uiScale,
-                      std::max(0.0f, (barW - 2.0f * uiScale) * prog), barH - 2.0f * uiScale,
-                      {0.22f, 0.88f, 1.0f, 0.96f * alpha});
     }
 
-    // Cosmetic Death FX switch toast (e.g. "DEATH FX: 16-BIT VOXEL")
-    if (stats.cosmeticToastAlpha > 0.02f && stats.cosmeticToastText && stats.cosmeticToastText[0] != '\0') {
-        const f32 a = std::clamp(stats.cosmeticToastAlpha, 0.0f, 1.0f);
+    // Crisp HUD toast on Tempered perk / Damage Indicator mode toggle
+    if (stats.hudToastAlpha > 0.02f && stats.hudToastText && stats.hudToastText[0] != '\0') {
+        const f32 a = std::clamp(stats.hudToastAlpha, 0.0f, 1.0f);
         const f32 ts = textScale * 0.76f;
-        const f32 tw = measureTextWidth(stats.cosmeticToastText, ts) + 24.0f * uiScale;
+        const f32 tw = measureTextWidth(stats.hudToastText, ts) + 24.0f * uiScale;
         const f32 th = 24.0f * uiScale;
         const f32 ty = cy + 72.0f * uiScale;
-        pushSolidRect(cx - tw * 0.5f, ty, tw, th, {0.03f, 0.10f, 0.18f, 0.84f * a});
-        pushRectOutline(cx - tw * 0.5f, ty, tw, th, 1.3f * uiScale, {0.22f, 0.86f, 1.00f, 0.92f * a});
-        pushText(cx - measureTextWidth(stats.cosmeticToastText, ts) * 0.5f, ty + (th - 7.0f * ts) * 0.5f,
-                 ts, {0.78f, 0.97f, 1.00f, a}, stats.cosmeticToastText);
+        const glm::vec4 toastBorder = stats.temperedPerkEnabled
+            ? glm::vec4(1.00f, 0.60f, 0.16f, 0.94f * a)
+            : glm::vec4(0.22f, 0.80f, 1.00f, 0.92f * a);
+        const glm::vec4 toastBg = stats.temperedPerkEnabled
+            ? glm::vec4(0.18f, 0.09f, 0.02f, 0.86f * a)
+            : glm::vec4(0.03f, 0.10f, 0.18f, 0.84f * a);
+        pushSolidRect(cx - tw * 0.5f, ty, tw, th, toastBg);
+        pushRectOutline(cx - tw * 0.5f, ty, tw, th, 1.3f * uiScale, toastBorder);
+        pushText(cx - measureTextWidth(stats.hudToastText, ts) * 0.5f, ty + (th - 7.0f * ts) * 0.5f,
+                 ts, {0.96f, 0.98f, 1.00f, a}, stats.hudToastText);
     }
 
     // -------------------------------------------------------------------------
-    // 5. Bottom-Left Player Survival Panel (3-Plate Armor Shield + HP + BR Stats)
+    // 5. Bottom-Left Player Survival Panel (3-Plate Blue OR 2-Plate Tempered Orange Armor + HP)
     // -------------------------------------------------------------------------
     {
         const f32 hpRatio = std::clamp(stats.playerHealth / std::max(stats.playerMaxHealth, 1.0f), 0.0f, 1.0f);
         const f32 armorRatio = std::clamp(stats.br.playerArmor / std::max(stats.br.playerMaxArmor, 1.0f), 0.0f, 1.0f);
+        const u32 plateCount = armorPlateCount(stats.temperedPerkEnabled);
         const f32 hpW = 216.0f * uiScale;
         const f32 hpH = 44.0f * uiScale;
-        const f32 armH = 15.0f * uiScale;
+        const f32 armH = 16.0f * uiScale;
         const f32 armGap = 4.0f * uiScale;
         // On Android, place cleanly to the right of the left joystick; on desktop, bottom-left corner
         const f32 hpX = stats.isAndroid ? (L.margin + 196.0f * uiScale) : L.margin;
@@ -1301,30 +1385,54 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const f32 ms = textScale * 0.72f;
         pushText(hpX + 2.0f * uiScale, armY - 13.0f * uiScale, ms, {0.80f, 0.88f, 0.94f, 0.92f}, matchBuf);
 
-        // 3-Segment Cyan Armor Shield Plate Bar
-        pushSolidRect(hpX, armY, hpW, armH, {0.03f, 0.06f, 0.10f, 0.78f});
-        pushRectOutline(hpX, armY, hpW, armH, 1.2f * uiScale,
-                        armorRatio > 0.01f ? glm::vec4(0.24f, 0.80f, 1.00f, 0.82f)
-                                           : glm::vec4(0.32f, 0.40f, 0.48f, 0.50f));
+        // Brief "ARMOR BROKEN" warning pill directly above the header strip when plates shatter
+        if (stats.armorBrokenBannerAlpha > 0.02f) {
+            const f32 ba = std::clamp(stats.armorBrokenBannerAlpha, 0.0f, 1.0f);
+            const char* brkTxt = "ARMOR BROKEN";
+            const f32 bs = textScale * 0.66f;
+            const f32 bw = measureTextWidth(brkTxt, bs) + 14.0f * uiScale;
+            const f32 bh = 16.0f * uiScale;
+            const f32 by = armY - 32.0f * uiScale;
+            pushSolidRect(hpX, by, bw, bh, {0.34f, 0.06f, 0.06f, 0.88f * ba});
+            pushRectOutline(hpX, by, bw, bh, 1.2f * uiScale, {1.00f, 0.24f, 0.18f, 0.96f * ba});
+            pushText(hpX + 7.0f * uiScale, by + (bh - 7.0f * bs) * 0.5f, bs, {1.00f, 0.88f, 0.84f, ba}, brkTxt);
+        }
+
+        // Standard 3-Plate Blue OR Tempered 2-Plate Orange Armor Bar
+        const glm::vec4 plateFillCol = stats.temperedPerkEnabled
+            ? glm::vec4(1.00f, 0.56f, 0.10f, 0.96f)
+            : glm::vec4(0.16f, 0.68f, 1.00f, 0.96f);
+        const glm::vec4 plateBorderCol = armorRatio > 0.01f
+            ? (stats.temperedPerkEnabled ? glm::vec4(1.00f, 0.62f, 0.18f, 0.88f)
+                                         : glm::vec4(0.24f, 0.78f, 1.00f, 0.84f))
+            : (stats.armorBrokenBannerAlpha > 0.02f
+                   ? glm::vec4(1.00f, 0.24f, 0.18f, 0.92f)
+                   : glm::vec4(0.32f, 0.40f, 0.48f, 0.50f));
+        const glm::vec4 plateTextCol = stats.temperedPerkEnabled
+            ? glm::vec4(1.00f, 0.80f, 0.46f, 0.98f)
+            : glm::vec4(0.62f, 0.90f, 1.00f, 0.96f);
+
+        pushSolidRect(hpX, armY, hpW, armH, {0.03f, 0.06f, 0.10f, 0.80f});
+        pushRectOutline(hpX, armY, hpW, armH, 1.2f * uiScale, plateBorderCol);
         const f32 platePad = 6.0f * uiScale;
         const f32 plateGap = 4.0f * uiScale;
         const f32 platesTotalW = hpW - 44.0f * uiScale - platePad;
-        const f32 plateW = (platesTotalW - plateGap * 2.0f) / 3.0f;
+        const f32 plateW = (platesTotalW - plateGap * static_cast<f32>(plateCount - 1u)) / static_cast<f32>(plateCount);
         const f32 plateH = armH - 6.0f * uiScale;
         const f32 plateY = armY + 3.0f * uiScale;
-        for (u32 p = 0; p < 3u; ++p) {
+        for (u32 p = 0; p < plateCount; ++p) {
             const f32 px = hpX + platePad + static_cast<f32>(p) * (plateW + plateGap);
-            const f32 segFill = std::clamp(armorRatio * 3.0f - static_cast<f32>(p), 0.0f, 1.0f);
+            const f32 segFill = std::clamp(armorRatio * static_cast<f32>(plateCount) - static_cast<f32>(p), 0.0f, 1.0f);
             pushSolidRect(px, plateY, plateW, plateH, {0.10f, 0.16f, 0.22f, 0.88f});
             if (segFill > 0.01f) {
-                pushSolidRect(px, plateY, plateW * segFill, plateH, {0.20f, 0.82f, 1.00f, 0.96f});
+                pushSolidRect(px, plateY, plateW * segFill, plateH, plateFillCol);
             }
         }
         char armBuf[12];
         std::snprintf(armBuf, sizeof(armBuf), "%3.0f", std::ceil(std::max(0.0f, stats.br.playerArmor)));
         const f32 as = textScale * 0.66f;
         pushText(hpX + hpW - measureTextWidth(armBuf, as) - 6.0f * uiScale,
-                 armY + (armH - 7.0f * as) * 0.5f, as, {0.62f, 0.92f, 1.0f, 0.96f}, armBuf);
+                 armY + (armH - 7.0f * as) * 0.5f, as, plateTextCol, armBuf);
 
         // Main Health Bar
         pushSolidRect(hpX, hpY, hpW, hpH, {0.03f, 0.05f, 0.08f, 0.76f});
@@ -1334,6 +1442,13 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         char hpBuf[16];
         std::snprintf(hpBuf, sizeof(hpBuf), "+ %3.0f", std::ceil(std::max(0.0f, stats.playerHealth)));
         pushText(hpX + 10.0f * uiScale, hpY + 8.0f * uiScale, textScale * 0.95f, barCol, hpBuf);
+
+        if (stats.temperedPerkEnabled) {
+            const char* tmpBadge = "TEMPERED";
+            const f32 tbs = textScale * 0.60f;
+            pushText(hpX + hpW - measureTextWidth(tmpBadge, tbs) - 10.0f * uiScale,
+                     hpY + 10.0f * uiScale, tbs, {1.00f, 0.64f, 0.18f, 0.96f}, tmpBadge);
+        }
 
         const f32 fillX = hpX + 10.0f * uiScale;
         const f32 fillY = hpY + hpH - 12.0f * uiScale;
@@ -1367,36 +1482,19 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushSolidRect(abX, abY, abW, abH, {0.03f, 0.05f, 0.08f, 0.74f});
         pushRectOutline(abX, abY, abW, abH, 1.5f * uiScale, borderCol);
 
-        // Weapon slot & name header + active Blue Tracer / Death Effect tag
+        // Weapon slot & name header
         char wpnBuf[40];
-        std::snprintf(wpnBuf, sizeof(wpnBuf), "[%u] %.12s", stats.weaponSlot + 1u,
+        std::snprintf(wpnBuf, sizeof(wpnBuf), "[%u] %.14s", stats.weaponSlot + 1u,
                       stats.weaponName ? stats.weaponName : "RIFLE");
         pushText(abX + 10.0f * uiScale, abY + 7.0f * uiScale, textScale * 0.76f,
                  {0.68f, 0.84f, 0.96f, 0.95f}, wpnBuf);
 
-        char fxTagBuf[24];
-        if (stats.blueTracersEnabled && stats.deathEffect != DeathEffectType::Standard) {
-            std::snprintf(fxTagBuf, sizeof(fxTagBuf), "BLUE/%s", deathEffectShortTag(stats.deathEffect));
-        } else if (stats.blueTracersEnabled) {
-            std::snprintf(fxTagBuf, sizeof(fxTagBuf), "BLUE TRACER");
-        } else if (stats.deathEffect != DeathEffectType::Standard) {
-            std::snprintf(fxTagBuf, sizeof(fxTagBuf), "%s FX", deathEffectShortTag(stats.deathEffect));
-        } else {
-            std::snprintf(fxTagBuf, sizeof(fxTagBuf), "STD");
-        }
-        const f32 fxS = textScale * 0.58f;
-        const f32 fxW = measureTextWidth(fxTagBuf, fxS);
-        pushText(abX + abW - fxW - 10.0f * uiScale, abY + 8.0f * uiScale, fxS,
-                 (stats.blueTracersEnabled || stats.deathEffect != DeathEffectType::Standard)
-                     ? glm::vec4(0.26f, 0.88f, 1.00f, 0.96f)
-                     : glm::vec4(0.60f, 0.66f, 0.74f, 0.85f),
-                 fxTagBuf);
-
         if (!stats.isAndroid) {
-            const char* hintTxt = "[I] INSPECT   [T] DEATH FX";
+            const char* hintTxt = stats.temperedPerkEnabled ? "[T] PERK: TEMPERED 2P" : "[T] PERK: STANDARD 3P";
             const f32 hs = textScale * 0.60f;
             pushText(abX + abW - measureTextWidth(hintTxt, hs), abY - 12.0f * uiScale, hs,
-                     {0.56f, 0.82f, 0.94f, 0.82f}, hintTxt);
+                     stats.temperedPerkEnabled ? glm::vec4(1.00f, 0.68f, 0.26f, 0.88f)
+                                               : glm::vec4(0.56f, 0.82f, 0.94f, 0.82f), hintTxt);
         }
 
         // Crisp ammo readout
@@ -1436,14 +1534,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             if (fade <= 0.01f) continue;
 
             char kfBuf[80];
-            const bool specialFx = (e.deathEffect != DeathEffectType::Standard);
-            if (e.headshot && specialFx) {
-                std::snprintf(kfBuf, sizeof(kfBuf), "%s [%s %s HS] %s",
-                              e.killer, e.weapon, deathEffectShortTag(e.deathEffect), e.victim);
-            } else if (specialFx) {
-                std::snprintf(kfBuf, sizeof(kfBuf), "%s [%s %s] %s",
-                              e.killer, e.weapon, deathEffectShortTag(e.deathEffect), e.victim);
-            } else if (e.headshot) {
+            if (e.headshot) {
                 std::snprintf(kfBuf, sizeof(kfBuf), "%s [%s HS] %s", e.killer, e.weapon, e.victim);
             } else {
                 std::snprintf(kfBuf, sizeof(kfBuf), "%s [%s] %s", e.killer, e.weapon, e.victim);
@@ -1453,18 +1544,16 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             const f32 bgW = tw + 18.0f * uiScale;
             const f32 bgX = W - L.margin - bgW;
 
-            const glm::vec4 accent = specialFx
-                ? glm::vec4(0.16f, 0.84f, 1.00f, 0.96f * fade)
-                : (e.headshot ? glm::vec4(0.98f, 0.24f, 0.18f, 0.92f * fade)
-                              : glm::vec4(0.32f, 0.82f, 0.96f, 0.85f * fade));
+            const glm::vec4 accent = e.headshot
+                ? glm::vec4(0.98f, 0.24f, 0.18f, 0.92f * fade)
+                : glm::vec4(0.32f, 0.82f, 0.96f, 0.85f * fade);
 
             pushSolidRect(bgX, yCursor, bgW, rowH, {0.03f, 0.05f, 0.08f, 0.72f * fade});
             pushSolidRect(bgX + bgW - 3.0f * uiScale, yCursor, 3.0f * uiScale, rowH, accent);
 
-            const glm::vec4 txtCol = specialFx
-                ? glm::vec4(0.82f, 0.96f, 1.00f, fade)
-                : (e.headshot ? glm::vec4(1.0f, 0.86f, 0.82f, fade)
-                              : glm::vec4(0.92f, 0.95f, 0.98f, fade));
+            const glm::vec4 txtCol = e.headshot
+                ? glm::vec4(1.0f, 0.86f, 0.82f, fade)
+                : glm::vec4(0.92f, 0.95f, 0.98f, fade);
             pushText(bgX + 8.0f * uiScale, yCursor + (rowH - 7.0f * kfScale) * 0.5f, kfScale, txtCol, kfBuf);
 
             yCursor += rowH + rowGap;
@@ -1503,7 +1592,6 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         drawButton(L.slideBtn,   "SLIDE",   {0.96f, 0.75f, 0.22f}, input.crouchOrSlide,  0.0f);
         drawButton(L.reloadBtn,  "RELOAD",  {0.34f, 0.92f, 0.52f}, input.reloadHeld,     stats.reloadFlash);
         drawButton(L.swapBtn,    "SWAP",    {0.78f, 0.62f, 0.98f}, input.swapWeaponHeld, stats.swapFlash);
-        drawButton(L.inspectBtn, "INSP",    {0.20f, 0.86f, 1.00f}, input.inspectHeld || stats.inspecting, stats.inspectFlash);
 
         // Left virtual joystick indicator
         const f32 stickBaseX = input.leftStickActive ? input.leftStickOriginX : (L.margin + 88.0f * uiScale);
@@ -1567,8 +1655,8 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             "FXAA 3.11",
             "COLOR GRADE",
             "TARGET FPS",
-            "BLUE TRACERS",
-            "DEATH EFFECT"
+            "ARMOR PERK",
+            "DMG INDICATOR"
         };
         const char* rowValues[HudLayout::kSettingsRowCount] = {
             gp.displayLabel(),
@@ -1579,8 +1667,8 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             gp.fxaaEnabled ? "ON" : "OFF",
             gp.colorGradeEnabled ? "TACTICAL" : "NEUTRAL",
             fpsBuf,
-            stats.blueTracersEnabled ? "ICE BLUE" : "OFF",
-            deathEffectDisplayName(stats.deathEffect)
+            armorPerkLabel(stats.temperedPerkEnabled),
+            damageIndicatorModeLabel(stats.damageIndicatorMode)
         };
         const bool rowActive[HudLayout::kSettingsRowCount] = {
             !gp.isCustom && gp.tier == QualityTier::Ultra_Flagship_120FPS,
@@ -1591,8 +1679,8 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             gp.fxaaEnabled,
             gp.colorGradeEnabled,
             gp.targetFrameRate >= 90u,
-            stats.blueTracersEnabled,
-            stats.deathEffect != DeathEffectType::Standard
+            stats.temperedPerkEnabled,
+            stats.damageIndicatorMode == DamageIndicatorMode::WarzoneColor
         };
 
         for (u32 i = 0; i < HudLayout::kSettingsRowCount; ++i) {
@@ -1632,10 +1720,26 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
                 ? glm::vec4(0.84f, 1.0f, 0.92f, 1.0f)
                 : glm::vec4(0.86f, 0.90f, 0.94f, 0.95f);
 
-            if (i >= 8u && rowActive[i]) {
-                badgeFill = {0.06f, 0.26f, 0.44f, 0.94f};
-                badgeBorder = {0.22f, 0.86f, 1.00f, 0.96f};
-                valCol = {0.78f, 0.96f, 1.00f, 1.0f};
+            if (i == 8u) {
+                if (stats.temperedPerkEnabled) {
+                    badgeFill = {0.36f, 0.18f, 0.04f, 0.94f};
+                    badgeBorder = {1.00f, 0.60f, 0.16f, 0.96f};
+                    valCol = {1.00f, 0.88f, 0.66f, 1.0f};
+                } else {
+                    badgeFill = {0.06f, 0.24f, 0.42f, 0.94f};
+                    badgeBorder = {0.22f, 0.78f, 1.00f, 0.96f};
+                    valCol = {0.78f, 0.95f, 1.00f, 1.0f};
+                }
+            } else if (i == 9u) {
+                if (stats.damageIndicatorMode == DamageIndicatorMode::ClassicRed) {
+                    badgeFill = {0.38f, 0.08f, 0.08f, 0.94f};
+                    badgeBorder = {1.00f, 0.24f, 0.18f, 0.96f};
+                    valCol = {1.00f, 0.86f, 0.84f, 1.0f};
+                } else {
+                    badgeFill = {0.06f, 0.26f, 0.44f, 0.94f};
+                    badgeBorder = {0.22f, 0.82f, 1.00f, 0.96f};
+                    valCol = {0.78f, 0.96f, 1.00f, 1.0f};
+                }
             } else if (i == 0u && gp.isCustom) {
                 badgeFill = {0.38f, 0.26f, 0.08f, 0.92f};
                 badgeBorder = {0.98f, 0.76f, 0.26f, 0.92f};

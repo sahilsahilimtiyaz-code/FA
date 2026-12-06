@@ -30,14 +30,9 @@ enum class SoundId : u32 {
     KillConfirm = 17,
     BotShot = 18,
     PlayerHurt = 19,
-    CryoFreeze = 20,
-    CryoShatter = 21,
-    DigitalDissolve = 22,
-    LightningZap = 23,
-    InspectStart = 24,
-    InspectBreath = 25,
-    BlueTracerPing = 26,
-    Count = 27,
+    ArmorHit = 20,
+    ArmorBreak = 21,
+    Count = 22,
 };
 
 class AudioEngine {

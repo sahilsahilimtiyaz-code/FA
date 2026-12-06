@@ -3,7 +3,6 @@
 #include "engine/core/Types.hpp"
 #include "engine/core/InputState.hpp"
 #include "engine/assets/GltfLoader.hpp"
-#include "engine/gameplay/CosmeticFx.hpp"
 #include "engine/gameplay/FpsController.hpp"
 #include <glm/glm.hpp>
 #include <array>
@@ -17,7 +16,6 @@ enum class WeaponState : u8 {
     ReloadEmpty = 3,
     SwappingOut = 4,
     SwappingIn = 5,
-    Inspecting = 6,
 };
 
 struct SpringVec3 {
@@ -76,7 +74,6 @@ class WeaponViewmodel {
 public:
     static constexpr u32 kSlotCount = LoadedSceneData::kMaxWeaponSlots;
     static constexpr f32 kSwapHalfDurationSec = 0.18f; // 0.36s total drop/raise
-    static constexpr f32 kInspectDurationSec = 3.80f;  // 3.8s Ice Drake Mastercraft showcase
 
     WeaponViewmodel() noexcept;
 
@@ -86,8 +83,6 @@ public:
 
     void refillAllAmmo() noexcept;
     void requestSwap(u32 targetSlot) noexcept;
-    void requestInspect() noexcept;
-    void cancelInspect() noexcept;
 
     void update(f32 dt, const InputState& input, FpsController& fps) noexcept;
 
@@ -95,7 +90,6 @@ public:
     glm::mat4 partLocalTransform(WeaponPartRole role) const noexcept;
     glm::mat4 weaponViewProjMatrix(const FpsController& fps, f32 aspect) const noexcept;
     glm::vec3 muzzleWorldPos(const FpsController& fps) const noexcept;
-    glm::vec3 muzzleWorldForward(const FpsController& fps) const noexcept;
     glm::vec3 ejectionPortWorldPos(const FpsController& fps) const noexcept;
 
     u32 activeSlot() const noexcept { return m_activeSlot; }
@@ -115,13 +109,7 @@ public:
     bool isSwapping() const noexcept {
         return m_state == WeaponState::SwappingOut || m_state == WeaponState::SwappingIn;
     }
-    bool isInspecting() const noexcept {
-        return m_state == WeaponState::Inspecting;
-    }
     f32 reloadProgress() const noexcept;
-    f32 inspectProgress() const noexcept;
-    f32 inspectFrostBreathIntensity() const noexcept { return m_inspectSample.frostBreath; }
-    f32 mastercraftGlowIntensity() const noexcept;
 
     u32 magAmmo() const noexcept { return m_slots[m_activeSlot].magAmmo; }
     u32 magCapacity() const noexcept { return m_slots[m_activeSlot].spec.magCapacity; }
@@ -133,9 +121,6 @@ public:
     bool reloadMagInJustTriggered() const noexcept { return m_reloadMagInTriggered; }
     bool reloadBoltJustTriggered() const noexcept { return m_reloadBoltTriggered; }
     bool weaponSwapJustTriggered() const noexcept { return m_weaponSwapTriggered; }
-    bool inspectJustStarted() const noexcept { return m_inspectStartTriggered; }
-    bool inspectBreathJustTriggered() const noexcept { return m_inspectBreathTriggered; }
-    bool inspectLockJustTriggered() const noexcept { return m_inspectLockTriggered; }
 
 private:
     struct SlotRuntime {
@@ -162,9 +147,6 @@ private:
     f32 m_reloadTimer = 0.0f;
     f32 m_reloadDuration = 1.95f;
     f32 m_swapTimer = 0.0f;
-    f32 m_inspectTimer = 0.0f;
-    f32 m_animTime = 0.0f;
-    MastercraftInspectSample m_inspectSample{};
     f32 m_fireCooldown = 0.0f;
     f32 m_muzzleFlash = 0.0f;
     f32 m_shootBlur = 0.0f;
@@ -183,14 +165,9 @@ private:
     bool m_reloadMagInTriggered = false;
     bool m_reloadBoltTriggered = false;
     bool m_weaponSwapTriggered = false;
-    bool m_inspectStartTriggered = false;
-    bool m_inspectBreathTriggered = false;
-    bool m_inspectLockTriggered = false;
     bool m_cueOutPlayed = false;
     bool m_cueInPlayed = false;
     bool m_cueBoltPlayed = false;
-    bool m_cueInspectBreathPlayed = false;
-    bool m_cueInspectLockPlayed = false;
 };
 
 } // namespace g68

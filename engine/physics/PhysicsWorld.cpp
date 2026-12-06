@@ -244,8 +244,6 @@ PhysicsWorld::PhysicsWorld() : m_impl(std::make_unique<Impl>()) {
     m_sparks.init(kMaxSparks);
     m_flashes.init(kMaxFlashes);
     m_shells.init(kMaxShells);
-    m_debris.init(kMaxDebris);
-    m_lightningArcs.init(kMaxLightningArcs);
     m_smoke.init(kMaxSmoke);
     m_decals.init(kMaxDecals);
     m_effectVertices.init(kMaxTracerVertices);
@@ -696,7 +694,7 @@ void PhysicsWorld::spawnTracer(glm::vec3 start, glm::vec3 end, glm::vec4 color) 
     }
 }
 
-void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceMaterial surface, bool blueTracer) noexcept {
+void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceMaterial surface) noexcept {
     const glm::vec3 up = (std::abs(normal.y) < 0.99f) ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
     const glm::vec3 t1 = glm::normalize(glm::cross(up, normal));
     const glm::vec3 t2 = glm::cross(normal, t1);
@@ -704,34 +702,28 @@ void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceM
     glm::vec3 sparkCol{1.0f, 0.62f, 0.22f};
     int count = 6;
     f32 speedScale = 3.6f;
-    if (blueTracer) {
-        sparkCol = {0.22f, 0.82f, 1.0f};
-        count = 9;
-        speedScale = 4.6f;
-    } else {
-        switch (surface) {
-            case SurfaceMaterial::Metal:
-                sparkCol = {1.0f, 0.90f, 0.42f}; // Bright hot yellow-white ricochet sparks
-                count = 9;
-                speedScale = 5.4f;
-                break;
-            case SurfaceMaterial::Wood:
-                sparkCol = {0.78f, 0.56f, 0.30f}; // Warm wood splinter chips
-                count = 6;
-                speedScale = 3.1f;
-                break;
-            case SurfaceMaterial::Dirt:
-                sparkCol = {0.54f, 0.42f, 0.28f}; // Earthy dust & gravel puff
-                count = 5;
-                speedScale = 2.6f;
-                break;
-            case SurfaceMaterial::Concrete:
-            default:
-                sparkCol = {0.92f, 0.74f, 0.46f}; // Concrete chip + amber spark
-                count = 6;
-                speedScale = 3.8f;
-                break;
-        }
+    switch (surface) {
+        case SurfaceMaterial::Metal:
+            sparkCol = {1.0f, 0.90f, 0.42f}; // Bright hot yellow-white ricochet sparks
+            count = 9;
+            speedScale = 5.4f;
+            break;
+        case SurfaceMaterial::Wood:
+            sparkCol = {0.78f, 0.56f, 0.30f}; // Warm wood splinter chips
+            count = 6;
+            speedScale = 3.1f;
+            break;
+        case SurfaceMaterial::Dirt:
+            sparkCol = {0.54f, 0.42f, 0.28f}; // Earthy dust & gravel puff
+            count = 5;
+            speedScale = 2.6f;
+            break;
+        case SurfaceMaterial::Concrete:
+        default:
+            sparkCol = {0.92f, 0.74f, 0.46f}; // Concrete chip + amber spark
+            count = 6;
+            speedScale = 3.8f;
+            break;
     }
 
     for (int s = 0; s < count; ++s) {
@@ -739,8 +731,7 @@ void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceM
         const f32 r2 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
         const f32 r3 = 0.5f + nextRandFloat(m_rngState) * 1.4f;
         const glm::vec3 vel = (normal * r3 + t1 * r1 + t2 * r2) * speedScale;
-        const glm::vec3 col = (blueTracer && (s % 3 == 0)) ? glm::vec3(0.80f, 0.97f, 1.0f) : sparkCol;
-        const ImpactSpark sp{point + normal * 0.02f, vel, col, 0.24f, 0.24f, 14.0f, blueTracer ? 0.022f : 0.018f};
+        const ImpactSpark sp{point + normal * 0.02f, vel, sparkCol, 0.24f, 0.24f};
 
         if (m_sparks.size() >= kMaxSparks) {
             for (size_t i = 1; i < m_sparks.size(); ++i) {
@@ -751,29 +742,21 @@ void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceM
             m_sparks.push_back(sp);
         }
     }
-    if (blueTracer) {
-        spawnGunSmoke(point + normal * 0.04f, normal * 0.65f, 0.06f, {0.42f, 0.86f, 1.0f}, 0.36f);
-    }
 }
 
-void PhysicsWorld::spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool headshot, bool blueTracer) noexcept {
+void PhysicsWorld::spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool headshot) noexcept {
     const glm::vec3 up = (std::abs(normal.y) < 0.99f) ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
     const glm::vec3 t1 = glm::normalize(glm::cross(up, normal));
     const glm::vec3 t2 = glm::cross(normal, t1);
-    const glm::vec3 baseCol = blueTracer
-        ? (headshot ? glm::vec3(0.68f, 0.96f, 1.0f) : glm::vec3(0.14f, 0.72f, 1.0f))
-        : (headshot ? glm::vec3(1.0f, 0.26f, 0.16f) : glm::vec3(0.85f, 0.14f, 0.12f));
-    const int count = headshot ? (blueTracer ? 14 : 9) : (blueTracer ? 10 : 6);
+    const glm::vec3 sparkCol = headshot ? glm::vec3(1.0f, 0.26f, 0.16f) : glm::vec3(0.85f, 0.14f, 0.12f);
+    const int count = headshot ? 9 : 6;
 
     for (int s = 0; s < count; ++s) {
         const f32 r1 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
         const f32 r2 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
         const f32 r3 = 0.4f + nextRandFloat(m_rngState) * 1.3f;
         const glm::vec3 vel = (normal * r3 + t1 * r1 + t2 * r2) * (headshot ? 5.2f : 3.8f);
-        const glm::vec3 col = (blueTracer && (s % 2 == 0))
-            ? glm::vec3(0.42f, 0.90f, 1.0f)
-            : baseCol;
-        const ImpactSpark sp{point + normal * 0.02f, vel, col, 0.24f, 0.24f, 11.5f, blueTracer ? 0.024f : 0.018f};
+        const ImpactSpark sp{point + normal * 0.02f, vel, sparkCol, 0.24f, 0.24f};
         if (m_sparks.size() >= kMaxSparks) {
             for (size_t i = 1; i < m_sparks.size(); ++i) {
                 m_sparks[i - 1] = m_sparks[i];
@@ -782,10 +765,6 @@ void PhysicsWorld::spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool hea
         } else {
             m_sparks.push_back(sp);
         }
-    }
-    if (blueTracer) {
-        spawnGunSmoke(point + normal * 0.04f, normal * 0.55f + glm::vec3(0.0f, 0.3f, 0.0f),
-                      headshot ? 0.11f : 0.075f, {0.44f, 0.88f, 1.0f}, 0.42f);
     }
 }
 
@@ -818,13 +797,11 @@ void PhysicsWorld::spawnImpactDecal(glm::vec3 point, glm::vec3 normal, SurfaceMa
     }
 }
 
-void PhysicsWorld::spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up, bool blueTracer) noexcept {
+void PhysicsWorld::spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept {
     const f32 roll = nextRandFloat(m_rngState) * 6.2831853f;
-    const f32 sz = (blueTracer ? 0.155f : 0.13f) + nextRandFloat(m_rngState) * 0.06f;
-    const glm::vec3 coreCol  = blueTracer ? glm::vec3(0.76f, 0.97f, 1.00f) : glm::vec3(1.0f, 0.88f, 0.48f);
-    const glm::vec3 petalCol = blueTracer ? glm::vec3(0.08f, 0.56f, 1.00f) : glm::vec3(1.0f, 0.52f, 0.14f);
+    const f32 sz = 0.13f + nextRandFloat(m_rngState) * 0.06f;
     MuzzleFlashBurst f{pos, glm::normalize(forward), glm::normalize(right), glm::normalize(up),
-                       coreCol, petalCol, roll, sz, 0.042f, 0.042f};
+                       roll, sz, 0.040f, 0.040f};
     if (m_flashes.size() >= kMaxFlashes) {
         for (size_t i = 1; i < m_flashes.size(); ++i) {
             m_flashes[i - 1] = m_flashes[i];
@@ -835,14 +812,13 @@ void PhysicsWorld::spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 
     }
 }
 
-void PhysicsWorld::spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize,
-                                 glm::vec3 color, f32 baseAlpha) noexcept {
+void PhysicsWorld::spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize) noexcept {
     const f32 maxLife = 0.85f + nextRandFloat(m_rngState) * 0.55f;
     const glm::vec3 jitter(
         (nextRandFloat(m_rngState) - 0.5f) * 0.18f,
         0.32f + nextRandFloat(m_rngState) * 0.25f,
         (nextRandFloat(m_rngState) - 0.5f) * 0.18f);
-    SmokePuff p{pos, initialVel + jitter, color, baseAlpha, initialSize,
+    SmokePuff p{pos, initialVel + jitter, initialSize,
                 0.15f + nextRandFloat(m_rngState) * 0.08f, maxLife, maxLife};
     if (m_smoke.size() >= kMaxSmoke) {
         for (size_t i = 1; i < m_smoke.size(); ++i) {
@@ -880,224 +856,6 @@ void PhysicsWorld::spawnEjectedShell(glm::vec3 portPos, glm::vec3 forward, glm::
         m_shells[m_shells.size() - 1] = sh;
     } else {
         m_shells.push_back(sh);
-    }
-}
-
-void PhysicsWorld::spawnCryoShatterEffect(glm::vec3 centerPos, f32 floorY) noexcept {
-    // 1. Exploding 3D crystalline blue ice shards tumbling outward from frozen operator
-    for (int i = 0; i < 22; ++i) {
-        const f32 a = nextRandFloat(m_rngState) * 6.2831853f;
-        const f32 elev = -0.35f + nextRandFloat(m_rngState) * 1.35f;
-        const f32 spd = 2.6f + nextRandFloat(m_rngState) * 4.4f;
-        const glm::vec3 dir = glm::normalize(glm::vec3(std::cos(a), elev, std::sin(a)));
-        const glm::vec3 origin = centerPos + glm::vec3(
-            (nextRandFloat(m_rngState) - 0.5f) * 0.52f,
-            (nextRandFloat(m_rngState) - 0.5f) * 1.25f,
-            (nextRandFloat(m_rngState) - 0.5f) * 0.52f);
-        const glm::vec3 ang(
-            (nextRandFloat(m_rngState) - 0.5f) * 18.0f,
-            (nextRandFloat(m_rngState) - 0.5f) * 18.0f,
-            (nextRandFloat(m_rngState) - 0.5f) * 18.0f);
-        const f32 sc = 0.70f + nextRandFloat(m_rngState) * 1.15f;
-        const f32 life = 1.45f + nextRandFloat(m_rngState) * 0.90f;
-
-        DeathDebris deb{origin, dir * spd + glm::vec3(0.0f, 1.4f, 0.0f),
-                        {a, elev, a * 0.5f}, ang, sc, life, life, floorY + 0.04f,
-                        DeathDebrisKind::IceShard, false};
-        if (m_debris.size() >= kMaxDebris) {
-            for (size_t k = 1; k < m_debris.size(); ++k) m_debris[k - 1] = m_debris[k];
-            m_debris[m_debris.size() - 1] = deb;
-        } else {
-            m_debris.push_back(deb);
-        }
-    }
-
-    // 2. Brilliant icy-white & electric-cyan shatter burst streaks
-    for (int s = 0; s < 28; ++s) {
-        const f32 a = nextRandFloat(m_rngState) * 6.2831853f;
-        const f32 elev = -0.3f + nextRandFloat(m_rngState) * 1.4f;
-        const f32 spd = 3.2f + nextRandFloat(m_rngState) * 5.8f;
-        const glm::vec3 vel = glm::normalize(glm::vec3(std::cos(a), elev, std::sin(a))) * spd;
-        const glm::vec3 col = (s % 3 == 0) ? glm::vec3(0.84f, 0.98f, 1.0f) : glm::vec3(0.16f, 0.78f, 1.0f);
-        const f32 life = 0.36f + nextRandFloat(m_rngState) * 0.28f;
-        const ImpactSpark sp{centerPos + glm::vec3(0.0f, (nextRandFloat(m_rngState) - 0.5f) * 1.0f, 0.0f),
-                             vel, col, life, life, 9.5f, 0.032f};
-        if (m_sparks.size() >= kMaxSparks) {
-            for (size_t k = 1; k < m_sparks.size(); ++k) m_sparks[k - 1] = m_sparks[k];
-            m_sparks[m_sparks.size() - 1] = sp;
-        } else {
-            m_sparks.push_back(sp);
-        }
-    }
-
-    // 3. Expanding glacial frost mist cloud
-    for (int m = 0; m < 8; ++m) {
-        const f32 a = (static_cast<f32>(m) / 8.0f) * 6.2831853f;
-        const glm::vec3 off(std::cos(a) * 0.38f, (nextRandFloat(m_rngState) - 0.4f) * 0.9f, std::sin(a) * 0.38f);
-        spawnGunSmoke(centerPos + off, off * 1.9f + glm::vec3(0.0f, 0.25f, 0.0f),
-                      0.28f, {0.58f, 0.90f, 1.0f}, 0.52f);
-    }
-}
-
-void PhysicsWorld::spawnDigitalDissolveEffect(glm::vec3 centerPos, f32 floorY) noexcept {
-    // 1. Exploding 3D glowing blue 16-bit voxel cubes drifting in quantized glitch vectors
-    for (int i = 0; i < 26; ++i) {
-        const f32 gx = std::round((nextRandFloat(m_rngState) - 0.5f) * 6.0f) * 0.12f;
-        const f32 gy = std::round((nextRandFloat(m_rngState) - 0.5f) * 10.0f) * 0.14f;
-        const f32 gz = std::round((nextRandFloat(m_rngState) - 0.5f) * 6.0f) * 0.12f;
-        const glm::vec3 origin = centerPos + glm::vec3(gx, gy, gz);
-
-        const f32 a = std::round(nextRandFloat(m_rngState) * 8.0f) * 0.785398f; // 45-deg quantized bursts
-        const f32 spd = 1.6f + nextRandFloat(m_rngState) * 3.4f;
-        const glm::vec3 vel(std::cos(a) * spd, 0.9f + nextRandFloat(m_rngState) * 2.4f, std::sin(a) * spd);
-        const f32 sc = 0.65f + nextRandFloat(m_rngState) * 1.10f;
-        const f32 life = 1.10f + nextRandFloat(m_rngState) * 0.65f;
-
-        DeathDebris deb{origin, vel, {0.0f, 0.0f, 0.0f},
-                        {0.0f, (nextRandFloat(m_rngState) > 0.5f ? 5.5f : -5.5f), 0.0f},
-                        sc, life, life, floorY + 0.04f,
-                        DeathDebrisKind::DigitalVoxel, true};
-        if (m_debris.size() >= kMaxDebris) {
-            for (size_t k = 1; k < m_debris.size(); ++k) m_debris[k - 1] = m_debris[k];
-            m_debris[m_debris.size() - 1] = deb;
-        } else {
-            m_debris.push_back(deb);
-        }
-    }
-
-    // 2. Cyberpunk blue digital glitch streaks (horizontal & vertical data burst)
-    for (int s = 0; s < 24; ++s) {
-        const bool horiz = (s % 2 == 0);
-        const f32 sign = (nextRandFloat(m_rngState) > 0.5f) ? 1.0f : -1.0f;
-        const f32 a = nextRandFloat(m_rngState) * 6.2831853f;
-        const glm::vec3 vel = horiz
-            ? glm::vec3(std::cos(a) * 5.2f, 0.25f, std::sin(a) * 5.2f)
-            : glm::vec3((nextRandFloat(m_rngState) - 0.5f) * 1.4f, sign * 4.5f + 2.5f, (nextRandFloat(m_rngState) - 0.5f) * 1.4f);
-        const glm::vec3 col = (s % 3 == 0) ? glm::vec3(0.42f, 0.96f, 1.0f) : glm::vec3(0.08f, 0.52f, 1.0f);
-        const f32 life = 0.30f + nextRandFloat(m_rngState) * 0.22f;
-        const ImpactSpark sp{centerPos + glm::vec3(
-                                 (nextRandFloat(m_rngState) - 0.5f) * 0.55f,
-                                 (nextRandFloat(m_rngState) - 0.5f) * 1.2f,
-                                 (nextRandFloat(m_rngState) - 0.5f) * 0.55f),
-                             vel, col, life, life, 0.5f, 0.036f};
-        if (m_sparks.size() >= kMaxSparks) {
-            for (size_t k = 1; k < m_sparks.size(); ++k) m_sparks[k - 1] = m_sparks[k];
-            m_sparks[m_sparks.size() - 1] = sp;
-        } else {
-            m_sparks.push_back(sp);
-        }
-    }
-
-    for (int m = 0; m < 5; ++m) {
-        spawnGunSmoke(centerPos + glm::vec3(0.0f, (nextRandFloat(m_rngState) - 0.5f) * 0.8f, 0.0f),
-                      glm::vec3(0.0f, 0.8f, 0.0f), 0.24f, {0.16f, 0.74f, 1.0f}, 0.42f);
-    }
-}
-
-void PhysicsWorld::spawnLightningArcBurst(glm::vec3 centerPos, f32 radius, u32 boltCount) noexcept {
-    for (u32 b = 0; b < boltCount; ++b) {
-        LightningArc arc{};
-        const f32 a0 = nextRandFloat(m_rngState) * 6.2831853f;
-        const f32 a1 = a0 + (nextRandFloat(m_rngState) - 0.5f) * 2.6f;
-        const glm::vec3 start = centerPos + glm::vec3(
-            std::cos(a0) * radius * 0.25f,
-            (nextRandFloat(m_rngState) - 0.4f) * radius * 1.15f,
-            std::sin(a0) * radius * 0.25f);
-        const glm::vec3 end = centerPos + glm::vec3(
-            std::cos(a1) * radius * (0.75f + nextRandFloat(m_rngState) * 0.55f),
-            (nextRandFloat(m_rngState) - 0.55f) * radius * 1.35f,
-            std::sin(a1) * radius * (0.75f + nextRandFloat(m_rngState) * 0.55f));
-
-        arc.pts[0] = start;
-        arc.pts[LightningArc::kPointCount - 1] = end;
-        for (u32 p = 1; p + 1 < LightningArc::kPointCount; ++p) {
-            const f32 t = static_cast<f32>(p) / static_cast<f32>(LightningArc::kPointCount - 1);
-            const f32 jitterScale = radius * 0.28f;
-            arc.pts[p] = glm::mix(start, end, t) + glm::vec3(
-                (nextRandFloat(m_rngState) - 0.5f) * 2.0f * jitterScale,
-                (nextRandFloat(m_rngState) - 0.5f) * 2.0f * jitterScale,
-                (nextRandFloat(m_rngState) - 0.5f) * 2.0f * jitterScale);
-        }
-        arc.color = (b % 2 == 0) ? glm::vec3(0.68f, 0.94f, 1.0f) : glm::vec3(0.14f, 0.64f, 1.0f);
-        arc.thickness = 0.018f + nextRandFloat(m_rngState) * 0.016f;
-        arc.maxLife = 0.11f + nextRandFloat(m_rngState) * 0.09f;
-        arc.life = arc.maxLife;
-
-        if (m_lightningArcs.size() >= kMaxLightningArcs) {
-            for (size_t k = 1; k < m_lightningArcs.size(); ++k) m_lightningArcs[k - 1] = m_lightningArcs[k];
-            m_lightningArcs[m_lightningArcs.size() - 1] = arc;
-        } else {
-            m_lightningArcs.push_back(arc);
-        }
-    }
-}
-
-void PhysicsWorld::spawnPlasmaVaporizeEffect(glm::vec3 centerPos, f32 /*floorY*/) noexcept {
-    // 1. Final branching high-voltage blue lightning discharge
-    spawnLightningArcBurst(centerPos, 1.45f, 10u);
-
-    // 2. Buoyant glowing blue plasma ash & embers rising into the air
-    for (int s = 0; s < 32; ++s) {
-        const f32 a = nextRandFloat(m_rngState) * 6.2831853f;
-        const f32 r = nextRandFloat(m_rngState) * 0.50f;
-        const glm::vec3 origin = centerPos + glm::vec3(
-            std::cos(a) * r,
-            (nextRandFloat(m_rngState) - 0.5f) * 1.35f,
-            std::sin(a) * r);
-        const glm::vec3 vel(
-            std::cos(a) * (0.9f + nextRandFloat(m_rngState) * 2.0f),
-            1.1f + nextRandFloat(m_rngState) * 2.4f,
-            std::sin(a) * (0.9f + nextRandFloat(m_rngState) * 2.0f));
-        const glm::vec3 col = (s % 3 == 0) ? glm::vec3(0.74f, 0.96f, 1.0f) : glm::vec3(0.12f, 0.62f, 1.0f);
-        const f32 life = 0.55f + nextRandFloat(m_rngState) * 0.60f;
-        const ImpactSpark sp{origin, vel, col, life, life, -1.8f, 0.026f}; // negative gravity = rising plasma ash!
-        if (m_sparks.size() >= kMaxSparks) {
-            for (size_t k = 1; k < m_sparks.size(); ++k) m_sparks[k - 1] = m_sparks[k];
-            m_sparks[m_sparks.size() - 1] = sp;
-        } else {
-            m_sparks.push_back(sp);
-        }
-    }
-
-    // 3. Electric cyan plasma vapor cloud
-    for (int m = 0; m < 7; ++m) {
-        const f32 a = (static_cast<f32>(m) / 7.0f) * 6.2831853f;
-        const glm::vec3 off(std::cos(a) * 0.30f, (nextRandFloat(m_rngState) - 0.5f) * 1.0f, std::sin(a) * 0.30f);
-        spawnGunSmoke(centerPos + off, off * 1.2f + glm::vec3(0.0f, 0.95f, 0.0f),
-                      0.26f, {0.26f, 0.78f, 1.0f}, 0.48f);
-    }
-}
-
-void PhysicsWorld::spawnMastercraftFrostBreath(glm::vec3 muzzlePos, glm::vec3 forward,
-                                               glm::vec3 right, glm::vec3 up, f32 intensity) noexcept {
-    if (intensity <= 0.05f) {
-        return;
-    }
-    const glm::vec3 fwd = glm::normalize(forward);
-    const glm::vec3 rgt = glm::normalize(right);
-    const glm::vec3 upv = glm::normalize(up);
-
-    // Exhaled glacial mist plumes billowing from the Ice Drake dragon snout
-    const f32 spreadX = (nextRandFloat(m_rngState) - 0.5f) * 0.45f;
-    const f32 spreadY = (nextRandFloat(m_rngState) - 0.4f) * 0.35f;
-    const glm::vec3 mistVel = fwd * (1.25f + intensity * 0.85f) + rgt * spreadX + upv * (0.22f + spreadY);
-    spawnGunSmoke(muzzlePos + fwd * 0.03f, mistVel, 0.042f + intensity * 0.032f,
-                  {0.50f, 0.90f, 1.0f}, 0.42f * intensity);
-
-    // Shimmering micro frost crystals drifting out with the breath
-    for (int s = 0; s < 2; ++s) {
-        const f32 sx = (nextRandFloat(m_rngState) - 0.5f) * 0.85f;
-        const f32 sy = (nextRandFloat(m_rngState) - 0.4f) * 0.65f;
-        const glm::vec3 vel = fwd * (1.8f + nextRandFloat(m_rngState) * 1.6f) + rgt * sx + upv * sy;
-        const glm::vec3 col = (s == 0) ? glm::vec3(0.76f, 0.98f, 1.0f) : glm::vec3(0.18f, 0.78f, 1.0f);
-        const f32 life = 0.24f + nextRandFloat(m_rngState) * 0.18f;
-        const ImpactSpark sp{muzzlePos + fwd * 0.02f, vel, col, life, life, 1.4f, 0.011f};
-        if (m_sparks.size() >= kMaxSparks) {
-            for (size_t k = 1; k < m_sparks.size(); ++k) m_sparks[k - 1] = m_sparks[k];
-            m_sparks[m_sparks.size() - 1] = sp;
-        } else {
-            m_sparks.push_back(sp);
-        }
     }
 }
 
@@ -1143,47 +901,38 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         m_effectVertices.push_back({v3, col});
     };
 
-    // Update & compact active tracers in-place (dual-layer neon core + sheath for Blue Tracers)
+    // Update & compact active tracers in-place
     size_t tWrite = 0;
     for (size_t i = 0; i < m_tracers.size(); ++i) {
         TracerEffect& t = m_tracers[i];
         t.life -= dt;
         if (t.life > 0.0f) {
             const f32 alpha = std::clamp(t.life / t.maxLife, 0.0f, 1.0f);
-            const bool isBlueTracer = (t.color.b > t.color.r + 0.25f);
-            if (isBlueTracer) {
-                // Wide electric-blue plasma outer sheath + razor-bright icy-white core
-                emitQuad(t.start, t.end, 0.022f * (0.45f + 0.55f * alpha),
-                         {t.color.r, t.color.g, t.color.b, t.color.a * alpha * 0.78f});
-                emitQuad(t.start, t.end, 0.0085f * (0.45f + 0.55f * alpha),
-                         {0.82f, 0.97f, 1.00f, alpha * 0.98f});
-            } else {
-                emitQuad(t.start, t.end, 0.012f * (0.4f + 0.6f * alpha),
-                         {t.color.r, t.color.g, t.color.b, t.color.a * alpha});
-            }
+            emitQuad(t.start, t.end, 0.012f * (0.4f + 0.6f * alpha),
+                     {t.color.r, t.color.g, t.color.b, t.color.a * alpha});
             m_tracers[tWrite++] = t;
         }
     }
     m_tracers.truncate(tWrite);
 
-    // Update surface-tinted sparks, blue impact sparks, plasma embers & frost glints
+    // Update surface-tinted sparks
     size_t sWrite = 0;
     for (size_t i = 0; i < m_sparks.size(); ++i) {
         ImpactSpark& sp = m_sparks[i];
         sp.life -= dt;
         if (sp.life > 0.0f) {
             const glm::vec3 prevPos = sp.pos;
-            sp.vel.y -= sp.gravity * dt;
+            sp.vel.y -= 14.0f * dt;
             sp.pos += sp.vel * dt;
             const f32 alpha = std::clamp(sp.life / sp.maxLife, 0.0f, 1.0f);
-            emitQuad(prevPos, sp.pos + sp.vel * 0.014f, sp.width * alpha,
+            emitQuad(prevPos, sp.pos + sp.vel * 0.014f, 0.018f * alpha,
                      {sp.color.r, sp.color.g, sp.color.b, alpha});
             m_sparks[sWrite++] = sp;
         }
     }
     m_sparks.truncate(sWrite);
 
-    // Update layered crossed-quad muzzle flashes (parameterized warm gold vs cryo electric blue)
+    // Update layered crossed-quad muzzle flashes
     size_t fWrite = 0;
     for (size_t i = 0; i < m_flashes.size(); ++i) {
         MuzzleFlashBurst& fl = m_flashes[i];
@@ -1191,8 +940,8 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         if (fl.life > 0.0f) {
             const f32 alpha = std::clamp(fl.life / fl.maxLife, 0.0f, 1.0f);
             const f32 len = fl.size * (0.65f + 0.55f * alpha);
-            const glm::vec4 coreCol(fl.coreColor.r, fl.coreColor.g, fl.coreColor.b, alpha * 0.96f);
-            const glm::vec4 petalCol(fl.petalColor.r, fl.petalColor.g, fl.petalColor.b, alpha * 0.82f);
+            const glm::vec4 coreCol(1.0f, 0.88f, 0.48f, alpha * 0.96f);
+            const glm::vec4 petalCol(1.0f, 0.52f, 0.14f, alpha * 0.82f);
 
             emitQuad(fl.pos, fl.pos + fl.forward * (len * 1.45f), len * 0.24f, coreCol);
             const glm::vec3 d1 = fl.right * std::cos(fl.roll) + fl.up * std::sin(fl.roll);
@@ -1203,22 +952,6 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         }
     }
     m_flashes.truncate(fWrite);
-
-    // Update jagged electric-blue Lightning / Plasma death arcs
-    size_t lWrite = 0;
-    for (size_t i = 0; i < m_lightningArcs.size(); ++i) {
-        LightningArc& arc = m_lightningArcs[i];
-        arc.life -= dt;
-        if (arc.life > 0.0f) {
-            const f32 alpha = std::clamp(arc.life / arc.maxLife, 0.0f, 1.0f);
-            for (u32 seg = 0; seg + 1 < LightningArc::kPointCount; ++seg) {
-                emitQuad(arc.pts[seg], arc.pts[seg + 1], arc.thickness * (0.45f + 0.55f * alpha),
-                         {arc.color.r, arc.color.g, arc.color.b, alpha * 0.95f});
-            }
-            m_lightningArcs[lWrite++] = arc;
-        }
-    }
-    m_lightningArcs.truncate(lWrite);
 
     // Update 3D brass shell casings
     size_t shWrite = 0;
@@ -1250,40 +983,6 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
     }
     m_shells.truncate(shWrite);
 
-    // Update 3D Death Effect Debris (tumbling Cryo Ice Shards & floating 16-bit Digital Voxels)
-    size_t debWrite = 0;
-    for (size_t i = 0; i < m_debris.size(); ++i) {
-        DeathDebris& deb = m_debris[i];
-        deb.life -= dt;
-        if (deb.life > 0.0f) {
-            const f32 grav = deb.floaty ? 2.4f : 15.5f;
-            deb.vel.y -= grav * dt;
-            if (deb.floaty) {
-                const f32 drag = std::exp(-2.4f * dt);
-                deb.vel.x *= drag;
-                deb.vel.z *= drag;
-            }
-            deb.pos += deb.vel * dt;
-            deb.rotEuler += deb.angVel * dt;
-            if (deb.pos.y <= deb.floorY) {
-                deb.pos.y = deb.floorY;
-                if (deb.vel.y < -0.45f) {
-                    deb.vel.y = -deb.vel.y * (deb.floaty ? 0.55f : 0.34f);
-                    deb.vel.x *= 0.68f;
-                    deb.vel.z *= 0.68f;
-                    deb.angVel *= 0.60f;
-                } else {
-                    deb.vel.y = 0.0f;
-                    deb.vel.x *= std::exp(-6.0f * dt);
-                    deb.vel.z *= std::exp(-6.0f * dt);
-                    deb.angVel *= std::exp(-5.0f * dt);
-                }
-            }
-            m_debris[debWrite++] = deb;
-        }
-    }
-    m_debris.truncate(debWrite);
-
     auto emitParticleQuad = [&](glm::vec3 v0, glm::vec3 v1, glm::vec3 v2, glm::vec3 v3, glm::vec4 col, f32 mode) {
         if (m_particleVertices.size() + 6 > m_particleVertices.capacity()) {
             return;
@@ -1313,7 +1012,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
     }
     m_decals.truncate(dWrite);
 
-    // Drifting gunsmoke & cryo frost mist wisps (mode = 0)
+    // Drifting gunsmoke wisps (mode = 0)
     size_t smWrite = 0;
     for (size_t i = 0; i < m_smoke.size(); ++i) {
         SmokePuff& sm = m_smoke[i];
@@ -1324,7 +1023,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             sm.vel.z *= std::exp(-2.2f * dt);
             sm.size += sm.growth * dt;
             const f32 t = 1.0f - std::clamp(sm.life / sm.maxLife, 0.0f, 1.0f);
-            const f32 alpha = (1.0f - t) * (1.0f - t) * sm.baseAlpha;
+            const f32 alpha = (1.0f - t) * (1.0f - t) * 0.34f;
             const glm::vec3 toCam = glm::normalize(cameraPos - sm.pos);
             glm::vec3 r = glm::cross(glm::vec3(0, 1, 0), toCam);
             r = (glm::dot(r, r) < 1e-4f) ? glm::vec3(1, 0, 0) : glm::normalize(r);
@@ -1332,7 +1031,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             const glm::vec3 rx = r * sm.size;
             const glm::vec3 uy = u * sm.size;
             emitParticleQuad(sm.pos - rx - uy, sm.pos + rx - uy, sm.pos + rx + uy, sm.pos - rx + uy,
-                             {sm.color.r, sm.color.g, sm.color.b, alpha}, 0.0f);
+                             {0.82f, 0.84f, 0.87f, alpha}, 0.0f);
             m_smoke[smWrite++] = sm;
         }
     }

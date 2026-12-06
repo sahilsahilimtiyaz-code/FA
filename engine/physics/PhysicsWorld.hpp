@@ -68,8 +68,6 @@ struct ImpactSpark {
     glm::vec3 color{1.0f, 0.58f, 0.16f};
     f32 life = 0.0f;
     f32 maxLife = 0.24f;
-    f32 gravity = 14.0f;
-    f32 width = 0.018f;
 };
 
 struct MuzzleFlashBurst {
@@ -77,8 +75,6 @@ struct MuzzleFlashBurst {
     glm::vec3 forward{0.0f, 0.0f, -1.0f};
     glm::vec3 right{1.0f, 0.0f, 0.0f};
     glm::vec3 up{0.0f, 1.0f, 0.0f};
-    glm::vec3 coreColor{1.0f, 0.88f, 0.48f};
-    glm::vec3 petalColor{1.0f, 0.52f, 0.14f};
     f32 roll = 0.0f;
     f32 size = 0.14f;
     f32 life = 0.0f;
@@ -95,38 +91,9 @@ struct EjectedShell {
     bool bounced = false;
 };
 
-enum class DeathDebrisKind : u8 {
-    IceShard = 0,
-    DigitalVoxel = 1,
-};
-
-struct DeathDebris {
-    glm::vec3 pos{0.0f};
-    glm::vec3 vel{0.0f};
-    glm::vec3 rotEuler{0.0f};
-    glm::vec3 angVel{0.0f};
-    f32 scale = 1.0f;
-    f32 life = 0.0f;
-    f32 maxLife = 1.4f;
-    f32 floorY = 0.02f;
-    DeathDebrisKind kind = DeathDebrisKind::IceShard;
-    bool floaty = false;
-};
-
-struct LightningArc {
-    static constexpr u32 kPointCount = 6;
-    glm::vec3 pts[kPointCount]{};
-    glm::vec3 color{0.36f, 0.86f, 1.0f};
-    f32 thickness = 0.022f;
-    f32 life = 0.0f;
-    f32 maxLife = 0.16f;
-};
-
 struct SmokePuff {
     glm::vec3 pos{0.0f};
     glm::vec3 vel{0.0f};
-    glm::vec3 color{0.82f, 0.84f, 0.87f};
-    f32 baseAlpha = 0.34f;
     f32 size = 0.05f;
     f32 growth = 0.14f;
     f32 life = 0.0f;
@@ -148,15 +115,12 @@ public:
     static constexpr f32 kFixedDt = 1.0f / 60.0f;
     static constexpr size_t kMaxBotSlots = 16;
     static constexpr size_t kMaxTracers = 48;
-    static constexpr size_t kMaxSparks = 180;
+    static constexpr size_t kMaxSparks = 112;
     static constexpr size_t kMaxFlashes = 24;
     static constexpr size_t kMaxShells = 48;
-    static constexpr size_t kMaxDebris = 96;
-    static constexpr size_t kMaxLightningArcs = 36;
-    static constexpr size_t kMaxSmoke = 112;
+    static constexpr size_t kMaxSmoke = 72;
     static constexpr size_t kMaxDecals = 72;
-    static constexpr size_t kMaxTracerVertices =
-        (kMaxTracers * 2 + kMaxSparks + kMaxFlashes * 3 + kMaxLightningArcs * (LightningArc::kPointCount - 1)) * 6 + 1024;
+    static constexpr size_t kMaxTracerVertices = (kMaxTracers + kMaxSparks + kMaxFlashes * 3) * 6 + 1024;
     static constexpr size_t kMaxParticleVertices = (kMaxSmoke + kMaxDecals) * 6;
 
     PhysicsWorld();
@@ -195,25 +159,13 @@ public:
     void spawnTracer(glm::vec3 start, glm::vec3 end,
                      glm::vec4 color = {1.0f, 0.85f, 0.35f, 0.9f}) noexcept;
     void spawnImpactSparks(glm::vec3 point, glm::vec3 normal,
-                           SurfaceMaterial surface = SurfaceMaterial::Concrete,
-                           bool blueTracer = false) noexcept;
-    void spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool headshot,
-                           bool blueTracer = false) noexcept;
+                           SurfaceMaterial surface = SurfaceMaterial::Concrete) noexcept;
+    void spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool headshot) noexcept;
     void spawnImpactDecal(glm::vec3 point, glm::vec3 normal,
                           SurfaceMaterial surface = SurfaceMaterial::Concrete) noexcept;
-    void spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up,
-                          bool blueTracer = false) noexcept;
-    void spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize,
-                       glm::vec3 color = {0.82f, 0.84f, 0.87f}, f32 baseAlpha = 0.34f) noexcept;
+    void spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept;
+    void spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize) noexcept;
     void spawnEjectedShell(glm::vec3 portPos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept;
-
-    // Warzone-style Blue Death Effects & Ice Drake Mastercraft Frost Breath (zero-alloc fixed pools)
-    void spawnCryoShatterEffect(glm::vec3 centerPos, f32 floorY) noexcept;
-    void spawnDigitalDissolveEffect(glm::vec3 centerPos, f32 floorY) noexcept;
-    void spawnLightningArcBurst(glm::vec3 centerPos, f32 radius, u32 boltCount) noexcept;
-    void spawnPlasmaVaporizeEffect(glm::vec3 centerPos, f32 floorY) noexcept;
-    void spawnMastercraftFrostBreath(glm::vec3 muzzlePos, glm::vec3 forward,
-                                     glm::vec3 right, glm::vec3 up, f32 intensity) noexcept;
 
     void updateEffects(f32 dt, glm::vec3 cameraPos) noexcept;
     bool consumeShellClinkEvent() noexcept;
@@ -226,9 +178,6 @@ public:
 
     const EjectedShell* shells() const noexcept { return m_shells.data(); }
     u32 shellCount() const noexcept { return static_cast<u32>(m_shells.size()); }
-
-    const DeathDebris* deathDebris() const noexcept { return m_debris.data(); }
-    u32 deathDebrisCount() const noexcept { return static_cast<u32>(m_debris.size()); }
 
     glm::vec3 characterPosition() const noexcept;
     glm::vec3 characterVelocity() const noexcept;
@@ -247,8 +196,6 @@ private:
     FixedFrameBuffer<ImpactSpark> m_sparks;
     FixedFrameBuffer<MuzzleFlashBurst> m_flashes;
     FixedFrameBuffer<EjectedShell> m_shells;
-    FixedFrameBuffer<DeathDebris> m_debris;
-    FixedFrameBuffer<LightningArc> m_lightningArcs;
     FixedFrameBuffer<SmokePuff> m_smoke;
     FixedFrameBuffer<BulletDecal> m_decals;
     FixedFrameBuffer<TracerVertex> m_effectVertices;

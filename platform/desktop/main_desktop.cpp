@@ -18,8 +18,6 @@ struct DesktopInputContext {
     bool prevQ = false;
     bool prevR = false;
     bool prevE = false;
-    bool prevI = false;
-    bool prevF = false;
     bool prevT = false;
     bool prev1 = false;
     bool prev2 = false;
@@ -195,18 +193,9 @@ int main(int argc, char** argv) {
         input.swapWeaponPressed = eNow && !ctx.prevE;
         ctx.prevE = eNow;
 
-        const bool iNow = glfwGetKey(window, GLFW_KEY_I) == GLFW_PRESS;
-        const bool fNow = glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
-        input.inspectHeld = iNow || fNow;
-        if ((iNow && !ctx.prevI) || (fNow && !ctx.prevF)) {
-            input.inspectPressed = true;
-        }
-        ctx.prevI = iNow;
-        ctx.prevF = fNow;
-
         const bool tNow = glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS;
         if (tNow && !ctx.prevT) {
-            input.cycleDeathEffectPressed = true;
+            input.toggleTemperedPerkPressed = true;
         }
         ctx.prevT = tNow;
 

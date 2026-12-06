@@ -23,24 +23,24 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     m_audio.init(platform);
 
     m_playerHealth = kPlayerMaxHp;
-    m_playerArmor = 50.0f;
+    m_playerArmor = kPlayerMaxArmor;
     m_timeSinceLastHit = 10.0f;
     m_playerRespawnTimer = 0.0f;
     m_victoryResetTimer = 0.0f;
     m_damageVignettePulse = 0.0f;
     m_damageVignetteAngle = 0.0f;
+    m_damageIndicators.clear();
+    m_temperedPerkEnabled = false;
+    m_damageIndicatorMode = DamageIndicatorMode::WarzoneColor;
+    m_armorBrokenBannerTimer = 0.0f;
+    m_hudToastTimer = 0.0f;
+    m_hudToastBuf[0] = '\0';
     m_telemetryExpanded = false;
     m_settingsOpen = false;
     m_settingsFlashRow = -1;
     m_settingsFlashTimer = 0.0f;
     m_frontendFlashBtn = -1;
     m_frontendFlashTimer = 0.0f;
-    m_blueTracersEnabled = true;
-    m_deathEffect = DeathEffectType::Cryo;
-    m_inspectFlash = 0.0f;
-    m_inspectBreathAccum = 0.0f;
-    m_cosmeticToastTimer = 0.0f;
-    m_cosmeticToastBuf[0] = '\0';
 
     m_selectedMapId = GameMapId::ArborValeBr;
     m_loadedMapId = GameMapId::ArborValeBr;
@@ -98,12 +98,14 @@ void EngineApp::beginAsyncLoad(GameMapId mapId, AppScreen targetScreen) {
 
 void EngineApp::resetMatchForCurrentMap() {
     m_playerHealth = kPlayerMaxHp;
-    m_playerArmor = 50.0f;
+    m_playerArmor = kPlayerMaxArmor;
     m_timeSinceLastHit = 10.0f;
     m_playerRespawnTimer = 0.0f;
     m_victoryResetTimer = 0.0f;
     m_damageVignettePulse = 0.0f;
     m_damageVignetteAngle = 0.0f;
+    m_damageIndicators.clear();
+    m_armorBrokenBannerTimer = 0.0f;
     m_physics.teleportCharacter(m_manifest.playerSpawn);
     m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
     m_viewmodel.refillAllAmmo();
@@ -276,8 +278,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
         combat.loadedMapId = m_loadedMapId;
         combat.primaryWeaponName = m_primaryWeaponName;
         combat.secondaryWeaponName = m_secondaryWeaponName;
-        combat.blueTracersEnabled = m_blueTracersEnabled;
-        combat.deathEffect = m_deathEffect;
+        combat.temperedPerkEnabled = m_temperedPerkEnabled;
+        combat.damageIndicatorMode = m_damageIndicatorMode;
 
         input.lookDeltaX = 0.0f;
         input.lookDeltaY = 0.0f;
@@ -285,8 +287,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         input.jumpPressed = false;
         input.reloadPressed = false;
         input.swapWeaponPressed = false;
-        input.inspectPressed = false;
-        input.cycleDeathEffectPressed = false;
+        input.toggleTemperedPerkPressed = false;
         input.selectWeaponSlot = -1;
         input.toggleTelemetryPressed = false;
         input.toggleSettingsPressed = false;
@@ -315,13 +316,13 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_qualityFlash = 1.0f;
         m_audio.play(SoundId::AdsClick, 0.42f, m_settingsOpen ? 1.08f : 0.90f);
     }
-    if (input.cycleDeathEffectPressed) {
-        m_deathEffect = nextDeathEffect(m_deathEffect);
-        std::snprintf(m_cosmeticToastBuf, sizeof(m_cosmeticToastBuf), "DEATH FX: %s",
-                      deathEffectDisplayName(m_deathEffect));
-        m_cosmeticToastTimer = 2.0f;
-        input.cycleDeathEffectPressed = false;
-        m_audio.play(SoundId::AdsClick, 0.48f, 1.14f);
+    if (input.toggleTemperedPerkPressed) {
+        m_temperedPerkEnabled = !m_temperedPerkEnabled;
+        std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "ARMOR PERK: %s",
+                      armorPerkLabel(m_temperedPerkEnabled));
+        m_hudToastTimer = 2.0f;
+        input.toggleTemperedPerkPressed = false;
+        m_audio.play(SoundId::AdsClick, 0.48f, m_temperedPerkEnabled ? 1.16f : 0.94f);
     }
 
     m_settingsFlashTimer = std::max(0.0f, m_settingsFlashTimer - dt);
@@ -332,7 +333,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
     if (m_frontendFlashTimer <= 0.0f) {
         m_frontendFlashBtn = -1;
     }
-    m_cosmeticToastTimer = std::max(0.0f, m_cosmeticToastTimer - dt);
+    m_hudToastTimer = std::max(0.0f, m_hudToastTimer - dt);
 
     // Handle live taps/clicks on the interactive Graphics Settings modal
     if (m_settingsOpen && input.uiTapJustPressed) {
@@ -348,6 +349,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
                 m_playerRespawnTimer = 0.0f;
                 m_victoryResetTimer = 0.0f;
                 m_damageVignettePulse = 0.0f;
+                m_damageIndicators.clear();
+                m_armorBrokenBannerTimer = 0.0f;
             }
             m_audio.play(SoundId::AdsClick, 0.45f, 0.94f);
         } else if (L.settingsCloseBtn.contains(tx, ty) || L.qualityBtn.contains(tx, ty) || !L.settingsModal.contains(tx, ty)) {
@@ -403,13 +406,16 @@ void EngineApp::tick(f32 dt, InputState& input) {
                             p.isCustom = true;
                             break;
                         case 8u:
-                            m_blueTracersEnabled = !m_blueTracersEnabled;
+                            m_temperedPerkEnabled = !m_temperedPerkEnabled;
+                            std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "ARMOR PERK: %s",
+                                          armorPerkLabel(m_temperedPerkEnabled));
+                            m_hudToastTimer = 2.0f;
                             break;
                         case 9u:
-                            m_deathEffect = nextDeathEffect(m_deathEffect);
-                            std::snprintf(m_cosmeticToastBuf, sizeof(m_cosmeticToastBuf), "DEATH FX: %s",
-                                          deathEffectDisplayName(m_deathEffect));
-                            m_cosmeticToastTimer = 2.0f;
+                            m_damageIndicatorMode = nextDamageIndicatorMode(m_damageIndicatorMode);
+                            std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "DMG INDICATOR: %s",
+                                          damageIndicatorModeLabel(m_damageIndicatorMode));
+                            m_hudToastTimer = 2.0f;
                             break;
                         default:
                             break;
@@ -457,11 +463,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
                         uiInput.swapWeaponPressed = true;
                         m_frontendFlashBtn = 0;
                         m_frontendFlashTimer = 0.28f;
-                    } else if (L.lobbyDeathFxBtn.contains(tx, ty)) {
-                        m_deathEffect = nextDeathEffect(m_deathEffect);
+                    } else if (L.lobbyPerkBtn.contains(tx, ty)) {
+                        m_temperedPerkEnabled = !m_temperedPerkEnabled;
                         m_frontendFlashBtn = 3;
                         m_frontendFlashTimer = 0.28f;
-                        m_audio.play(SoundId::AdsClick, 0.48f, 1.14f);
+                        m_audio.play(SoundId::AdsClick, 0.48f, m_temperedPerkEnabled ? 1.16f : 0.94f);
                     } else if (L.lobbySelectMapBtn.contains(tx, ty)) {
                         m_screen = AppScreen::MapSelect;
                         m_frontendFlashBtn = 1;
@@ -545,8 +551,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
         computeLobbyCamera(combat.overrideCamPos, combat.overrideCamTarget);
         combat.overrideFovDeg = 64.0f;
         combat.qualityFlash = m_qualityFlash;
-        combat.blueTracersEnabled = m_blueTracersEnabled;
-        combat.deathEffect = m_deathEffect;
+        combat.temperedPerkEnabled = m_temperedPerkEnabled;
+        combat.damageIndicatorMode = m_damageIndicatorMode;
         combat.telemetryExpanded = m_telemetryExpanded;
         combat.settingsOpen = m_settingsOpen;
         combat.settingsFlashRow = m_settingsFlashRow;
@@ -558,8 +564,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         input.jumpPressed = false;
         input.reloadPressed = false;
         input.swapWeaponPressed = false;
-        input.inspectPressed = false;
-        input.cycleDeathEffectPressed = false;
+        input.toggleTemperedPerkPressed = false;
         input.selectWeaponSlot = -1;
         input.toggleTelemetryPressed = false;
         input.toggleSettingsPressed = false;
@@ -610,8 +615,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
         effectiveInput.adsHeld = false;
         effectiveInput.reloadPressed = false;
         effectiveInput.swapWeaponPressed = false;
-        effectiveInput.inspectPressed = false;
-        effectiveInput.inspectHeld = false;
         effectiveInput.selectWeaponSlot = -1;
     }
 
@@ -622,14 +625,12 @@ void EngineApp::tick(f32 dt, InputState& input) {
     m_reloadFlash = std::max(0.0f, m_reloadFlash - dt * 6.0f);
     m_swapFlash = std::max(0.0f, m_swapFlash - dt * 5.0f);
     m_qualityFlash = std::max(0.0f, m_qualityFlash - dt * 6.0f);
-    m_inspectFlash = std::max(0.0f, m_inspectFlash - dt * 5.0f);
     m_damageVignettePulse = std::max(0.0f, m_damageVignettePulse - dt * 2.2f);
+    m_armorBrokenBannerTimer = std::max(0.0f, m_armorBrokenBannerTimer - dt);
+    m_damageIndicators.update(dt);
 
     if (effectiveInput.reloadPressed) {
         m_reloadFlash = 1.0f;
-    }
-    if (effectiveInput.inspectPressed) {
-        m_inspectFlash = 1.0f;
     }
     if (m_viewmodel.weaponSwapJustTriggered()) {
         m_swapFlash = 1.0f;
@@ -637,15 +638,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
     }
     if (m_viewmodel.firedThisFrame()) {
         m_fireFlash = 1.0f;
-    }
-    if (m_viewmodel.inspectJustStarted()) {
-        m_audio.play(SoundId::InspectStart, 0.86f, 1.0f);
-    }
-    if (m_viewmodel.inspectBreathJustTriggered()) {
-        m_audio.play(SoundId::InspectBreath, 0.90f, 1.0f);
-    }
-    if (m_viewmodel.inspectLockJustTriggered()) {
-        m_audio.play(SoundId::ReloadBolt, 0.65f, 1.15f);
     }
 
     if (m_fps.adsJustToggled()) {
@@ -677,69 +669,45 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_audio.play(SoundId::ShellClink, 0.42f, cp);
     }
 
-    // Shared viewmodel-FOV -> world-FOV alignment helper for muzzle flash, ejected shells, and Mastercraft frost breath
-    const f32 aspect = static_cast<f32>(std::max(1u, logExt.width)) / static_cast<f32>(std::max(1u, logExt.height));
-    const glm::vec3 camOrigin = m_fps.eyePosition();
-    const glm::vec3 camDir = m_fps.forwardDir();
-    const glm::vec3 rightDir = m_fps.rightDir();
-    const glm::vec3 upDir = glm::normalize(glm::cross(rightDir, camDir));
-
-    auto alignVmWorld = [&](glm::vec3 vmWorld) -> glm::vec3 {
-        glm::mat4 worldProj = glm::perspective(glm::radians(m_fps.currentFovDegrees()), aspect, 0.10f, 560.0f);
-        worldProj[1][1] *= -1.0f;
-        const glm::mat4 invWorldViewProj = glm::inverse(worldProj * m_fps.viewMatrix());
-        const glm::mat4 vmViewProj = m_viewmodel.weaponViewProjMatrix(m_fps, aspect);
-        const glm::vec4 clip = vmViewProj * glm::vec4(vmWorld, 1.0f);
-        if (clip.w <= 1e-4f) {
-            return vmWorld;
-        }
-        const glm::vec2 ndc(clip.x / clip.w, clip.y / clip.w);
-        const glm::vec4 farWorld = invWorldViewProj * glm::vec4(ndc, 1.0f, 1.0f);
-        const glm::vec3 rayDir = glm::normalize(glm::vec3(farWorld) / farWorld.w - camOrigin);
-        const f32 dist = std::max(0.18f, glm::length(vmWorld - camOrigin));
-        return camOrigin + rayDir * dist;
-    };
-
-    // Mastercraft "Ice Drake" Stage 3 dragon frost breath plume from muzzle snout
-    if (m_viewmodel.isInspecting() && m_viewmodel.inspectFrostBreathIntensity() > 0.05f) {
-        m_inspectBreathAccum += dt;
-        if (m_inspectBreathAccum >= 0.032f) {
-            m_inspectBreathAccum = 0.0f;
-            const glm::vec3 breathOrigin = alignVmWorld(m_viewmodel.muzzleWorldPos(m_fps));
-            const glm::vec3 breathDir = m_viewmodel.muzzleWorldForward(m_fps);
-            m_physics.spawnMastercraftFrostBreath(
-                breathOrigin, breathDir, rightDir, upDir, m_viewmodel.inspectFrostBreathIntensity());
-        }
-    } else {
-        m_inspectBreathAccum = 0.0f;
-    }
-
     if (m_viewmodel.firedThisFrame()) {
         m_audioRng = m_audioRng * 1664525u + 1013904223u;
         const f32 pitchJitter = 0.94f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.12f;
         const f32 volJitter = 0.88f + static_cast<f32>((m_audioRng >> 16) & 0xFFu) / 255.0f * 0.14f;
         const SoundId shotSfx = (m_viewmodel.activeSlot() == 0u) ? SoundId::RifleShot : SoundId::SmgShot;
         m_audio.play(shotSfx, volJitter, pitchJitter);
-        if (m_blueTracersEnabled) {
-            m_audio.play(SoundId::BlueTracerPing, 0.34f, pitchJitter);
-        }
+
+        // Shared viewmodel-FOV -> world-FOV alignment helper for muzzle flash & ejected shells
+        const f32 aspect = static_cast<f32>(std::max(1u, logExt.width)) / static_cast<f32>(std::max(1u, logExt.height));
+        const glm::vec3 camOrigin = m_fps.eyePosition();
+        const glm::vec3 camDir = m_fps.forwardDir();
+        const glm::vec3 rightDir = m_fps.rightDir();
+        const glm::vec3 upDir = glm::normalize(glm::cross(rightDir, camDir));
+
+        auto alignVmWorld = [&](glm::vec3 vmWorld) -> glm::vec3 {
+            glm::mat4 worldProj = glm::perspective(glm::radians(m_fps.currentFovDegrees()), aspect, 0.10f, 560.0f);
+            worldProj[1][1] *= -1.0f;
+            const glm::mat4 invWorldViewProj = glm::inverse(worldProj * m_fps.viewMatrix());
+            const glm::mat4 vmViewProj = m_viewmodel.weaponViewProjMatrix(m_fps, aspect);
+            const glm::vec4 clip = vmViewProj * glm::vec4(vmWorld, 1.0f);
+            if (clip.w <= 1e-4f) {
+                return vmWorld;
+            }
+            const glm::vec2 ndc(clip.x / clip.w, clip.y / clip.w);
+            const glm::vec4 farWorld = invWorldViewProj * glm::vec4(ndc, 1.0f, 1.0f);
+            const glm::vec3 rayDir = glm::normalize(glm::vec3(farWorld) / farWorld.w - camOrigin);
+            const f32 dist = std::max(0.18f, glm::length(vmWorld - camOrigin));
+            return camOrigin + rayDir * dist;
+        };
 
         const glm::vec3 muzzlePos = alignVmWorld(m_viewmodel.muzzleWorldPos(m_fps));
         const glm::vec3 portPos = alignVmWorld(m_viewmodel.ejectionPortWorldPos(m_fps));
 
-        m_physics.spawnMuzzleFlash(muzzlePos, camDir, rightDir, upDir, m_blueTracersEnabled);
-        if (m_blueTracersEnabled) {
-            m_physics.spawnGunSmoke(muzzlePos, camDir * 0.55f, 0.058f, {0.42f, 0.86f, 1.0f}, 0.24f);
-            m_physics.spawnGunSmoke(portPos, rightDir * 0.35f, 0.038f, {0.58f, 0.90f, 1.0f}, 0.18f);
-        } else {
-            m_physics.spawnGunSmoke(muzzlePos, camDir * 0.55f, 0.055f);
-            m_physics.spawnGunSmoke(portPos, rightDir * 0.35f, 0.036f);
-        }
+        m_physics.spawnMuzzleFlash(muzzlePos, camDir, rightDir, upDir);
+        m_physics.spawnGunSmoke(muzzlePos, camDir * 0.55f, 0.055f);
+        m_physics.spawnGunSmoke(portPos, rightDir * 0.35f, 0.036f);
         m_physics.spawnEjectedShell(portPos, camDir, rightDir, upDir);
 
-        const glm::vec4 tracerCol = m_blueTracersEnabled
-            ? glm::vec4(0.14f, 0.74f, 1.0f, 0.98f)
-            : glm::vec4(1.0f, 0.90f, 0.56f, 0.95f);
+        const glm::vec4 tracerCol(1.0f, 0.90f, 0.56f, 0.95f);
 
         RayHitResult hit;
         if (m_physics.castBulletRay(camOrigin, camDir, 280.0f, hit, true)) {
@@ -749,9 +717,9 @@ void EngineApp::tick(f32 dt, InputState& input) {
                 const ShotImpactOutcome res = m_bots.applyPlayerShotHit(
                     hit.botId, hit.hitZone, hit.distance,
                     m_viewmodel.activeSpec(), m_viewmodel.activeWeaponName(),
-                    m_physics.characterPosition(), m_deathEffect, m_blueTracersEnabled);
+                    m_physics.characterPosition());
                 if (res.hitBot) {
-                    m_physics.spawnBotHitSparks(hit.point, hit.normal, res.headshot, m_blueTracersEnabled);
+                    m_physics.spawnBotHitSparks(hit.point, hit.normal, res.headshot);
                     if (res.headshot) {
                         m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
                     } else {
@@ -762,7 +730,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
                     }
                 }
             } else {
-                m_physics.spawnImpactSparks(hit.point, hit.normal, hit.surfaceMaterial, m_blueTracersEnabled);
+                m_physics.spawnImpactSparks(hit.point, hit.normal, hit.surfaceMaterial);
                 m_physics.spawnImpactDecal(hit.point, hit.normal, hit.surfaceMaterial);
 
                 SoundId impSfx = SoundId::ImpactConcrete;
@@ -796,25 +764,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
     m_bots.update(dt, playerPos, playerEye, m_playerHealth > 0.0f,
                   m_br.currentZoneCenter(), m_br.currentZoneRadius(), m_physics);
 
-    // Distance-attenuated audio for Cryo, 16-Bit Digital, and Lightning/Plasma enemy death effects
-    const u32 fxEvCount = m_bots.deathFxEventCount();
-    const BotDeathFxEvent* fxEvents = m_bots.deathFxEvents();
-    for (u32 f = 0; f < fxEvCount; ++f) {
-        const BotDeathFxEvent& dfx = fxEvents[f];
-        const f32 dist = glm::length(dfx.pos - playerEye);
-        const f32 atten = std::clamp(1.0f - dist / 85.0f, 0.28f, 1.0f);
-        if (dfx.type == DeathEffectType::Cryo) {
-            m_audio.play(dfx.isBurstPhase ? SoundId::CryoShatter : SoundId::CryoFreeze,
-                         atten * (dfx.isBurstPhase ? 0.96f : 0.80f), dfx.isBurstPhase ? 1.0f : 1.04f);
-        } else if (dfx.type == DeathEffectType::Digital) {
-            m_audio.play(SoundId::DigitalDissolve,
-                         atten * (dfx.isBurstPhase ? 0.92f : 0.48f), dfx.isBurstPhase ? 0.98f : 1.32f);
-        } else if (dfx.type == DeathEffectType::Lightning) {
-            m_audio.play(SoundId::LightningZap,
-                         atten * (dfx.isBurstPhase ? 0.96f : 0.72f), dfx.isBurstPhase ? 0.92f : 1.16f);
-        }
-    }
-
     const u32 botShots = m_bots.shotEventCount();
     const BotShotEvent* events = m_bots.shotEvents();
     for (u32 s = 0; s < botShots; ++s) {
@@ -835,20 +784,37 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_audio.play(SoundId::BotShot, atten * 0.68f, bp);
 
         if (ev.hitPlayer && m_playerHealth > 0.0f) {
+            const f32 armorBefore = m_playerArmor;
             const f32 armorAbsorb = std::min(m_playerArmor, ev.damage);
             m_playerArmor -= armorAbsorb;
             const f32 hpDamage = ev.damage - armorAbsorb;
             m_playerHealth = std::max(0.0f, m_playerHealth - hpDamage);
             m_timeSinceLastHit = 0.0f;
-            m_damageVignettePulse = std::min(1.0f, m_damageVignettePulse + (hpDamage > 0.0f ? 0.72f : 0.42f));
+
+            // Warzone Directional Armor Damage classification (Blue = 3P armor, Orange = Tempered 2P, Red = flesh)
+            const DamageHitClassification hitCls =
+                classifyDamageHit(armorBefore, armorAbsorb, hpDamage, m_temperedPerkEnabled);
 
             const glm::vec3 toAtt = ev.attackerPos - playerEye;
-            const glm::vec3 fwdH = glm::normalize(glm::vec3(m_fps.forwardDir().x, 0.0f, m_fps.forwardDir().z) + glm::vec3(1e-5f, 0.0f, 0.0f));
-            const glm::vec3 rightH = glm::normalize(glm::vec3(m_fps.rightDir().x, 0.0f, m_fps.rightDir().z) + glm::vec3(1e-5f, 0.0f, 0.0f));
-            m_damageVignetteAngle = std::atan2(glm::dot(toAtt, rightH), glm::dot(toAtt, fwdH));
+            m_damageIndicators.addHit(toAtt.x, toAtt.z, hitCls.hitType, ev.damage, hitCls.armorBroken);
 
-            m_fps.addCameraKick(0.008f, (bp - 1.0f) * 0.04f, (bp - 1.0f) * 0.06f);
-            m_audio.play(SoundId::PlayerHurt, 0.85f, bp);
+            if (hitCls.armorBroken) {
+                m_armorBrokenBannerTimer = 1.35f;
+                m_audio.play(SoundId::ArmorBreak, 0.92f, bp);
+            } else if (hitCls.hitType != DamageHitType::HealthRed) {
+                m_audio.play(SoundId::ArmorHit, 0.82f, bp);
+            }
+
+            // Crimson screen-edge vignette & flesh impact cue trigger only when base health takes damage
+            if (hpDamage > 0.01f) {
+                m_damageVignettePulse = std::min(1.0f, m_damageVignettePulse + 0.72f);
+                const glm::vec3 fwdH = glm::normalize(glm::vec3(m_fps.forwardDir().x, 0.0f, m_fps.forwardDir().z) + glm::vec3(1e-5f, 0.0f, 0.0f));
+                const glm::vec3 rightH = glm::normalize(glm::vec3(m_fps.rightDir().x, 0.0f, m_fps.rightDir().z) + glm::vec3(1e-5f, 0.0f, 0.0f));
+                m_damageVignetteAngle = std::atan2(glm::dot(toAtt, rightH), glm::dot(toAtt, fwdH));
+                m_audio.play(SoundId::PlayerHurt, 0.86f, bp);
+            }
+
+            m_fps.addCameraKick(hpDamage > 0.01f ? 0.009f : 0.005f, (bp - 1.0f) * 0.04f, (bp - 1.0f) * 0.06f);
 
             if (m_playerHealth <= 0.0f) {
                 m_bots.notifyPlayerEliminated("HOSTILE");
@@ -910,11 +876,13 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.reloadFlash = m_reloadFlash;
     combat.swapFlash = m_swapFlash;
     combat.qualityFlash = m_qualityFlash;
-    combat.inspectFlash = m_inspectFlash;
-    combat.blueTracersEnabled = m_blueTracersEnabled;
-    combat.deathEffect = m_deathEffect;
-    combat.cosmeticToastText = (m_cosmeticToastTimer > 0.0f) ? m_cosmeticToastBuf : nullptr;
-    combat.cosmeticToastAlpha = std::clamp(m_cosmeticToastTimer / 0.45f, 0.0f, 1.0f);
+    combat.damageArcs = m_damageIndicators.data();
+    combat.damageArcCount = m_damageIndicators.capacity();
+    combat.temperedPerkEnabled = m_temperedPerkEnabled;
+    combat.damageIndicatorMode = m_damageIndicatorMode;
+    combat.armorBrokenBannerAlpha = std::clamp(m_armorBrokenBannerTimer / 0.45f, 0.0f, 1.0f);
+    combat.hudToastText = (m_hudToastTimer > 0.0f) ? m_hudToastBuf : nullptr;
+    combat.hudToastAlpha = std::clamp(m_hudToastTimer / 0.45f, 0.0f, 1.0f);
     combat.telemetryExpanded = m_telemetryExpanded;
     combat.settingsOpen = m_settingsOpen;
     combat.settingsFlashRow = m_settingsFlashRow;
@@ -926,8 +894,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
     input.jumpPressed = false;
     input.reloadPressed = false;
     input.swapWeaponPressed = false;
-    input.inspectPressed = false;
-    input.cycleDeathEffectPressed = false;
+    input.toggleTemperedPerkPressed = false;
     input.selectWeaponSlot = -1;
     input.toggleTelemetryPressed = false;
     input.toggleSettingsPressed = false;

@@ -5,7 +5,6 @@
 #include "engine/assets/GltfLoader.hpp"
 #include "engine/assets/MapLoader.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
-#include "engine/gameplay/CosmeticFx.hpp"
 #include "engine/gameplay/WeaponViewmodel.hpp"
 #include <glm/glm.hpp>
 #include <array>
@@ -23,7 +22,6 @@ struct HitConfirmEvent {
     bool active = false;
     HitZone zone = HitZone::None;
     bool lethal = false;
-    bool blueTracer = false;
     f32 timer = 0.0f;
     f32 duration = 0.14f;
 };
@@ -34,7 +32,6 @@ struct KillFeedEntry {
     char victim[16]{};
     char weapon[16]{};
     bool headshot = false;
-    DeathEffectType deathEffect = DeathEffectType::Standard;
     f32 ageSec = 0.0f;
 };
 
@@ -46,18 +43,11 @@ struct BotShotEvent {
     f32 damage = 0.0f;
 };
 
-struct BotDeathFxEvent {
-    DeathEffectType type = DeathEffectType::Standard;
-    glm::vec3 pos{0.0f};
-    bool isBurstPhase = false; // false = initial freeze/zap start, true = final shatter/dissolve/vaporize burst
-};
-
 struct BotRenderPart {
     glm::mat4 model{1.0f};
     u32 submeshIndex = 0;
     u32 materialIndex = 0;
     AABB worldBounds{};
-    u32 fxPacked = 0; // Packed InstanceFxMode + intensity for GPUInstanceData::materialAndFlags[3]
 };
 
 struct BotEntity {
@@ -78,11 +68,6 @@ struct BotEntity {
     f32 deathBlend = 0.0f;
     f32 flinchTimer = 0.0f;
     f32 aimBlend = 0.0f;
-    f32 blueHitFlashTimer = 0.0f;
-    DeathEffectType deathEffect = DeathEffectType::Standard;
-    f32 deathFxTimer = 0.0f;
-    f32 lightningArcCooldown = 0.0f;
-    bool deathShattered = false;
 
     f32 aiTimer = 0.0f;
     f32 reactionTimer = 0.0f;
@@ -117,7 +102,6 @@ public:
     static constexpr size_t kPartsPerBot = 9;
     static constexpr size_t kMaxRenderParts = kMaxBots * kPartsPerBot;
     static constexpr size_t kMaxShotEvents = 32;
-    static constexpr size_t kMaxDeathFxEvents = 16;
     static constexpr f32 kKillFeedLifetimeSec = 4.5f;
 
     BotSystem();
@@ -147,9 +131,7 @@ public:
                                          f32 hitDistance,
                                          const WeaponSpec& weapon,
                                          const char* weaponName,
-                                         glm::vec3 playerPos,
-                                         DeathEffectType activeDeathEffect = DeathEffectType::Cryo,
-                                         bool blueTracers = true) noexcept;
+                                         glm::vec3 playerPos) noexcept;
 
     void notifyPlayerEliminated(const char* killerName) noexcept;
 
@@ -159,9 +141,6 @@ public:
 
     const BotShotEvent* shotEvents() const noexcept { return m_shotEvents.data(); }
     u32 shotEventCount() const noexcept { return static_cast<u32>(m_shotEvents.size()); }
-
-    const BotDeathFxEvent* deathFxEvents() const noexcept { return m_deathFxEvents.data(); }
-    u32 deathFxEventCount() const noexcept { return static_cast<u32>(m_deathFxEvents.size()); }
 
     const HitConfirmEvent& hitConfirm() const noexcept { return m_hitConfirm; }
     const KillFeedEntry* killFeed() const noexcept { return m_killFeed.data(); }
@@ -179,8 +158,7 @@ private:
     void spawnBotAt(BotEntity& bot, glm::vec3 spawnPos, u32 wpIdx) noexcept;
     void tickBotAi20Hz(BotEntity& bot, glm::vec3 playerPos, glm::vec3 playerEyePos,
                        bool playerAlive, const PhysicsWorld& physics) noexcept;
-    void pushKillFeed(const char* killer, const char* victim, const char* weapon,
-                      bool headshot, DeathEffectType deathEffect = DeathEffectType::Standard) noexcept;
+    void pushKillFeed(const char* killer, const char* victim, const char* weapon, bool headshot) noexcept;
     void emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& physics) noexcept;
     f32 nextRand01() noexcept;
 
@@ -200,7 +178,6 @@ private:
     BotMeshIndices m_meshes{};
     FixedFrameBuffer<BotRenderPart> m_renderParts;
     FixedFrameBuffer<BotShotEvent> m_shotEvents;
-    FixedFrameBuffer<BotDeathFxEvent> m_deathFxEvents;
 
     u32 m_activeBotCount = 0;
     u32 m_aliveBots = 0;

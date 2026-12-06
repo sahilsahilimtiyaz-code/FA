@@ -45,7 +45,6 @@ struct TouchState {
     int32_t slidePointerId = -1;
     int32_t reloadPointerId = -1;
     int32_t swapPointerId = -1;
-    int32_t inspectPointerId = -1;
     int32_t qualityPointerId = -1;
     int32_t telemetryPointerId = -1;
 
@@ -121,10 +120,6 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.touch.swapPointerId = ptr.id;
                 rt.input.swapWeaponHeld = true;
                 rt.input.swapWeaponPressed = true;
-            } else if (layout.inspectBtn.contains(x, y)) {
-                rt.touch.inspectPointerId = ptr.id;
-                rt.input.inspectHeld = true;
-                rt.input.inspectPressed = true;
             } else if (x < W * 0.45f && rt.touch.movePointerId == -1) {
                 rt.touch.movePointerId = ptr.id;
                 rt.touch.moveOriginX = x;
@@ -204,10 +199,6 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.touch.swapPointerId = -1;
                 rt.input.swapWeaponHeld = false;
             }
-            if (id == rt.touch.inspectPointerId) {
-                rt.touch.inspectPointerId = -1;
-                rt.input.inspectHeld = false;
-            }
             if (id == rt.touch.qualityPointerId) {
                 rt.touch.qualityPointerId = -1;
                 rt.input.qualityHeld = false;
@@ -227,7 +218,6 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             releaseId(rt.touch.slidePointerId);
             releaseId(rt.touch.reloadPointerId);
             releaseId(rt.touch.swapPointerId);
-            releaseId(rt.touch.inspectPointerId);
             releaseId(rt.touch.qualityPointerId);
             releaseId(rt.touch.telemetryPointerId);
         } else if (actionIndex >= 0 && actionIndex < static_cast<int32_t>(ev.pointerCount)) {

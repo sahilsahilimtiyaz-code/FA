@@ -314,129 +314,37 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // CryoFreeze: crystalline harmonic frost lock-in + icy crackle (280 ms)
+    // ArmorHit: ballistic ceramic plate thud + crisp Kevlar impact ping (140 ms)
     {
-        auto& s = m_clips[static_cast<size_t>(SoundId::CryoFreeze)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.28f);
+        auto& s = m_clips[static_cast<size_t>(SoundId::ArmorHit)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.14f);
         s.resize(n);
         for (size_t i = 0; i < n; ++i) {
             const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 env = std::min(1.0f, t / 0.015f) * std::exp(-t * 11.5f);
-            const f32 sweep = 1480.0f + 1900.0f * (1.0f - std::exp(-t * 9.0f));
-            const f32 chime = std::sin(2.0f * 3.14159265f * sweep * t) * 0.42f +
-                              std::sin(2.0f * 3.14159265f * (sweep * 1.5f) * t) * 0.28f;
-            const f32 crackle = (std::fabs(pseudoNoise(rng)) > 0.78f ? pseudoNoise(rng) : 0.0f) * 0.55f;
-            s[i] = std::tanh((chime + crackle) * env * 1.5f) * 0.74f;
+            const f32 thud = std::exp(-t * 36.0f) * std::sin(2.0f * 3.14159265f * (165.0f * std::exp(-t * 14.0f) + 68.0f) * t);
+            const f32 platePing = std::exp(-t * 48.0f) * (
+                std::sin(2.0f * 3.14159265f * 1120.0f * t) * 0.42f +
+                std::sin(2.0f * 3.14159265f * 1840.0f * t) * 0.24f);
+            const f32 snap = std::exp(-t * 95.0f) * pseudoNoise(rng) * 0.55f;
+            s[i] = std::tanh((thud * 0.68f + platePing + snap) * 1.35f) * 0.78f;
         }
     }
 
-    // CryoShatter: crisp ice burst + sparkling crystalline shard scatter + sub impact (420 ms)
+    // ArmorBreak: sharp Warzone ceramic plate shatter + metallic crack (320 ms)
     {
-        auto& s = m_clips[static_cast<size_t>(SoundId::CryoShatter)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.42f);
+        auto& s = m_clips[static_cast<size_t>(SoundId::ArmorBreak)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.32f);
         s.resize(n);
         for (size_t i = 0; i < n; ++i) {
             const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 burst = std::exp(-t * 58.0f) * pseudoNoise(rng) * 0.90f;
-            const f32 sub = std::exp(-t * 24.0f) * std::sin(2.0f * 3.14159265f * (120.0f * std::exp(-t * 8.0f) + 48.0f) * t) * 0.55f;
-            const f32 shardEnv = std::exp(-t * 9.5f);
-            const f32 shards = (std::sin(2.0f * 3.14159265f * 3120.0f * t) * 0.35f +
-                                std::sin(2.0f * 3.14159265f * 4680.0f * t) * 0.28f +
-                                std::sin(2.0f * 3.14159265f * 6240.0f * t) * 0.22f) *
-                               (0.55f + 0.45f * std::sin(2.0f * 3.14159265f * 34.0f * t)) * shardEnv;
-            s[i] = std::tanh((burst + sub + shards) * 1.35f) * 0.80f;
-        }
-    }
-
-    // DigitalDissolve: 16-bit descending square/stepped arpeggio + bitcrushed pixel scatter (360 ms)
-    {
-        auto& s = m_clips[static_cast<size_t>(SoundId::DigitalDissolve)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.36f);
-        s.resize(n);
-        static constexpr f32 kArpNotes[6] = {1567.98f, 1318.51f, 1046.50f, 783.99f, 523.25f, 349.23f};
-        f32 heldNoise = 0.0f;
-        for (size_t i = 0; i < n; ++i) {
-            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const size_t stepIdx = std::min<size_t>(5, static_cast<size_t>(t / 0.055f));
-            const f32 freq = kArpNotes[stepIdx];
-            const f32 sq = (std::sin(2.0f * 3.14159265f * freq * t) >= 0.0f) ? 1.0f : -1.0f;
-            const f32 subSq = (std::sin(2.0f * 3.14159265f * (freq * 0.5f) * t) >= 0.0f) ? 0.5f : -0.5f;
-            if ((i % 10) == 0) {
-                heldNoise = std::round(pseudoNoise(rng) * 4.0f) * 0.25f; // Sample-and-hold 16-bit glitch noise
-            }
-            const f32 env = std::exp(-t * 7.2f);
-            s[i] = std::tanh((sq * 0.40f + subSq * 0.28f + heldNoise * 0.45f) * env * 1.4f) * 0.72f;
-        }
-    }
-
-    // LightningZap: rapid crackling electric arc pulses + high-voltage plasma sweep (380 ms)
-    {
-        auto& s = m_clips[static_cast<size_t>(SoundId::LightningZap)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.38f);
-        s.resize(n);
-        for (size_t i = 0; i < n; ++i) {
-            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 env = std::exp(-t * 8.5f);
-            const f32 arcMod = 0.5f + 0.5f * std::sin(2.0f * 3.14159265f * 68.0f * t);
-            const f32 buzz = std::sin(2.0f * 3.14159265f * (210.0f + 140.0f * arcMod) * t);
-            const f32 zapNoise = pseudoNoise(rng) * (0.45f + 0.55f * arcMod);
-            const f32 plasmaSweep = std::sin(2.0f * 3.14159265f * (2200.0f * std::exp(-t * 6.0f) + 320.0f) * t) * 0.42f;
-            s[i] = std::tanh((buzz * 0.45f + zapNoise * 0.65f + plasmaSweep) * env * 1.6f) * 0.78f;
-        }
-    }
-
-    // InspectStart: Ice Drake dragon wings mechanical unfold + glacial resonance chime (450 ms)
-    {
-        auto& s = m_clips[static_cast<size_t>(SoundId::InspectStart)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.45f);
-        s.resize(n);
-        f32 bp = 0.0f;
-        for (size_t i = 0; i < n; ++i) {
-            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 swell = std::sin(std::min(1.0f, t / 0.45f) * 3.14159265f);
-            bp = bp * 0.84f + pseudoNoise(rng) * 0.16f;
-            const f32 chime = std::exp(-t * 6.5f) * (
-                std::sin(2.0f * 3.14159265f * 880.0f * t) * 0.35f +
-                std::sin(2.0f * 3.14159265f * 1318.5f * t) * 0.30f +
-                std::sin(2.0f * 3.14159265f * 1760.0f * t) * 0.22f);
-            const f32 latch = (t > 0.14f) ? std::exp(-(t - 0.14f) * 85.0f) * std::sin(2.0f * 3.14159265f * 1950.0f * t) * 0.45f : 0.0f;
-            s[i] = std::tanh((bp * swell * 0.85f + chime + latch) * 1.25f) * 0.72f;
-        }
-    }
-
-    // InspectBreath: icy dragon frost exhale whoosh + shimmering cryo harmonic chord (700 ms)
-    {
-        auto& s = m_clips[static_cast<size_t>(SoundId::InspectBreath)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.70f);
-        s.resize(n);
-        f32 lp = 0.0f;
-        f32 hp = 0.0f;
-        for (size_t i = 0; i < n; ++i) {
-            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 env = std::min(1.0f, t / 0.09f) * std::exp(-std::max(0.0f, t - 0.15f) * 4.2f);
-            const f32 white = pseudoNoise(rng);
-            lp = lp * 0.88f + white * 0.12f;
-            hp = white - lp;
-            const f32 frostWind = (lp * 0.55f + hp * 0.48f) * (0.75f + 0.25f * std::sin(2.0f * 3.14159265f * 9.0f * t));
-            const f32 cryoChord = (std::sin(2.0f * 3.14159265f * 587.33f * t) * 0.20f +
-                                   std::sin(2.0f * 3.14159265f * 1174.66f * t) * 0.18f +
-                                   std::sin(2.0f * 3.14159265f * 2349.32f * t) * 0.14f) * std::exp(-t * 3.2f);
-            s[i] = std::tanh((frostWind * 0.95f + cryoChord) * env * 1.35f) * 0.74f;
-        }
-    }
-
-    // BlueTracerPing: crisp subtle high-tech cryo energy layer mixed onto Blue Tracer gunfire (120 ms)
-    {
-        auto& s = m_clips[static_cast<size_t>(SoundId::BlueTracerPing)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.12f);
-        s.resize(n);
-        for (size_t i = 0; i < n; ++i) {
-            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 env = std::exp(-t * 42.0f);
-            const f32 fSweep = 2600.0f * std::exp(-t * 22.0f) + 640.0f;
-            const f32 chirp = std::sin(2.0f * 3.14159265f * fSweep * t) * 0.55f +
-                              std::sin(2.0f * 3.14159265f * (fSweep * 1.5f) * t) * 0.25f;
-            s[i] = chirp * env * 0.52f;
+            const f32 crack = std::exp(-t * 55.0f) * pseudoNoise(rng) * 0.92f;
+            const f32 thump = std::exp(-t * 24.0f) * std::sin(2.0f * 3.14159265f * (135.0f * std::exp(-t * 9.0f) + 52.0f) * t) * 0.58f;
+            const f32 shardEnv = std::exp(-t * 12.0f);
+            const f32 shards = (std::sin(2.0f * 3.14159265f * 2650.0f * t) * 0.34f +
+                                std::sin(2.0f * 3.14159265f * 3920.0f * t) * 0.26f +
+                                std::sin(2.0f * 3.14159265f * 5180.0f * t) * 0.20f) *
+                               (0.55f + 0.45f * std::sin(2.0f * 3.14159265f * 42.0f * t)) * shardEnv;
+            s[i] = std::tanh((crack + thump + shards) * 1.45f) * 0.84f;
         }
     }
 }

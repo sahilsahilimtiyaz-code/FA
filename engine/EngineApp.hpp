@@ -9,7 +9,7 @@
 #include "engine/gameplay/WeaponViewmodel.hpp"
 #include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
-#include "engine/gameplay/CosmeticFx.hpp"
+#include "engine/gameplay/DamageIndicator.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/renderer/ForwardRenderer.hpp"
 #include <memory>
@@ -79,12 +79,18 @@ private:
     static constexpr f32 kPlayerMaxArmor = 100.0f;
     static constexpr f32 kRegenDelaySec = 4.5f;
     f32 m_playerHealth = kPlayerMaxHp;
-    f32 m_playerArmor = 50.0f;
+    f32 m_playerArmor = kPlayerMaxArmor;
     f32 m_timeSinceLastHit = 10.0f;
     f32 m_playerRespawnTimer = 0.0f;
     f32 m_victoryResetTimer = 0.0f;
     f32 m_damageVignettePulse = 0.0f;
     f32 m_damageVignetteAngle = 0.0f;
+    DamageIndicatorPool m_damageIndicators;
+    bool m_temperedPerkEnabled = false;
+    DamageIndicatorMode m_damageIndicatorMode = DamageIndicatorMode::WarzoneColor;
+    f32 m_armorBrokenBannerTimer = 0.0f;
+    f32 m_hudToastTimer = 0.0f;
+    char m_hudToastBuf[48] = {};
 
     f32 m_totalTime = 0.0f;
     f32 m_fpsAccumTime = 0.0f;
@@ -95,12 +101,6 @@ private:
     f32 m_reloadFlash = 0.0f;
     f32 m_swapFlash = 0.0f;
     f32 m_qualityFlash = 0.0f;
-    f32 m_inspectFlash = 0.0f;
-    bool m_blueTracersEnabled = true;
-    DeathEffectType m_deathEffect = DeathEffectType::Cryo;
-    f32 m_inspectBreathAccum = 0.0f;
-    f32 m_cosmeticToastTimer = 0.0f;
-    char m_cosmeticToastBuf[48] = {};
     u32 m_audioRng = 0x9E3779B9u;
 };
 

@@ -165,68 +165,9 @@ void appendTaperedLimbVerts(LoadedSceneData& scene, u32 baseVertex,
     }
 }
 
-u32 appendCrystalSubmesh(LoadedSceneData& scene, glm::vec3 halfExtents, u32 materialIndex) {
-    const u32 baseVertex = static_cast<u32>(scene.vertices.size());
-    const u32 firstIndex = static_cast<u32>(scene.indices.size());
-
-    const glm::vec3 top(0.0f,  halfExtents.y, 0.0f);
-    const glm::vec3 bot(0.0f, -halfExtents.y, 0.0f);
-    const glm::vec3 ring[4] = {
-        { halfExtents.x, 0.0f, 0.0f},
-        { 0.0f, 0.0f, -halfExtents.z},
-        {-halfExtents.x, 0.0f, 0.0f},
-        { 0.0f, 0.0f,  halfExtents.z},
-    };
-
-    auto pushTri = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c) {
-        const glm::vec3 e1 = b - a;
-        const glm::vec3 e2 = c - a;
-        const glm::vec3 n = glm::normalize(glm::cross(e1, e2));
-        const glm::vec3 t = glm::normalize(e1);
-        const u32 vBase = static_cast<u32>(scene.vertices.size()) - baseVertex;
-        scene.vertices.push_back({a, n, {0.5f, 0.0f}, {t, 1.0f}, {0.5f, 0.5f}});
-        scene.vertices.push_back({b, n, {0.0f, 1.0f}, {t, 1.0f}, {0.5f, 0.5f}});
-        scene.vertices.push_back({c, n, {1.0f, 1.0f}, {t, 1.0f}, {0.5f, 0.5f}});
-        scene.indices.push_back(vBase + 0);
-        scene.indices.push_back(vBase + 1);
-        scene.indices.push_back(vBase + 2);
-    };
-
-    for (u32 i = 0; i < 4; ++i) {
-        const u32 next = (i + 1u) % 4u;
-        pushTri(top, ring[i], ring[next]);
-        pushTri(bot, ring[next], ring[i]);
-    }
-
-    MeshSubmesh sub;
-    sub.firstIndex = firstIndex;
-    sub.indexCount = 24;
-    sub.vertexOffset = static_cast<i32>(baseVertex);
-    sub.materialIndex = materialIndex;
-    sub.localBounds = computeBounds(scene.vertices.data() + baseVertex, 24);
-    scene.submeshes.push_back(sub);
-    return static_cast<u32>(scene.submeshes.size() - 1);
-}
-
 void addViewmodelBox(LoadedSceneData& scene, u32 slotIdx, glm::vec3 center, glm::vec3 halfExtents,
                      u32 materialIndex, WeaponPartRole role, glm::mat4 extraRot = glm::mat4(1.0f)) {
     const u32 subIdx = appendBoxSubmesh(scene, halfExtents, 1.0f, materialIndex);
-    const glm::mat4 model = glm::translate(glm::mat4(1.0f), center) * extraRot;
-    SceneInstance inst;
-    inst.model = model;
-    inst.submeshIndex = subIdx;
-    inst.materialIndex = materialIndex;
-    inst.worldBounds = transformAABB(scene.submeshes[subIdx].localBounds, model);
-    inst.castsShadow = false;
-    inst.useLightmap = false;
-    inst.isViewmodel = true;
-    inst.partRole = role;
-    scene.weaponSlots[slotIdx].parts.push_back(inst);
-}
-
-void addViewmodelCrystal(LoadedSceneData& scene, u32 slotIdx, glm::vec3 center, glm::vec3 halfExtents,
-                         u32 materialIndex, WeaponPartRole role, glm::mat4 extraRot = glm::mat4(1.0f)) {
-    const u32 subIdx = appendCrystalSubmesh(scene, halfExtents, materialIndex);
     const glm::mat4 model = glm::translate(glm::mat4(1.0f), center) * extraRot;
     SceneInstance inst;
     inst.model = model;
@@ -505,47 +446,6 @@ void ProceduralArena::buildEnvironment(bool buildFallbackMap,
         outScene.shellMaterialIndex = matBrass;
         outScene.hasShellMesh = true;
     }
-
-    // Procedural 3D Death Effect Debris: Faceted Cryo Ice Crystal Shard + 16-Bit Digital Voxel Cube
-    {
-        MaterialDesc iceMat;
-        iceMat.baseColorFactor = {0.42f, 0.90f, 1.0f, 1.0f};
-        iceMat.emissiveFactor = {0.16f, 0.74f, 1.0f};
-        iceMat.emissiveStrength = 3.8f;
-        iceMat.metallicFactor = 0.16f;
-        iceMat.roughnessFactor = 0.09f;
-        iceMat.albedoTexIndex = whiteTex;
-        iceMat.normalTexIndex = flatNormalTex;
-        iceMat.mrTexIndex = whiteTex;
-        iceMat.occlusionTexIndex = whiteTex;
-        iceMat.emissiveTexIndex = whiteTex;
-        iceMat.surfaceClass = 1u;
-        iceMat.detailStrength = 0.35f;
-        iceMat.edgeWear = 0.85f;
-        outScene.materials.push_back(iceMat);
-        const u32 matCryoShard = static_cast<u32>(outScene.materials.size() - 1);
-
-        MaterialDesc voxMat;
-        voxMat.baseColorFactor = {0.12f, 0.78f, 1.0f, 1.0f};
-        voxMat.emissiveFactor = {0.10f, 0.72f, 1.0f};
-        voxMat.emissiveStrength = 5.6f;
-        voxMat.metallicFactor = 0.12f;
-        voxMat.roughnessFactor = 0.16f;
-        voxMat.albedoTexIndex = whiteTex;
-        voxMat.normalTexIndex = flatNormalTex;
-        voxMat.mrTexIndex = whiteTex;
-        voxMat.occlusionTexIndex = whiteTex;
-        voxMat.emissiveTexIndex = whiteTex;
-        voxMat.surfaceClass = 4u;
-        outScene.materials.push_back(voxMat);
-        const u32 matDigitalVoxel = static_cast<u32>(outScene.materials.size() - 1);
-
-        outScene.iceShardSubmeshIndex = appendCrystalSubmesh(outScene, {0.036f, 0.095f, 0.028f}, matCryoShard);
-        outScene.iceShardMaterialIndex = matCryoShard;
-        outScene.voxelSubmeshIndex = appendBoxSubmesh(outScene, {0.045f, 0.045f, 0.045f}, 1.0f, matDigitalVoxel);
-        outScene.voxelMaterialIndex = matDigitalVoxel;
-        outScene.hasDebrisMeshes = true;
-    }
 }
 
 void ProceduralArena::buildFallbackWeaponSlot(u32 slotIdx, LoadedSceneData& outScene) {
@@ -783,86 +683,6 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
         buildLimbBatch(matSleeve, WeaponPartRole::LeftHand, [&](u32 bv) {
             appendTaperedLimbVerts(outScene, bv, lWrist + glm::vec3(-0.012f, -0.010f, 0.026f), lElbow, {0.035f, 0.032f}, {0.047f, 0.044f}, 10);
         });
-    }
-
-    // 3. "Ice Drake" Mastercraft Blueprint Attachments (Articulated Dragon Wings, Cryo Spine, Levitating Core, Frost Jaw)
-    // Positioned below/beside the holographic sightline so ADS remains crisp while Mastercraft Inspect unfolds dramatically.
-    {
-        const u32 matDrakeArmor = makeAttachMat({0.075f, 0.125f, 0.220f, 1.0f}, 0.86f, 0.30f, 0.35f, {0.08f, 0.45f, 0.90f},
-                                                1u, 0.85f, 0.82f, 240.0f);
-        const u32 matDrakeIce   = makeAttachMat({0.46f, 0.90f, 1.00f, 1.0f}, 0.22f, 0.10f, 2.80f, {0.16f, 0.74f, 1.00f},
-                                                1u, 0.40f, 0.90f, 180.0f);
-        const u32 matDrakeCore  = makeAttachMat({0.78f, 0.97f, 1.00f, 1.0f}, 0.05f, 0.08f, 7.20f, {0.22f, 0.86f, 1.00f},
-                                                4u, 0.0f, 0.0f, 1.0f);
-
-        const f32 sc = (slotIdx == 0u) ? 1.0f : 0.78f;
-        const glm::vec3 railBase = slot.hasOpticMount ? slot.opticMountLocalPos : glm::vec3(0.0f, 0.038f, -0.02f);
-        const f32 wingY = railBase.y - 0.024f;
-        const f32 wingZ = railBase.z - 0.055f * sc;
-
-        // Articulated Left & Right Dragon Wings (folded sleekly along flanks at rest; unfold & beat during Mastercraft Inspect)
-        for (int side = -1; side <= 1; side += 2) {
-            const f32 sx = static_cast<f32>(side);
-            const WeaponPartRole wingRole = (side < 0)
-                ? WeaponPartRole::MastercraftWingLeft
-                : WeaponPartRole::MastercraftWingRight;
-
-            // Armored dragon wing bone spar anchored to receiver flank
-            const glm::mat4 sparRot = glm::rotate(glm::mat4(1.0f), glm::radians(sx * 10.0f), {0.0f, 1.0f, 0.0f})
-                                    * glm::rotate(glm::mat4(1.0f), glm::radians(8.0f), {1.0f, 0.0f, 0.0f});
-            addViewmodelBox(outScene, slotIdx, {sx * 0.033f, wingY + 0.004f, wingZ - 0.045f * sc},
-                            {0.0045f, 0.0075f, 0.072f * sc}, matDrakeArmor, wingRole, sparRot);
-
-            // 3 layered crystalline ice wing pinions fanning back & outward
-            for (int f = 0; f < 3; ++f) {
-                const f32 frac = static_cast<f32>(f);
-                const f32 featherLen = (0.068f - frac * 0.011f) * sc;
-                const f32 featherH   = (0.018f - frac * 0.0025f) * sc;
-                const glm::vec3 fPos(
-                    sx * (0.036f + frac * 0.003f),
-                    wingY - 0.004f - frac * 0.007f,
-                    wingZ - (0.025f + frac * 0.034f) * sc);
-                const glm::mat4 fRot =
-                    glm::rotate(glm::mat4(1.0f), glm::radians(sx * (14.0f + frac * 6.0f)), {0.0f, 1.0f, 0.0f}) *
-                    glm::rotate(glm::mat4(1.0f), glm::radians(-12.0f - frac * 7.0f), {1.0f, 0.0f, 0.0f}) *
-                    glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), {1.0f, 0.0f, 0.0f});
-                addViewmodelCrystal(outScene, slotIdx, fPos, {0.0038f, featherLen, featherH},
-                                    (f == 1) ? matDrakeIce : ((f == 0) ? matDrakeIce : matDrakeArmor),
-                                    wingRole, fRot);
-            }
-        }
-
-        // Dorsal Cryo-Dragon Spine Scales along forward handguard (below optic sightline)
-        for (int i = 0; i < 4; ++i) {
-            const f32 fi = static_cast<f32>(i);
-            const glm::vec3 spPos(0.0f, railBase.y - 0.004f, railBase.z - (0.095f + fi * 0.048f) * sc);
-            const glm::mat4 spRot = glm::rotate(glm::mat4(1.0f), glm::radians(-32.0f - fi * 3.0f), {1.0f, 0.0f, 0.0f});
-            addViewmodelCrystal(outScene, slotIdx, spPos,
-                                {0.0055f, (0.019f - fi * 0.0018f) * sc, 0.0095f},
-                                (i % 2 == 0) ? matDrakeIce : matDrakeArmor,
-                                WeaponPartRole::MastercraftSpine, spRot);
-        }
-
-        // Levitating Cryo Plasma Core (nested forward of optic; levitates & orbits during Mastercraft Inspect)
-        const glm::vec3 corePos(0.0f, railBase.y - 0.002f, railBase.z - 0.072f * sc);
-        addViewmodelCrystal(outScene, slotIdx, corePos, {0.010f * sc, 0.016f * sc, 0.010f * sc},
-                            matDrakeCore, WeaponPartRole::MastercraftCore);
-        addViewmodelBox(outScene, slotIdx, corePos, {0.014f * sc, 0.0022f, 0.014f * sc},
-                        matDrakeIce, WeaponPartRole::MastercraftCore,
-                        glm::rotate(glm::mat4(1.0f), glm::radians(45.0f), {0.0f, 1.0f, 0.0f}));
-
-        // Articulated Dragon Snout / Lower Frost-Vent Jaw near muzzle (opens to breathe blue frost)
-        const glm::vec3 jawPos(0.0f, slot.muzzleLocalPos.y - 0.020f, slot.muzzleLocalPos.z + 0.055f * sc);
-        addViewmodelBox(outScene, slotIdx, jawPos, {0.014f * sc, 0.0065f, 0.042f * sc},
-                        matDrakeArmor, WeaponPartRole::MastercraftJaw);
-        // Twin crystalline frost fangs on lower jaw
-        for (int s = -1; s <= 1; s += 2) {
-            addViewmodelCrystal(outScene, slotIdx,
-                                jawPos + glm::vec3(static_cast<f32>(s) * 0.011f * sc, 0.008f, -0.026f * sc),
-                                {0.0032f, 0.012f * sc, 0.0036f},
-                                matDrakeIce, WeaponPartRole::MastercraftJaw,
-                                glm::rotate(glm::mat4(1.0f), glm::radians(18.0f), {1.0f, 0.0f, 0.0f}));
-        }
     }
 }
 

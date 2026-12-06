@@ -58,11 +58,6 @@ enum class WeaponPartRole : u8 {
     IronSights = 5,
     RightHand = 6,
     LeftHand = 7,
-    MastercraftWingLeft = 8,
-    MastercraftWingRight = 9,
-    MastercraftSpine = 10,
-    MastercraftCore = 11,
-    MastercraftJaw = 12,
 };
 
 enum class SurfaceMaterial : u8 {
@@ -146,13 +141,6 @@ struct LoadedSceneData {
     u32 shellSubmeshIndex = 0;
     u32 shellMaterialIndex = 0;
     bool hasShellMesh = false;
-
-    // Procedural 3D Death Effect debris meshes (Cryo ice crystal shard & 16-bit glowing blue voxel)
-    u32 iceShardSubmeshIndex = 0;
-    u32 iceShardMaterialIndex = 0;
-    u32 voxelSubmeshIndex = 0;
-    u32 voxelMaterialIndex = 0;
-    bool hasDebrisMeshes = false;
 };
 
 struct PropPlacement {
