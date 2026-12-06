@@ -120,7 +120,7 @@ public:
     static constexpr size_t kMaxShells = 48;
     static constexpr size_t kMaxSmoke = 64;
     static constexpr size_t kMaxDecals = 72;
-    static constexpr size_t kMaxTracerVertices = (kMaxTracers + kMaxSparks + kMaxFlashes * 3) * 6;
+    static constexpr size_t kMaxTracerVertices = (kMaxTracers + kMaxSparks + kMaxFlashes * 3) * 6 + 1024;
     static constexpr size_t kMaxParticleVertices = (kMaxSmoke + kMaxDecals) * 6;
 
     PhysicsWorld();

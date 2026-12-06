@@ -12,8 +12,8 @@ namespace g68 {
 
 class SpatialCuller {
 public:
-    static constexpr f32 kCellSizeMeters = 8.0f;
-    static constexpr f32 kDefaultHlodDistanceMeters = 65.0f;
+    static constexpr f32 kCellSizeMeters = 10.0f;
+    static constexpr f32 kDefaultHlodDistanceMeters = 95.0f;
 
     struct GridCell {
         AABB bounds{};

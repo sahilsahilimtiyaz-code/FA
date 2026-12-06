@@ -84,14 +84,25 @@ void BotSystem::init(const MapManifest& manifest,
         m_waypoints[i] = manifest.patrolWaypoints[i];
     }
 
+    m_worldHalfExtent = std::max(manifest.worldHalfExtent - 8.0f, 30.0f);
     m_activeBotCount = static_cast<u32>(std::min(activeBotCount, kMaxBots));
 
+    resetMatch(physics);
+}
+
+void BotSystem::resetMatch(PhysicsWorld& physics) noexcept {
     static constexpr const char* kCallsigns[kMaxBots] = {
         "OP-01", "OP-02", "OP-03", "OP-04",
         "OP-05", "OP-06", "OP-07", "OP-08",
         "OP-09", "OP-10", "OP-11", "OP-12",
         "OP-13", "OP-14", "OP-15", "OP-16",
     };
+
+    m_playerKills = 0;
+    m_hitConfirm = HitConfirmEvent{};
+    for (auto& kf : m_killFeed) {
+        kf = KillFeedEntry{};
+    }
 
     for (u32 i = 0; i < kMaxBots; ++i) {
         BotEntity& b = m_bots[i];
@@ -103,7 +114,7 @@ void BotSystem::init(const MapManifest& manifest,
 
         if (b.enabled) {
             const glm::vec3 sp = m_spawns[i % m_spawnCount];
-            const u32 wp = (m_waypointCount > 0) ? ((i * 3u) % m_waypointCount) : 0u;
+            const u32 wp = (m_waypointCount > 0) ? ((i * 2u) % m_waypointCount) : 0u;
             spawnBotAt(b, sp, wp);
             physics.syncBotCapsule(i, b.pos, true);
         } else {
@@ -237,13 +248,13 @@ void BotSystem::tickBotAi20Hz(BotEntity& bot,
     const glm::vec3 toPlayer = playerPos - bot.pos;
     const f32 distToPlayer = glm::length(toPlayer);
 
-    // Detection check: 48m sight radius, 115 deg FOV cone (or 360 deg within 9m) + Jolt LOS ray
+    // Detection check: 72m open Mediterranean sight radius, 120 deg FOV cone (or 360 deg within 12m) + Jolt LOS ray
     bool seesPlayer = false;
-    if (playerAlive && distToPlayer < 48.0f && distToPlayer > 0.2f) {
+    if (playerAlive && distToPlayer < 72.0f && distToPlayer > 0.2f) {
         const glm::vec3 botFwd(-std::sin(bot.yaw), 0.0f, -std::cos(bot.yaw));
         const glm::vec3 horizDir = glm::normalize(glm::vec3(toPlayer.x, 0.0f, toPlayer.z));
         const f32 cosFov = glm::dot(botFwd, horizDir);
-        const bool inCone = (distToPlayer < 9.0f) || (bot.state != BotState::Patrol) || (cosFov > 0.45f);
+        const bool inCone = (distToPlayer < 12.0f) || (bot.state != BotState::Patrol) || (cosFov > 0.42f);
         if (inCone && physics.castLineOfSight(botEye, playerEyePos)) {
             seesPlayer = true;
             bot.lastKnownPlayerPos = playerPos;
@@ -438,6 +449,8 @@ void BotSystem::update(f32 dt,
                        glm::vec3 playerPos,
                        glm::vec3 playerEyePos,
                        bool playerAlive,
+                       glm::vec2 safeZoneCenter,
+                       f32 safeZoneRadius,
                        PhysicsWorld& physics) noexcept {
     dt = std::clamp(dt, 0.0001f, 0.05f);
     m_renderParts.clear();
@@ -472,26 +485,10 @@ void BotSystem::update(f32 dt,
 
         if (bot.state == BotState::Eliminated) {
             bot.deathBlend = std::min(1.0f, bot.deathBlend + dt * 2.6f);
-            bot.respawnTimer -= dt;
+            bot.respawnTimer = std::max(0.0f, bot.respawnTimer - dt);
             physics.syncBotCapsule(i, bot.pos, false);
 
-            if (bot.respawnTimer <= 0.0f) {
-                // Respawn at the spawn point furthest from the player
-                u32 bestSpawn = 0;
-                f32 bestDistSq = -1.0f;
-                for (u32 s = 0; s < m_spawnCount; ++s) {
-                    const glm::vec3 d = m_spawns[s] - playerPos;
-                    const f32 d2 = glm::dot(d, d);
-                    if (d2 > bestDistSq) {
-                        bestDistSq = d2;
-                        bestSpawn = s;
-                    }
-                }
-                const u32 nextWp = (m_waypointCount > 0) ? ((bot.waypointIdx + 2u) % m_waypointCount) : 0u;
-                spawnBotAt(bot, m_spawns[bestSpawn], nextWp);
-                physics.syncBotCapsule(i, bot.pos, true);
-            }
-            // Keep corpse visible for 2.5s after elimination before hiding
+            // Battle Royale: eliminated combatants stay out until match reset; keep body visible 2.5s
             if (bot.respawnTimer > 3.5f) {
                 emitBotVisualsAndHitboxes(bot, physics);
             } else {
@@ -511,21 +508,41 @@ void BotSystem::update(f32 dt,
 
         // Smooth locomotion & state execution
         glm::vec3 desiredMove(0.0f);
-        f32 moveSpeed = 3.1f;
+        f32 moveSpeed = 3.4f;
         f32 targetCrouch = 0.0f;
         f32 targetAim = 0.0f;
 
-        if (bot.state == BotState::Patrol && m_waypointCount > 0) {
-            const glm::vec3 wp = m_waypoints[bot.waypointIdx % m_waypointCount];
-            const glm::vec3 toWp(wp.x - bot.pos.x, 0.0f, wp.z - bot.pos.z);
-            const f32 dist = glm::length(toWp);
-            if (dist < 1.35f) {
-                bot.waypointIdx = (bot.waypointIdx + 1u + (static_cast<u32>(nextRand01() * 3.0f))) % m_waypointCount;
-            } else {
-                desiredMove = toWp / dist;
-                bot.targetYaw = std::atan2(-desiredMove.x, -desiredMove.z);
+        const f32 distFromZoneCenter = std::hypot(bot.pos.x - safeZoneCenter.x, bot.pos.z - safeZoneCenter.y);
+        const bool outsideSafeZone = (distFromZoneCenter > std::max(safeZoneRadius * 0.88f, 6.0f));
+
+        if (bot.state == BotState::Patrol) {
+            if (outsideSafeZone) {
+                // Actively rotate inward toward the shrinking Safe Zone (Battle Royale storm pressure)
+                const glm::vec3 toZone(safeZoneCenter.x - bot.pos.x, 0.0f, safeZoneCenter.y - bot.pos.z);
+                const f32 zl = glm::length(toZone);
+                if (zl > 0.5f) {
+                    desiredMove = toZone / zl;
+                    bot.targetYaw = std::atan2(-desiredMove.x, -desiredMove.z);
+                    moveSpeed = 4.6f;
+                }
+            } else if (m_waypointCount > 0) {
+                const glm::vec3 wp = m_waypoints[bot.waypointIdx % m_waypointCount];
+                const f32 wpZoneDist = std::hypot(wp.x - safeZoneCenter.x, wp.z - safeZoneCenter.y);
+                if (wpZoneDist > safeZoneRadius * 0.95f) {
+                    // Pick a waypoint inside the Safe Zone
+                    bot.waypointIdx = (bot.waypointIdx + 1u) % m_waypointCount;
+                }
+                const glm::vec3 activeWp = m_waypoints[bot.waypointIdx % m_waypointCount];
+                const glm::vec3 toWp(activeWp.x - bot.pos.x, 0.0f, activeWp.z - bot.pos.z);
+                const f32 dist = glm::length(toWp);
+                if (dist < 2.2f) {
+                    bot.waypointIdx = (bot.waypointIdx + 1u + (static_cast<u32>(nextRand01() * 3.0f))) % m_waypointCount;
+                } else {
+                    desiredMove = toWp / dist;
+                    bot.targetYaw = std::atan2(-desiredMove.x, -desiredMove.z);
+                }
+                moveSpeed = 3.6f;
             }
-            moveSpeed = 3.2f;
         } else if (bot.state == BotState::AlertEngage) {
             targetAim = 1.0f;
             const glm::vec3 toTarget = (bot.losMemoryTimer > 0.0f ? bot.lastKnownPlayerPos : playerPos) - bot.pos;
@@ -626,8 +643,8 @@ void BotSystem::update(f32 dt,
             const glm::vec3 waist = bot.pos + glm::vec3(0.0f, 0.90f, 0.0f);
             const glm::vec3 probe = waist + dirH * (stepLen + 0.55f);
             if (physics.castLineOfSight(waist, probe)) {
-                bot.pos.x = std::clamp(bot.pos.x + step.x, -30.4f, 30.4f);
-                bot.pos.z = std::clamp(bot.pos.z + step.z, -31.2f, 30.8f);
+                bot.pos.x = std::clamp(bot.pos.x + step.x, -m_worldHalfExtent, m_worldHalfExtent);
+                bot.pos.z = std::clamp(bot.pos.z + step.z, -m_worldHalfExtent, m_worldHalfExtent);
             } else {
                 // Gently pick a fresh waypoint or reverse strafe when blocked by cover
                 bot.vel *= 0.2f;
@@ -639,11 +656,11 @@ void BotSystem::update(f32 dt,
             bot.walkPhase += stepLen * 2.8f;
         }
 
-        // Keep bot grounded on floor/catwalk smoothly
+        // Keep bot grounded across rolling hills, bridges, and ramps smoothly
         {
             RayHitResult gHit;
-            if (physics.castBulletRay(bot.pos + glm::vec3(0.0f, 1.1f, 0.0f),
-                                      glm::vec3(0.0f, -1.0f, 0.0f), 3.0f, gHit, false)) {
+            if (physics.castBulletRay(bot.pos + glm::vec3(0.0f, 3.2f, 0.0f),
+                                      glm::vec3(0.0f, -1.0f, 0.0f), 8.5f, gHit, false)) {
                 bot.pos.y = glm::mix(bot.pos.y, gHit.point.y, 1.0f - std::exp(-16.0f * dt));
             }
         }

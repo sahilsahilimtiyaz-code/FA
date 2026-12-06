@@ -1949,6 +1949,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                                   const WeaponViewmodel& viewmodel,
                                   const PhysicsWorld& physics,
                                   const BotSystem& bots,
+                                  const BattleRoyaleSystem& br,
                                   TelemetryHud& hud,
                                   const InputState& input,
                                   const CombatRenderState& combat,
@@ -1978,28 +1979,27 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     const VkExtent2D logi = m_swapchain.logicalExtent();
 
     const f32 aspect = static_cast<f32>(logi.width) / std::max(1.0f, static_cast<f32>(logi.height));
-    glm::mat4 proj = glm::perspective(glm::radians(fps.currentFovDegrees()), aspect, 0.08f, 180.0f);
+    glm::mat4 proj = glm::perspective(glm::radians(fps.currentFovDegrees()), aspect, 0.10f, 560.0f);
     proj[1][1] *= -1.0f;
     const glm::mat4 view = fps.viewMatrix();
     const glm::mat4 viewProj = proj * view;
     const glm::mat4 vmViewProj = viewmodel.weaponViewProjMatrix(fps, aspect);
     const glm::mat4 invViewProj = glm::inverse(viewProj);
 
-    // Dramatic low late-afternoon (~22 deg elevation) texel-snapped directional sun for long urban street shadows
-    // Azimuth atan2(0.58, 0.72) ~= 0.678 rad matches the rotated Poly Haven HDRI sky sun
-    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.72f, 0.375f, 0.58f));
-    const glm::vec3 rawFocus = fps.eyePosition() + fps.forwardDir() * 16.0f;
-    constexpr f32 kShadowHalfExtent = 34.0f;
+    // Warm Mediterranean golden-afternoon (~28 deg elevation) texel-snapped directional sun
+    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.68f, 0.47f, 0.56f));
+    const glm::vec3 rawFocus = fps.eyePosition() + fps.forwardDir() * 20.0f;
+    constexpr f32 kShadowHalfExtent = 44.0f;
     const f32 shadowTexelWorld = (kShadowHalfExtent * 2.0f) / static_cast<f32>(std::max(1u, m_quality.shadowMapResolution));
 
-    const glm::mat4 baseLightView = glm::lookAt(sunDir * 54.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::mat4 baseLightView = glm::lookAt(sunDir * 88.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     glm::vec4 focusLS = baseLightView * glm::vec4(rawFocus, 1.0f);
     focusLS.x = std::floor(focusLS.x / shadowTexelWorld) * shadowTexelWorld;
     focusLS.y = std::floor(focusLS.y / shadowTexelWorld) * shadowTexelWorld;
     const glm::vec3 snappedFocus = glm::vec3(glm::inverse(baseLightView) * focusLS);
 
-    const glm::mat4 lightView = glm::lookAt(snappedFocus + sunDir * 54.0f, snappedFocus, glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::mat4 lightProj = glm::ortho(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent, 1.0f, 118.0f);
+    const glm::mat4 lightView = glm::lookAt(snappedFocus + sunDir * 88.0f, snappedFocus, glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::mat4 lightProj = glm::ortho(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent, 1.0f, 195.0f);
     lightProj[1][1] *= -1.0f;
     const glm::mat4 lightViewProj = lightProj * lightView;
 
@@ -2169,22 +2169,22 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     ubo.cameraPos[0] = eye.x; ubo.cameraPos[1] = eye.y; ubo.cameraPos[2] = eye.z; ubo.cameraPos[3] = timeSec;
     ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 3.95f;
 
-    // Warm golden late-afternoon directional sun catching raking brick/asphalt/concrete normal relief
+    // Warm Mediterranean golden sunlight catching whitewashed stucco, terracotta roofs, and cypress hills
     const f32 flash = viewmodel.muzzleFlashIntensity();
     ubo.sunColor[0] = 1.00f;
-    ubo.sunColor[1] = 0.85f;
-    ubo.sunColor[2] = 0.66f;
-    ubo.sunColor[3] = 0.52f;
+    ubo.sunColor[1] = 0.90f;
+    ubo.sunColor[2] = 0.74f;
+    ubo.sunColor[3] = 0.58f;
 
-    // Cool sky hemisphere / warm bounced asphalt-concrete ground / late-afternoon atmospheric haze
-    ubo.shCoeffs[0][0] = 0.28f; ubo.shCoeffs[0][1] = 0.42f; ubo.shCoeffs[0][2] = 0.64f; ubo.shCoeffs[0][3] = 1.0f;
-    ubo.shCoeffs[1][0] = 0.24f; ubo.shCoeffs[1][1] = 0.20f; ubo.shCoeffs[1][2] = 0.16f; ubo.shCoeffs[1][3] = 1.0f;
-    ubo.shCoeffs[2][0] = 0.46f; ubo.shCoeffs[2][1] = 0.44f; ubo.shCoeffs[2][2] = 0.44f; ubo.shCoeffs[2][3] = 1.0f;
-    ubo.shCoeffs[3][0] = 0.34f; ubo.shCoeffs[3][1] = 0.37f; ubo.shCoeffs[3][2] = 0.43f; ubo.shCoeffs[3][3] = 1.0f;
+    // Azure Mediterranean sky hemisphere / warm limestone-sand bounce / crisp golden coastal horizon haze
+    ubo.shCoeffs[0][0] = 0.30f; ubo.shCoeffs[0][1] = 0.50f; ubo.shCoeffs[0][2] = 0.78f; ubo.shCoeffs[0][3] = 1.0f;
+    ubo.shCoeffs[1][0] = 0.30f; ubo.shCoeffs[1][1] = 0.26f; ubo.shCoeffs[1][2] = 0.19f; ubo.shCoeffs[1][3] = 1.0f;
+    ubo.shCoeffs[2][0] = 0.54f; ubo.shCoeffs[2][1] = 0.56f; ubo.shCoeffs[2][2] = 0.58f; ubo.shCoeffs[2][3] = 1.0f;
+    ubo.shCoeffs[3][0] = 0.44f; ubo.shCoeffs[3][1] = 0.52f; ubo.shCoeffs[3][2] = 0.62f; ubo.shCoeffs[3][3] = 1.0f;
 
     ubo.shadowParams[0] = 1.0f / static_cast<f32>(m_quality.shadowMapResolution);
-    ubo.shadowParams[1] = 0.0010f;
-    ubo.shadowParams[2] = 0.016f;
+    ubo.shadowParams[1] = 0.0011f;
+    ubo.shadowParams[2] = 0.018f;
     ubo.shadowParams[3] = 0.0f;
 
     const glm::vec3 muzzlePos = viewmodel.muzzleWorldPos(fps) + fps.forwardDir() * 0.12f;
@@ -2198,11 +2198,17 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     ubo.muzzleLightColorInt[3] = flash * 12.0f;
     std::memcpy(frame.frameUboMapped, &ubo, sizeof(ubo));
 
-    // Copy zero-allocation tracer/spark/flash & smoke/decal vertices
-    const u32 tracerVertCount = std::min(physics.effectVertexCount(), static_cast<u32>(PhysicsWorld::kMaxTracerVertices));
+    // Copy zero-allocation tracer/spark/flash vertices + append 3D Safe Zone Energy Wall & Loot Beacons
+    constexpr u32 kMaxTracerCap = static_cast<u32>(PhysicsWorld::kMaxTracerVertices);
+    u32 tracerVertCount = std::min(physics.effectVertexCount(), kMaxTracerCap);
+    TracerVertex* tracerDst = static_cast<TracerVertex*>(frame.tracerVertexMapped);
     if (tracerVertCount > 0) {
-        std::memcpy(frame.tracerVertexMapped, physics.effectVertices(), tracerVertCount * sizeof(TracerVertex));
+        std::memcpy(tracerDst, physics.effectVertices(), tracerVertCount * sizeof(TracerVertex));
     }
+    if (tracerVertCount < kMaxTracerCap) {
+        tracerVertCount += br.append3DOverlayVertices(tracerDst + tracerVertCount, kMaxTracerCap - tracerVertCount, timeSec);
+    }
+
     const u32 particleVertCount = std::min(physics.particleVertexCount(), static_cast<u32>(PhysicsWorld::kMaxParticleVertices));
     if (particleVertCount > 0) {
         std::memcpy(frame.particleVertexMapped, physics.particleVertices(), particleVertCount * sizeof(ParticleVertex));
@@ -2257,6 +2263,9 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.qualityProfile = m_quality;
     snap.settingsFlashRow = combat.settingsFlashRow;
     snap.settingsFlashTimer = combat.settingsFlashTimer;
+    const glm::vec3 fwdDir = fps.forwardDir();
+    const f32 playerYawRad = std::atan2(-fwdDir.x, -fwdDir.z);
+    br.fillHudState(physics.characterPosition(), playerYawRad, combat.playerArmor, combat.playerMaxArmor, snap.br);
     hud.buildFrame(snap, input);
 
     const u32 hudVertCount = std::min(hud.vertexCount(), kMaxHudVertices);
@@ -2410,8 +2419,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             glm::vec4 aoParams;
         } ssaoPc{
             glm::inverse(proj),
-            {1.0f / static_cast<f32>(m_offscreenExtent.width), 1.0f / static_cast<f32>(m_offscreenExtent.height), 0.08f, 180.0f},
-            {1.05f, 0.035f, 1.85f, 42.0f}
+            {1.0f / static_cast<f32>(m_offscreenExtent.width), 1.0f / static_cast<f32>(m_offscreenExtent.height), 0.10f, 560.0f},
+            {1.05f, 0.035f, 1.85f, 52.0f}
         };
         vkCmdPushConstants(cmd, m_ssaoPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ssaoPc), &ssaoPc);
         vkCmdDraw(cmd, 3, 1, 0, 0);

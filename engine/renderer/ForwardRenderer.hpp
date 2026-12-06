@@ -8,6 +8,7 @@
 #include "engine/gameplay/FpsController.hpp"
 #include "engine/gameplay/WeaponViewmodel.hpp"
 #include "engine/gameplay/BotSystem.hpp"
+#include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/renderer/QualityProfile.hpp"
@@ -46,6 +47,8 @@ struct BatchCmd {
 struct CombatRenderState {
     f32 playerHealth = 100.0f;
     f32 playerMaxHealth = 100.0f;
+    f32 playerArmor = 50.0f;
+    f32 playerMaxArmor = 100.0f;
     f32 damageVignetteIntensity = 0.0f;
     f32 damageVignetteAngleRad = 0.0f;
     f32 fireFlash = 0.0f;
@@ -81,6 +84,7 @@ public:
                      const WeaponViewmodel& viewmodel,
                      const PhysicsWorld& physics,
                      const BotSystem& bots,
+                     const BattleRoyaleSystem& br,
                      TelemetryHud& hud,
                      const InputState& input,
                      const CombatRenderState& combat,

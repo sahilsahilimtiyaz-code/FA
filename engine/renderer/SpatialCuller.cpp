@@ -67,22 +67,25 @@ void SpatialCuller::build(const std::vector<SceneInstance>& worldInstances,
         maxZ = std::max(maxZ, inst.worldBounds.max[2]);
     }
 
-    // Clamp grid extent to sensible 8m x 8m buckets
-    const i32 gxCount = std::clamp(static_cast<i32>(std::ceil((maxX - minX) / kCellSizeMeters)) + 1, 1, 64);
-    const i32 gzCount = std::clamp(static_cast<i32>(std::ceil((maxZ - minZ) / kCellSizeMeters)) + 1, 1, 64);
+    // Dynamically size XZ grid cells so both compact arenas and 320m+ Battle Royale islands fit cleanly
+    const f32 spanX = std::max(maxX - minX, 1.0f);
+    const f32 spanZ = std::max(maxZ - minZ, 1.0f);
+    const f32 cellSize = std::max(kCellSizeMeters, std::ceil(std::max(spanX, spanZ) / 36.0f));
+    const i32 gxCount = std::clamp(static_cast<i32>(std::ceil(spanX / cellSize)) + 1, 1, 48);
+    const i32 gzCount = std::clamp(static_cast<i32>(std::ceil(spanZ / cellSize)) + 1, 1, 48);
     const size_t totalBuckets = static_cast<size_t>(gxCount) * static_cast<size_t>(gzCount);
 
     std::vector<std::vector<u32>> tempBuckets(totalBuckets);
 
     for (u32 i = 0; i < m_totalWorldInstances; ++i) {
         const AABB& b = m_instanceBounds[i];
-        const i32 cx0 = std::clamp(static_cast<i32>(std::floor((b.min[0] - minX) / kCellSizeMeters)), 0, gxCount - 1);
-        const i32 cx1 = std::clamp(static_cast<i32>(std::floor((b.max[0] - minX) / kCellSizeMeters)), 0, gxCount - 1);
-        const i32 cz0 = std::clamp(static_cast<i32>(std::floor((b.min[2] - minZ) / kCellSizeMeters)), 0, gzCount - 1);
-        const i32 cz1 = std::clamp(static_cast<i32>(std::floor((b.max[2] - minZ) / kCellSizeMeters)), 0, gzCount - 1);
+        const i32 cx0 = std::clamp(static_cast<i32>(std::floor((b.min[0] - minX) / cellSize)), 0, gxCount - 1);
+        const i32 cx1 = std::clamp(static_cast<i32>(std::floor((b.max[0] - minX) / cellSize)), 0, gxCount - 1);
+        const i32 cz0 = std::clamp(static_cast<i32>(std::floor((b.min[2] - minZ) / cellSize)), 0, gzCount - 1);
+        const i32 cz1 = std::clamp(static_cast<i32>(std::floor((b.max[2] - minZ) / cellSize)), 0, gzCount - 1);
 
         const i32 spannedCells = (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
-        if (spannedCells > 12) {
+        if (spannedCells > 16) {
             m_globalInstanceIndices.push_back(i);
             continue;
         }

@@ -4,6 +4,7 @@
 #include "engine/core/InputState.hpp"
 #include "engine/core/LinearArena.hpp"
 #include "engine/gameplay/BotSystem.hpp"
+#include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/renderer/QualityProfile.hpp"
 #include <glm/glm.hpp>
 #include <vector>
@@ -100,13 +101,16 @@ struct TelemetrySnapshot {
     GraphicsQualityProfile qualityProfile{};
     i32 settingsFlashRow = -1;
     f32 settingsFlashTimer = 0.0f;
+
+    // Arbor Vale Battle Royale state (Minimap, Safe Zone, Armor, POI Banner, Contracts)
+    BrHudState br{};
 };
 
 class TelemetryHud {
 public:
     static constexpr u32 kAtlasWidth = 128;
     static constexpr u32 kAtlasHeight = 64;
-    static constexpr size_t kMaxQuads = 2048;
+    static constexpr size_t kMaxQuads = 4096;
 
     // Single source of truth for HUD panels and virtual touch button rects in logical coordinates
     static HudLayout computeLayout(f32 width, f32 height) noexcept;

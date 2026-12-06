@@ -60,10 +60,13 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     m_viewmodel.configureSlot(0u, scene.weaponSlots[0]);
     m_viewmodel.configureSlot(1u, scene.weaponSlots[1]);
     m_bots.init(m_manifest, scene.botMeshes, m_physics, BotSystem::kDefaultActiveBots);
+    m_br.init(m_manifest);
 
     m_playerHealth = kPlayerMaxHp;
+    m_playerArmor = 50.0f;
     m_timeSinceLastHit = 10.0f;
     m_playerRespawnTimer = 0.0f;
+    m_victoryResetTimer = 0.0f;
     m_damageVignettePulse = 0.0f;
     m_damageVignetteAngle = 0.0f;
     m_telemetryExpanded = false;
@@ -221,22 +224,37 @@ void EngineApp::tick(f32 dt, InputState& input) {
         }
     }
 
-    // Player auto-respawn countdown if eliminated
+    // Match reset on elimination or after celebrating Battle Royale Victory
+    auto resetBrMatch = [&]() {
+        m_playerHealth = kPlayerMaxHp;
+        m_playerArmor = 50.0f;
+        m_timeSinceLastHit = 10.0f;
+        m_playerRespawnTimer = 0.0f;
+        m_victoryResetTimer = 0.0f;
+        m_damageVignettePulse = 0.0f;
+        m_physics.teleportCharacter(m_manifest.playerSpawn);
+        m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
+        m_viewmodel.refillAllAmmo();
+        m_br.resetMatch();
+        m_bots.resetMatch(m_physics);
+    };
+
     const bool playerAlive = (m_playerHealth > 0.0f);
     if (!playerAlive) {
         m_playerRespawnTimer -= dt;
         if (m_playerRespawnTimer <= 0.0f) {
-            m_playerHealth = kPlayerMaxHp;
-            m_timeSinceLastHit = 10.0f;
-            m_damageVignettePulse = 0.0f;
-            m_physics.teleportCharacter(m_manifest.playerSpawn);
-            m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
-            m_viewmodel.refillAllAmmo();
+            resetBrMatch();
         }
     } else {
+        if (m_br.isVictory()) {
+            m_victoryResetTimer += dt;
+            if (m_victoryResetTimer >= 5.5f) {
+                resetBrMatch();
+            }
+        }
         m_timeSinceLastHit += dt;
-        if (m_timeSinceLastHit >= kRegenDelaySec && m_playerHealth < kPlayerMaxHp) {
-            m_playerHealth = std::min(kPlayerMaxHp, m_playerHealth + 22.0f * dt);
+        if (m_timeSinceLastHit >= kRegenDelaySec && !m_br.isPlayerInStorm() && m_playerHealth < kPlayerMaxHp) {
+            m_playerHealth = std::min(kPlayerMaxHp, m_playerHealth + 18.0f * dt);
         }
     }
 
@@ -322,7 +340,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         const glm::vec3 upDir = glm::normalize(glm::cross(rightDir, camDir));
 
         const f32 aspect = static_cast<f32>(std::max(1u, logExt.width)) / static_cast<f32>(std::max(1u, logExt.height));
-        glm::mat4 worldProj = glm::perspective(glm::radians(m_fps.currentFovDegrees()), aspect, 0.08f, 180.0f);
+        glm::mat4 worldProj = glm::perspective(glm::radians(m_fps.currentFovDegrees()), aspect, 0.10f, 560.0f);
         worldProj[1][1] *= -1.0f;
         const glm::mat4 invWorldViewProj = glm::inverse(worldProj * m_fps.viewMatrix());
         const glm::mat4 vmViewProj = m_viewmodel.weaponViewProjMatrix(m_fps, aspect);
@@ -348,7 +366,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_physics.spawnEjectedShell(portPos, camDir, rightDir, upDir);
 
         RayHitResult hit;
-        if (m_physics.castBulletRay(camOrigin, camDir, 150.0f, hit, true)) {
+        if (m_physics.castBulletRay(camOrigin, camDir, 280.0f, hit, true)) {
             m_physics.spawnTracer(muzzlePos, hit.point);
 
             if (hit.botId >= 0) {
@@ -382,14 +400,24 @@ void EngineApp::tick(f32 dt, InputState& input) {
                 m_audio.play(impSfx, 0.46f, pitchJitter);
             }
         } else {
-            m_physics.spawnTracer(muzzlePos, camOrigin + camDir * 90.0f);
+            m_physics.spawnTracer(muzzlePos, camOrigin + camDir * 140.0f);
         }
     }
 
-    // Update staggered 20 Hz tactical AI bots + process incoming bot fire
-    const glm::vec3 playerPos = m_physics.characterPosition();
+    // Keep player safely on Arbor Vale island if they wade past the deep ocean shelf
+    glm::vec3 playerPos = m_physics.characterPosition();
+    if (playerPos.y < -1.85f) {
+        const f32 clampedX = std::clamp(playerPos.x, -m_manifest.worldHalfExtent + 22.0f, m_manifest.worldHalfExtent - 22.0f);
+        const f32 clampedZ = std::clamp(playerPos.z, -m_manifest.worldHalfExtent + 22.0f, m_manifest.worldHalfExtent - 22.0f);
+        const f32 landY = std::max(0.4f, MapLoader::sampleArborValeHeight(clampedX, clampedZ)) + 1.2f;
+        m_physics.teleportCharacter(glm::vec3(clampedX, landY, clampedZ));
+        playerPos = m_physics.characterPosition();
+    }
+
+    // Update staggered 20 Hz tactical AI bots with Safe Zone inward rotation
     const glm::vec3 playerEye = m_fps.eyePosition();
-    m_bots.update(dt, playerPos, playerEye, m_playerHealth > 0.0f, m_physics);
+    m_bots.update(dt, playerPos, playerEye, m_playerHealth > 0.0f,
+                  m_br.currentZoneCenter(), m_br.currentZoneRadius(), m_physics);
 
     const u32 botShots = m_bots.shotEventCount();
     const BotShotEvent* events = m_bots.shotEvents();
@@ -404,17 +432,21 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_physics.spawnMuzzleFlash(ev.muzzlePos, shotDir, side, up);
         m_physics.spawnTracer(ev.muzzlePos, ev.targetPos, {1.0f, 0.36f, 0.14f, 0.92f});
 
-        // Distance-attenuated hostile gunfire crack
+        // Distance-attenuated hostile gunfire crack across open island terrain
         const f32 dist = glm::length(ev.attackerPos - playerEye);
-        const f32 atten = std::clamp(1.0f - dist / 62.0f, 0.18f, 0.85f);
+        const f32 atten = std::clamp(1.0f - dist / 95.0f, 0.16f, 0.85f);
         m_audioRng = m_audioRng * 1664525u + 1013904223u;
         const f32 bp = 0.90f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.20f;
         m_audio.play(SoundId::BotShot, atten * 0.68f, bp);
 
         if (ev.hitPlayer && m_playerHealth > 0.0f) {
-            m_playerHealth = std::max(0.0f, m_playerHealth - ev.damage);
+            // Armor shield plates absorb incoming ballistic damage before HP
+            const f32 armorAbsorb = std::min(m_playerArmor, ev.damage);
+            m_playerArmor -= armorAbsorb;
+            const f32 hpDamage = ev.damage - armorAbsorb;
+            m_playerHealth = std::max(0.0f, m_playerHealth - hpDamage);
             m_timeSinceLastHit = 0.0f;
-            m_damageVignettePulse = std::min(1.0f, m_damageVignettePulse + 0.72f);
+            m_damageVignettePulse = std::min(1.0f, m_damageVignettePulse + (hpDamage > 0.0f ? 0.72f : 0.42f));
 
             const glm::vec3 toAtt = ev.attackerPos - playerEye;
             const glm::vec3 fwdH = glm::normalize(glm::vec3(m_fps.forwardDir().x, 0.0f, m_fps.forwardDir().z) + glm::vec3(1e-5f, 0.0f, 0.0f));
@@ -426,9 +458,32 @@ void EngineApp::tick(f32 dt, InputState& input) {
 
             if (m_playerHealth <= 0.0f) {
                 m_bots.notifyPlayerEliminated("HOSTILE");
-                m_playerRespawnTimer = 1.25f;
+                m_playerRespawnTimer = 2.0f;
                 m_damageVignettePulse = 1.0f;
             }
+        }
+    }
+
+    // Update Battle Royale Safe Zone, POI discovery, supply caches, and Recon Contracts
+    f32 stormDmg = 0.0f;
+    const BrPickupOutcome brPick = m_br.update(
+        dt, playerPos, m_playerHealth > 0.0f, m_bots.aliveBotCount(),
+        m_playerHealth, kPlayerMaxHp, m_playerArmor, stormDmg);
+    if (brPick.refillAmmo) {
+        m_viewmodel.refillAllAmmo();
+    }
+    if (brPick.pickedUp) {
+        m_audio.play(brPick.contractCompleted ? SoundId::KillConfirm : SoundId::ReloadMagIn,
+                     0.82f, brPick.contractCompleted ? 1.04f : 1.12f);
+    }
+    if (stormDmg > 0.0f) {
+        m_timeSinceLastHit = 0.0f;
+        m_damageVignettePulse = std::min(1.0f, m_damageVignettePulse + 0.48f);
+        m_audio.play(SoundId::PlayerHurt, 0.50f, 0.88f);
+        if (m_playerHealth <= 0.0f) {
+            m_bots.notifyPlayerEliminated("STORM");
+            m_playerRespawnTimer = 2.0f;
+            m_damageVignettePulse = 1.0f;
         }
     }
 
@@ -440,10 +495,15 @@ void EngineApp::tick(f32 dt, InputState& input) {
         const f32 severity = std::clamp((35.0f - m_playerHealth) / 35.0f, 0.0f, 1.0f);
         lowHpVignette = severity * (0.28f + 0.16f * (0.5f + 0.5f * std::sin(m_totalTime * 7.5f)));
     }
+    if (m_br.isPlayerInStorm()) {
+        lowHpVignette = std::max(lowHpVignette, 0.22f + 0.12f * (0.5f + 0.5f * std::sin(m_totalTime * 6.0f)));
+    }
 
     CombatRenderState combat{};
     combat.playerHealth = m_playerHealth;
     combat.playerMaxHealth = kPlayerMaxHp;
+    combat.playerArmor = m_playerArmor;
+    combat.playerMaxArmor = kPlayerMaxArmor;
     combat.damageVignetteIntensity = std::clamp(std::max(m_damageVignettePulse, lowHpVignette), 0.0f, 1.0f);
     combat.damageVignetteAngleRad = m_damageVignetteAngle;
     combat.fireFlash = m_fireFlash;
@@ -467,7 +527,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
     input.toggleSettingsPressed = false;
     input.uiTapJustPressed = false;
 
-    m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_hud, input, combat,
+    m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_hud, input, combat,
                            m_totalTime, m_smoothedFps, m_smoothedFrameMs,
                            m_audio.statusText(), m_isAndroid);
 }

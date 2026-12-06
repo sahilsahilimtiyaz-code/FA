@@ -383,6 +383,228 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
+    // 1C. Top-Left Arbor Vale Tactical BR Minimap (shown when telemetry card is collapsed)
+    // -------------------------------------------------------------------------
+    if (!stats.telemetryExpanded) {
+        const f32 mapSize = std::clamp(146.0f * uiScale, 112.0f, H * 0.28f);
+        const f32 mx = L.margin;
+        const f32 my = L.telemetryPill.y + L.telemetryPill.h + 8.0f * uiScale;
+        const f32 halfW = std::max(stats.br.worldHalfExtent, 10.0f);
+
+        auto worldToMap = [&](f32 wx, f32 wz) -> glm::vec2 {
+            const f32 u = std::clamp((wx + halfW) / (halfW * 2.0f), 0.02f, 0.98f);
+            const f32 v = std::clamp((wz + halfW) / (halfW * 2.0f), 0.02f, 0.98f);
+            return {mx + u * mapSize, my + v * mapSize};
+        };
+
+        // Ocean backdrop + frame
+        pushSolidRect(mx, my, mapSize, mapSize, {0.04f, 0.14f, 0.22f, 0.82f});
+        // Island landmass + biome tint bands (north alpine ridge, central olive hills, south sand coast)
+        const f32 pad = mapSize * 0.09f;
+        const f32 landW = mapSize - pad * 2.0f;
+        const f32 landH = mapSize - pad * 2.0f;
+        pushSolidRect(mx + pad, my + pad, landW, landH, {0.20f, 0.27f, 0.18f, 0.88f});
+        pushSolidRect(mx + pad, my + pad, landW, landH * 0.26f, {0.30f, 0.30f, 0.28f, 0.55f});
+        pushSolidRect(mx + pad, my + pad + landH * 0.78f, landW, landH * 0.22f, {0.42f, 0.38f, 0.26f, 0.50f});
+
+        // Curved East-West turquoise river + 3 bridge crossings
+        constexpr u32 kRiverSegs = 18;
+        for (u32 s = 0; s < kRiverSegs; ++s) {
+            const f32 t0 = static_cast<f32>(s) / static_cast<f32>(kRiverSegs);
+            const f32 t1 = static_cast<f32>(s + 1u) / static_cast<f32>(kRiverSegs);
+            const f32 x0 = glm::mix(-halfW * 0.92f, halfW * 0.92f, t0);
+            const f32 x1 = glm::mix(-halfW * 0.92f, halfW * 0.92f, t1);
+            const glm::vec2 p0 = worldToMap(x0, MapLoader::sampleArborRiverZ(x0));
+            const glm::vec2 p1 = worldToMap(x1, MapLoader::sampleArborRiverZ(x1));
+            const glm::vec2 d = p1 - p0;
+            const f32 len = glm::length(d);
+            if (len > 0.5f) {
+                pushRotatedRect((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f,
+                                len + 1.2f * uiScale, 4.2f * uiScale, std::atan2(d.y, d.x),
+                                {0.10f, 0.48f, 0.62f, 0.92f});
+            }
+        }
+        const f32 bridgeXs[3] = {-62.0f, 0.0f, 62.0f};
+        for (f32 bx : bridgeXs) {
+            const glm::vec2 bp = worldToMap(bx, MapLoader::sampleArborRiverZ(bx));
+            pushSolidRect(bp.x - 2.0f * uiScale, bp.y - 4.0f * uiScale,
+                          4.0f * uiScale, 8.0f * uiScale, {0.82f, 0.76f, 0.62f, 0.94f});
+        }
+
+        // Helper to draw clipped Safe Zone rings inside the minimap box
+        auto drawMapRing = [&](glm::vec2 centerXZ, f32 radiusM, u32 segs, f32 thick, glm::vec4 col) {
+            const f32 rPx = (radiusM / (halfW * 2.0f)) * mapSize;
+            const f32 cxm = mx + ((centerXZ.x + halfW) / (halfW * 2.0f)) * mapSize;
+            const f32 cym = my + ((centerXZ.y + halfW) / (halfW * 2.0f)) * mapSize;
+            constexpr f32 kTwoPi = 6.28318530718f;
+            for (u32 i = 0; i < segs; ++i) {
+                const f32 a0 = kTwoPi * (static_cast<f32>(i) / static_cast<f32>(segs));
+                const f32 a1 = kTwoPi * (static_cast<f32>(i + 1u) / static_cast<f32>(segs));
+                const glm::vec2 p0(cxm + std::cos(a0) * rPx, cym + std::sin(a0) * rPx);
+                const glm::vec2 p1(cxm + std::cos(a1) * rPx, cym + std::sin(a1) * rPx);
+                const glm::vec2 mid = 0.5f * (p0 + p1);
+                if (mid.x < mx + 2.0f || mid.x > mx + mapSize - 2.0f ||
+                    mid.y < my + 2.0f || mid.y > my + mapSize - 2.0f) {
+                    continue;
+                }
+                const glm::vec2 d = p1 - p0;
+                const f32 len = glm::length(d);
+                if (len > 0.4f) {
+                    pushRotatedRect(mid.x, mid.y, len + 0.8f * uiScale, thick, std::atan2(d.y, d.x), col);
+                }
+            }
+        };
+
+        // Next Safe Zone ring (crisp ivory-white) & Current Safe Zone ring (colorblind-safe electric cyan)
+        if (stats.br.nextZoneRevealed && stats.br.nextZoneRadius > 1.0f) {
+            drawMapRing(stats.br.nextZoneCenter, stats.br.nextZoneRadius, 24u, 1.3f * uiScale,
+                        {0.96f, 0.96f, 0.92f, 0.62f});
+        }
+        drawMapRing(stats.br.currentZoneCenter, stats.br.currentZoneRadius, 28u, 2.0f * uiScale,
+                    stats.br.playerInStorm ? glm::vec4(1.0f, 0.62f, 0.16f, 0.96f)
+                                           : glm::vec4(0.18f, 0.84f, 1.00f, 0.94f));
+
+        // 3-letter POI labels
+        if (stats.br.pois && stats.br.poiCount > 0) {
+            const f32 tagScale = textScale * 0.46f;
+            for (u32 i = 0; i < stats.br.poiCount; ++i) {
+                const PoiHudInfo& poi = stats.br.pois[i];
+                const glm::vec2 pp = worldToMap(poi.centerXZ.x, poi.centerXZ.y);
+                const f32 tw = measureTextWidth(poi.shortTag, tagScale);
+                pushText(std::clamp(pp.x - tw * 0.5f, mx + 3.0f, mx + mapSize - tw - 3.0f),
+                         std::clamp(pp.y - 3.5f * tagScale, my + 10.0f, my + mapSize - 9.0f),
+                         tagScale, {0.90f, 0.92f, 0.86f, 0.82f}, poi.shortTag);
+            }
+        }
+
+        // Active Supply Caches (amber-orange) & Recon Beacons (electric cyan diamonds)
+        if (stats.br.lootItems && stats.br.lootCount > 0) {
+            for (u32 i = 0; i < stats.br.lootCount; ++i) {
+                const LootRuntimeItem& item = stats.br.lootItems[i];
+                if (!item.active) continue;
+                const glm::vec2 lp = worldToMap(item.pos.x, item.pos.z);
+                if (item.type == LootType::ReconBeacon) {
+                    pushRotatedRect(lp.x, lp.y, 5.2f * uiScale, 5.2f * uiScale, 0.785398f,
+                                    {0.18f, 0.92f, 1.00f, 0.96f});
+                } else {
+                    const f32 sz = 3.2f * uiScale;
+                    pushSolidRect(lp.x - sz * 0.5f, lp.y - sz * 0.5f, sz, sz,
+                                  {0.98f, 0.68f, 0.20f, 0.90f});
+                }
+            }
+        }
+
+        // Player position & rotated directional arrow
+        const glm::vec2 pl = worldToMap(stats.br.playerPosXZ.x, stats.br.playerPosXZ.y);
+        const f32 fx = -std::sin(stats.br.playerYawRad);
+        const f32 fz = -std::cos(stats.br.playerYawRad);
+        const f32 dirAng = std::atan2(fz, fx);
+        pushRotatedRect(pl.x + fx * 4.5f * uiScale, pl.y + fz * 4.5f * uiScale,
+                        9.0f * uiScale, 2.4f * uiScale, dirAng, {1.0f, 0.96f, 0.72f, 1.0f});
+        const f32 dotSz = 5.0f * uiScale;
+        pushSolidRect(pl.x - dotSz * 0.5f, pl.y - dotSz * 0.5f, dotSz, dotSz, {1.0f, 1.0f, 1.0f, 1.0f});
+
+        // Minimap crisp border & North badge
+        pushRectOutline(mx, my, mapSize, mapSize, 1.5f * uiScale,
+                        stats.br.playerInStorm ? glm::vec4(1.0f, 0.58f, 0.14f, 0.92f)
+                                               : glm::vec4(0.32f, 0.78f, 0.94f, 0.78f));
+        const f32 nScale = textScale * 0.55f;
+        pushSolidRect(mx + mapSize * 0.5f - 7.0f * uiScale, my - 1.0f, 14.0f * uiScale, 10.0f * uiScale,
+                      {0.04f, 0.08f, 0.12f, 0.90f});
+        pushText(mx + mapSize * 0.5f - measureTextWidth("N", nScale) * 0.5f, my + 1.0f * uiScale,
+                 nScale, {0.96f, 0.86f, 0.44f, 1.0f}, "N");
+    }
+
+    // -------------------------------------------------------------------------
+    // 1D. Top-Center Compass + Safe Zone Timer + Alive Counter + POI/Storm Banners
+    // -------------------------------------------------------------------------
+    {
+        const f32 maxHeaderW = std::max(210.0f * uiScale, L.qualityBtn.x - (L.telemetryPill.x + L.telemetryPill.w) - 24.0f * uiScale);
+        const f32 hdrW = std::min(388.0f * uiScale, maxHeaderW);
+        const f32 hdrH = 34.0f * uiScale;
+        const f32 hdrX = cx - hdrW * 0.5f;
+        const f32 hdrY = L.margin;
+
+        // Compute clockwise compass bearing from North (yaw = 0 -> North -Z)
+        f32 bearingDeg = std::fmod(-glm::degrees(stats.br.playerYawRad), 360.0f);
+        if (bearingDeg < 0.0f) bearingDeg += 360.0f;
+        const u32 bearingInt = static_cast<u32>(std::lround(bearingDeg)) % 360u;
+        static constexpr const char* kCardinals[8] = {"N ", "NE", "E ", "SE", "S ", "SW", "W ", "NW"};
+        const u32 cardIdx = ((bearingInt + 22u) / 45u) % 8u;
+
+        const u32 timerTotal = static_cast<u32>(std::max(0.0f, std::ceil(stats.br.zoneTimerSec)));
+        const u32 mins = timerTotal / 60u;
+        const u32 secs = timerTotal % 60u;
+        const u32 totalAlive = stats.aliveBots + (stats.playerHealth > 0.0f ? 1u : 0u);
+
+        const glm::vec4 hdrBorder = stats.br.playerInStorm
+            ? glm::vec4(1.0f, 0.58f, 0.14f, 0.92f)
+            : (stats.br.zoneShrinking ? glm::vec4(0.24f, 0.86f, 1.0f, 0.88f)
+                                      : glm::vec4(0.40f, 0.50f, 0.60f, 0.65f));
+        pushSolidRect(hdrX, hdrY, hdrW, hdrH, {0.03f, 0.05f, 0.09f, 0.76f});
+        pushRectOutline(hdrX, hdrY, hdrW, hdrH, 1.4f * uiScale, hdrBorder);
+
+        char hdrBuf[64];
+        std::snprintf(hdrBuf, sizeof(hdrBuf), "%s %03u  /  ALIVE %02u  /  %s%u %u:%02u",
+                      kCardinals[cardIdx], bearingInt, totalAlive,
+                      stats.br.zoneShrinking ? "CLOSE Z" : "ZONE ",
+                      stats.br.zonePhase, mins, secs);
+        const f32 fitHdr = std::min(1.0f, (hdrW - 16.0f * uiScale) / std::max(1.0f, measureTextWidth(hdrBuf, textScale * 0.82f)));
+        const f32 hs = textScale * 0.82f * fitHdr;
+        const glm::vec4 hdrTextCol = stats.br.playerInStorm
+            ? glm::vec4(1.0f, 0.78f, 0.34f, 1.0f)
+            : (stats.br.zoneShrinking ? glm::vec4(0.62f, 0.94f, 1.0f, 1.0f)
+                                      : glm::vec4(0.94f, 0.96f, 0.98f, 0.98f));
+        pushText(cx - measureTextWidth(hdrBuf, hs) * 0.5f, hdrY + (hdrH - 7.0f * hs) * 0.5f, hs, hdrTextCol, hdrBuf);
+
+        f32 bannerY = hdrY + hdrH + 6.0f * uiScale;
+
+        // Named POI arrival banner (fades cleanly after arrival)
+        if (stats.br.poiBannerAlpha > 0.02f && stats.br.currentPoiName && stats.br.currentPoiName[0] != '\0') {
+            const f32 a = std::clamp(stats.br.poiBannerAlpha, 0.0f, 1.0f);
+            const f32 ps = textScale * 0.86f;
+            const f32 pw = measureTextWidth(stats.br.currentPoiName, ps) + 28.0f * uiScale;
+            const f32 ph = 24.0f * uiScale;
+            pushSolidRect(cx - pw * 0.5f, bannerY, pw, ph, {0.03f, 0.05f, 0.08f, 0.66f * a});
+            pushSolidRect(cx - pw * 0.5f, bannerY + ph - 2.0f * uiScale, pw, 2.0f * uiScale, {0.94f, 0.80f, 0.38f, 0.90f * a});
+            pushText(cx - measureTextWidth(stats.br.currentPoiName, ps) * 0.5f,
+                     bannerY + (ph - 7.0f * ps) * 0.5f, ps, {0.98f, 0.94f, 0.78f, a}, stats.br.currentPoiName);
+            bannerY += ph + 5.0f * uiScale;
+        }
+
+        // Priority alert banner: Victory -> Storm Warning -> Contract/Loot Toast
+        if (stats.br.victoryAchieved) {
+            const char* vicTxt = "VICTORY - ARBOR VALE CHAMPION";
+            const f32 vs = textScale * 1.05f;
+            const f32 vw = measureTextWidth(vicTxt, vs) + 32.0f * uiScale;
+            const f32 vh = 32.0f * uiScale;
+            pushSolidRect(cx - vw * 0.5f, bannerY, vw, vh, {0.12f, 0.09f, 0.02f, 0.88f});
+            pushRectOutline(cx - vw * 0.5f, bannerY, vw, vh, 2.0f * uiScale, {1.0f, 0.82f, 0.24f, 0.98f});
+            pushText(cx - measureTextWidth(vicTxt, vs) * 0.5f, bannerY + (vh - 7.0f * vs) * 0.5f,
+                     vs, {1.0f, 0.92f, 0.46f, 1.0f}, vicTxt);
+        } else if (stats.br.playerInStorm) {
+            const f32 pulse = 0.62f + 0.38f * std::sin(stats.timeSec * 8.0f);
+            const char* stTxt = "OUTSIDE SAFE ZONE - MOVE TO CIRCLE";
+            const f32 ss = textScale * 0.78f;
+            const f32 sw = measureTextWidth(stTxt, ss) + 24.0f * uiScale;
+            const f32 sh = 24.0f * uiScale;
+            pushSolidRect(cx - sw * 0.5f, bannerY, sw, sh, {0.26f, 0.12f, 0.02f, 0.84f * pulse});
+            pushRectOutline(cx - sw * 0.5f, bannerY, sw, sh, 1.5f * uiScale, {1.0f, 0.64f, 0.16f, 0.96f * pulse});
+            pushText(cx - measureTextWidth(stTxt, ss) * 0.5f, bannerY + (sh - 7.0f * ss) * 0.5f,
+                     ss, {1.0f, 0.90f, 0.62f, 1.0f}, stTxt);
+        } else if (stats.br.statusBannerAlpha > 0.02f && stats.br.statusBannerText && stats.br.statusBannerText[0] != '\0') {
+            const f32 a = std::clamp(stats.br.statusBannerAlpha, 0.0f, 1.0f);
+            const f32 ss = textScale * 0.76f;
+            const f32 sw = measureTextWidth(stats.br.statusBannerText, ss) + 22.0f * uiScale;
+            const f32 sh = 22.0f * uiScale;
+            pushSolidRect(cx - sw * 0.5f, bannerY, sw, sh, {0.03f, 0.10f, 0.15f, 0.80f * a});
+            pushRectOutline(cx - sw * 0.5f, bannerY, sw, sh, 1.3f * uiScale, {0.22f, 0.86f, 1.0f, 0.90f * a});
+            pushText(cx - measureTextWidth(stats.br.statusBannerText, ss) * 0.5f,
+                     bannerY + (sh - 7.0f * ss) * 0.5f, ss, {0.78f, 0.96f, 1.0f, a}, stats.br.statusBannerText);
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // 2. Center Dynamic Hip-Fire Crosshair (expands with speed/recoil,
     //    contracts on crouch/slide, fades cleanly to 0 in ADS)
     // -------------------------------------------------------------------------
@@ -466,15 +688,19 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 5. Bottom-Left Player Health Bar + Tactical Match Status (Kills / Hostiles)
+    // 5. Bottom-Left Player Survival Panel (3-Plate Armor Shield + HP + BR Stats)
     // -------------------------------------------------------------------------
     {
         const f32 hpRatio = std::clamp(stats.playerHealth / std::max(stats.playerMaxHealth, 1.0f), 0.0f, 1.0f);
-        const f32 hpW = 212.0f * uiScale;
+        const f32 armorRatio = std::clamp(stats.br.playerArmor / std::max(stats.br.playerMaxArmor, 1.0f), 0.0f, 1.0f);
+        const f32 hpW = 216.0f * uiScale;
         const f32 hpH = 44.0f * uiScale;
+        const f32 armH = 15.0f * uiScale;
+        const f32 armGap = 4.0f * uiScale;
         // On Android, place cleanly to the right of the left joystick; on desktop, bottom-left corner
         const f32 hpX = stats.isAndroid ? (L.margin + 196.0f * uiScale) : L.margin;
         const f32 hpY = H - L.margin - hpH;
+        const f32 armY = hpY - armH - armGap;
 
         const bool lowHp = hpRatio <= 0.25f;
         const f32 pulse = lowHp ? (0.55f + 0.45f * std::sin(stats.timeSec * 12.0f)) : 1.0f;
@@ -482,14 +708,40 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             ? glm::vec4(0.98f, 0.20f, 0.16f, 0.95f * pulse)
             : (hpRatio <= 0.48f ? glm::vec4(0.98f, 0.74f, 0.22f, 0.95f) : glm::vec4(0.86f, 0.94f, 0.92f, 0.95f));
 
-        // Compact KILLS / HOSTILES header strip above health bar
+        // Compact ELIMS / CONTRACTS header strip cleanly above the Armor Shield bar
         char matchBuf[48];
-        std::snprintf(matchBuf, sizeof(matchBuf), "ELIMS %02u   HOSTILES %u/%u",
-                      stats.playerKills, stats.aliveBots, stats.totalBots);
-        const f32 ms = textScale * 0.74f;
-        pushText(hpX + 2.0f * uiScale, hpY - 14.0f * uiScale, ms, {0.78f, 0.86f, 0.92f, 0.90f}, matchBuf);
+        std::snprintf(matchBuf, sizeof(matchBuf), "ELIMS %02u  CTR %u  HOSTILES %u",
+                      stats.playerKills, stats.br.contractsCompleted, stats.aliveBots);
+        const f32 ms = textScale * 0.72f;
+        pushText(hpX + 2.0f * uiScale, armY - 13.0f * uiScale, ms, {0.80f, 0.88f, 0.94f, 0.92f}, matchBuf);
 
-        pushSolidRect(hpX, hpY, hpW, hpH, {0.03f, 0.05f, 0.08f, 0.74f});
+        // 3-Segment Cyan Armor Shield Plate Bar
+        pushSolidRect(hpX, armY, hpW, armH, {0.03f, 0.06f, 0.10f, 0.78f});
+        pushRectOutline(hpX, armY, hpW, armH, 1.2f * uiScale,
+                        armorRatio > 0.01f ? glm::vec4(0.24f, 0.80f, 1.00f, 0.82f)
+                                           : glm::vec4(0.32f, 0.40f, 0.48f, 0.50f));
+        const f32 platePad = 6.0f * uiScale;
+        const f32 plateGap = 4.0f * uiScale;
+        const f32 platesTotalW = hpW - 44.0f * uiScale - platePad;
+        const f32 plateW = (platesTotalW - plateGap * 2.0f) / 3.0f;
+        const f32 plateH = armH - 6.0f * uiScale;
+        const f32 plateY = armY + 3.0f * uiScale;
+        for (u32 p = 0; p < 3u; ++p) {
+            const f32 px = hpX + platePad + static_cast<f32>(p) * (plateW + plateGap);
+            const f32 segFill = std::clamp(armorRatio * 3.0f - static_cast<f32>(p), 0.0f, 1.0f);
+            pushSolidRect(px, plateY, plateW, plateH, {0.10f, 0.16f, 0.22f, 0.88f});
+            if (segFill > 0.01f) {
+                pushSolidRect(px, plateY, plateW * segFill, plateH, {0.20f, 0.82f, 1.00f, 0.96f});
+            }
+        }
+        char armBuf[12];
+        std::snprintf(armBuf, sizeof(armBuf), "%3.0f", std::ceil(std::max(0.0f, stats.br.playerArmor)));
+        const f32 as = textScale * 0.66f;
+        pushText(hpX + hpW - measureTextWidth(armBuf, as) - 6.0f * uiScale,
+                 armY + (armH - 7.0f * as) * 0.5f, as, {0.62f, 0.92f, 1.0f, 0.96f}, armBuf);
+
+        // Main Health Bar
+        pushSolidRect(hpX, hpY, hpW, hpH, {0.03f, 0.05f, 0.08f, 0.76f});
         pushRectOutline(hpX, hpY, hpW, hpH, 1.5f * uiScale,
                         lowHp ? glm::vec4(0.98f, 0.24f, 0.18f, 0.85f * pulse) : glm::vec4(0.38f, 0.48f, 0.56f, 0.62f));
 

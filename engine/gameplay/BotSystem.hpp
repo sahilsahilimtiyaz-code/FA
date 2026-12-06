@@ -97,7 +97,7 @@ struct ShotImpactOutcome {
 class BotSystem {
 public:
     static constexpr size_t kMaxBots = 16;
-    static constexpr size_t kDefaultActiveBots = 6;
+    static constexpr size_t kDefaultActiveBots = 12;
     static constexpr size_t kMaxKillFeed = 4;
     static constexpr size_t kPartsPerBot = 9;
     static constexpr size_t kMaxRenderParts = kMaxBots * kPartsPerBot;
@@ -112,12 +112,17 @@ public:
               PhysicsWorld& physics,
               size_t activeBotCount = kDefaultActiveBots);
 
-    // Updates staggered 20 Hz AI FSM, smooth locomotion, Jolt kinematic capsules,
-    // bone-attached hitboxes, render parts, and kill-feed / hitmarker timers.
+    // Resets all Battle Royale combatants back to their starting POIs for a fresh match
+    void resetMatch(PhysicsWorld& physics) noexcept;
+
+    // Updates staggered 20 Hz AI FSM, Safe Zone inward rotation, smooth locomotion,
+    // Jolt kinematic capsules, bone-attached hitboxes, render parts, and kill-feed timers.
     void update(f32 dt,
                 glm::vec3 playerPos,
                 glm::vec3 playerEyePos,
                 bool playerAlive,
+                glm::vec2 safeZoneCenter,
+                f32 safeZoneRadius,
                 PhysicsWorld& physics) noexcept;
 
     // Applies bullet damage with falloff past weapon.falloffStartDist, updates hit confirm & kill feed
@@ -168,6 +173,7 @@ private:
     u32 m_coverCount = 0;
     std::array<glm::vec3, kMaxWaypoints> m_waypoints{};
     u32 m_waypointCount = 0;
+    f32 m_worldHalfExtent = 152.0f;
 
     BotMeshIndices m_meshes{};
     FixedFrameBuffer<BotRenderPart> m_renderParts;

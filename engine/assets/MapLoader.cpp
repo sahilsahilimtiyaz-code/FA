@@ -10,6 +10,17 @@ namespace g68 {
 
 namespace {
 
+constexpr f32 kIslandHalfExtent = 160.0f;
+
+f32 smoothstepf(f32 edge0, f32 edge1, f32 x) noexcept {
+    const f32 denom = edge1 - edge0;
+    if (std::abs(denom) < 1e-5f) {
+        return (x >= edge1) ? 1.0f : 0.0f;
+    }
+    const f32 t = std::clamp((x - edge0) / denom, 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 // Lightweight zero-dependency helpers for reading optional map_manifest.json sidecars
 size_t findJsonKey(const std::string& s, const char* key, size_t from = 0) {
     const std::string needle = std::string("\"") + key + "\"";
@@ -66,7 +77,6 @@ void parseVec3Array(const std::string& s, const char* key, std::vector<glm::vec3
     if (arrStart == std::string::npos) {
         return;
     }
-    // Find matching closing bracket
     int depth = 0;
     size_t arrEnd = arrStart;
     for (size_t i = arrStart; i < s.size(); ++i) {
@@ -111,10 +121,15 @@ void parseStringKey(const std::string& s, const char* key, std::string& outStr) 
     outStr = s.substr(q1 + 1, q2 - q1 - 1);
 }
 
-// Geometry helpers for procedural 3-lane urban district
 struct MapBuilder {
     LoadedSceneData& scene;
     i32 lightmapTexIdx = -1;
+
+    static glm::vec2 islandLmUv(glm::vec3 p) noexcept {
+        return glm::vec2(
+            std::clamp((p.x + kIslandHalfExtent) / (kIslandHalfExtent * 2.0f), 0.02f, 0.98f),
+            std::clamp((p.z + kIslandHalfExtent) / (kIslandHalfExtent * 2.0f), 0.02f, 0.98f));
+    }
 
     u32 addMaterial(glm::vec4 baseColor,
                     f32 metallic,
@@ -125,7 +140,7 @@ struct MapBuilder {
                     i32 occlusionTex = -1,
                     glm::vec3 emissive = {0.0f, 0.0f, 0.0f},
                     f32 emissiveStrength = 1.0f,
-                    bool useLightmap = true) {
+                    bool useLightmap = false) {
         MaterialDesc m{};
         m.baseColorFactor = baseColor;
         m.metallicFactor = metallic;
@@ -134,7 +149,7 @@ struct MapBuilder {
         m.normalTexIndex = normalTex;
         m.mrTexIndex = mrTex;
         m.occlusionTexIndex = occlusionTex;
-        m.occlusionStrength = (occlusionTex >= 0) ? 0.92f : 1.0f;
+        m.occlusionStrength = (occlusionTex >= 0) ? 0.88f : 1.0f;
         m.emissiveFactor = emissive;
         m.emissiveStrength = emissiveStrength;
         m.emissiveTexIndex = (glm::dot(emissive, emissive) > 1e-4f) ? 0 : 2;
@@ -145,7 +160,6 @@ struct MapBuilder {
         return static_cast<u32>(scene.materials.size() - 1);
     }
 
-    // Adds a world-space textured box submesh + instance + optional Jolt collision triangles
     u32 addBox(glm::vec3 minP,
                glm::vec3 maxP,
                u32 matIdx,
@@ -154,7 +168,7 @@ struct MapBuilder {
                bool castsShadow = true,
                u32 hlodClusterId = UINT32_MAX,
                bool asHlodProxy = false,
-               f32 uvTileMeters = 2.0f) {
+               f32 uvTileMeters = 2.6f) {
         const u32 baseVert = static_cast<u32>(scene.vertices.size());
         const u32 firstIndex = static_cast<u32>(scene.indices.size());
 
@@ -163,19 +177,13 @@ struct MapBuilder {
         const f32 sy = std::max(sz.y, 0.01f);
         const f32 szz = std::max(sz.z, 0.01f);
 
-        auto lmUv = [](glm::vec3 p) -> glm::vec2 {
-            return glm::vec2(
-                std::clamp((p.x + 44.0f) / 88.0f, 0.02f, 0.98f),
-                std::clamp((p.z + 44.0f) / 88.0f, 0.02f, 0.98f));
-        };
-
         auto emitFace = [&](glm::vec3 p0, glm::vec3 p1, glm::vec3 p2, glm::vec3 p3,
                             glm::vec3 n, glm::vec4 tang, f32 uScale, f32 vScale) {
             const u32 v0 = static_cast<u32>(scene.vertices.size()) - baseVert;
-            scene.vertices.push_back({p0, n, {0.0f, 0.0f}, tang, lmUv(p0)});
-            scene.vertices.push_back({p1, n, {uScale, 0.0f}, tang, lmUv(p1)});
-            scene.vertices.push_back({p2, n, {uScale, vScale}, tang, lmUv(p2)});
-            scene.vertices.push_back({p3, n, {0.0f, vScale}, tang, lmUv(p3)});
+            scene.vertices.push_back({p0, n, {0.0f, 0.0f}, tang, islandLmUv(p0)});
+            scene.vertices.push_back({p1, n, {uScale, 0.0f}, tang, islandLmUv(p1)});
+            scene.vertices.push_back({p2, n, {uScale, vScale}, tang, islandLmUv(p2)});
+            scene.vertices.push_back({p3, n, {0.0f, vScale}, tang, islandLmUv(p3)});
 
             scene.indices.push_back(v0 + 0);
             scene.indices.push_back(v0 + 1);
@@ -194,22 +202,16 @@ struct MapBuilder {
         const f32 x1 = maxP.x, y1 = maxP.y, z1 = maxP.z;
         const f32 invTile = 1.0f / std::max(uvTileMeters, 0.25f);
 
-        // +Y Top
         emitFace({x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0},
                  {0, 1, 0}, {1, 0, 0, 1}, sx * invTile, szz * invTile);
-        // -Y Bottom
         emitFace({x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1},
                  {0, -1, 0}, {1, 0, 0, 1}, sx * invTile, szz * invTile);
-        // +Z Front
         emitFace({x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1},
                  {0, 0, 1}, {1, 0, 0, 1}, sx * invTile, sy * invTile);
-        // -Z Back
         emitFace({x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0},
                  {0, 0, -1}, {-1, 0, 0, 1}, sx * invTile, sy * invTile);
-        // +X Right
         emitFace({x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1},
                  {1, 0, 0}, {0, 0, -1, 1}, szz * invTile, sy * invTile);
-        // -X Left
         emitFace({x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0},
                  {-1, 0, 0}, {0, 0, 1, 1}, szz * invTile, sy * invTile);
 
@@ -228,7 +230,7 @@ struct MapBuilder {
         inst.materialIndex = matIdx;
         inst.worldBounds = sub.localBounds;
         inst.castsShadow = castsShadow;
-        inst.useLightmap = (lightmapTexIdx >= 0);
+        inst.useLightmap = false;
         inst.isViewmodel = false;
         inst.hlodClusterId = hlodClusterId;
         inst.isHlodProxy = asHlodProxy;
@@ -243,28 +245,108 @@ struct MapBuilder {
         return instIdx;
     }
 
-    // Adds a walkable sloped wedge ramp ascending from zStart (yBottom) to zEnd (yTop)
+    // Adds a rotated box (great for angled bridges, windmill blades, shipwreck, satellite dish, and roofs)
+    void addOrientedBox(glm::vec3 center,
+                        glm::vec3 halfExtents,
+                        glm::vec3 eulerRad,
+                        u32 matIdx,
+                        SurfaceMaterial surface,
+                        bool addCollision,
+                        bool castsShadow = true,
+                        u32 hlodClusterId = UINT32_MAX) {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), center);
+        m = glm::rotate(m, eulerRad.y, {0.0f, 1.0f, 0.0f});
+        m = glm::rotate(m, eulerRad.x, {1.0f, 0.0f, 0.0f});
+        m = glm::rotate(m, eulerRad.z, {0.0f, 0.0f, 1.0f});
+
+        const u32 baseVert = static_cast<u32>(scene.vertices.size());
+        const u32 firstIndex = static_cast<u32>(scene.indices.size());
+        const glm::vec3 hx = halfExtents;
+
+        AABB wb{{1e9f, 1e9f, 1e9f}, {-1e9f, -1e9f, -1e9f}};
+        auto xformPt = [&](glm::vec3 lp) -> glm::vec3 {
+            const glm::vec3 wp = glm::vec3(m * glm::vec4(lp, 1.0f));
+            for (int k = 0; k < 3; ++k) {
+                wb.min[k] = std::min(wb.min[k], wp[k]);
+                wb.max[k] = std::max(wb.max[k], wp[k]);
+            }
+            return wp;
+        };
+
+        auto emitFace = [&](glm::vec3 l0, glm::vec3 l1, glm::vec3 l2, glm::vec3 l3,
+                            glm::vec3 ln, glm::vec3 lt, f32 uS, f32 vS) {
+            const glm::vec3 p0 = xformPt(l0);
+            const glm::vec3 p1 = xformPt(l1);
+            const glm::vec3 p2 = xformPt(l2);
+            const glm::vec3 p3 = xformPt(l3);
+            const glm::vec3 wn = glm::normalize(glm::mat3(m) * ln);
+            const glm::vec3 wt = glm::normalize(glm::mat3(m) * lt);
+
+            const u32 v0 = static_cast<u32>(scene.vertices.size()) - baseVert;
+            scene.vertices.push_back({p0, wn, {0.0f, 0.0f}, {wt, 1.0f}, islandLmUv(p0)});
+            scene.vertices.push_back({p1, wn, {uS, 0.0f},   {wt, 1.0f}, islandLmUv(p1)});
+            scene.vertices.push_back({p2, wn, {uS, vS},     {wt, 1.0f}, islandLmUv(p2)});
+            scene.vertices.push_back({p3, wn, {0.0f, vS},   {wt, 1.0f}, islandLmUv(p3)});
+
+            scene.indices.push_back(v0 + 0);
+            scene.indices.push_back(v0 + 1);
+            scene.indices.push_back(v0 + 2);
+            scene.indices.push_back(v0 + 0);
+            scene.indices.push_back(v0 + 2);
+            scene.indices.push_back(v0 + 3);
+
+            if (addCollision) {
+                scene.collisionTriangles.push_back({p0, p1, p2, surface});
+                scene.collisionTriangles.push_back({p0, p2, p3, surface});
+            }
+        };
+
+        const f32 ux = std::max(0.5f, hx.x * 0.8f);
+        const f32 uy = std::max(0.5f, hx.y * 0.8f);
+        const f32 uz = std::max(0.5f, hx.z * 0.8f);
+        emitFace({-hx.x,  hx.y,  hx.z}, { hx.x,  hx.y,  hx.z}, { hx.x,  hx.y, -hx.z}, {-hx.x,  hx.y, -hx.z}, {0, 1, 0}, {1, 0, 0}, ux, uz);
+        emitFace({-hx.x, -hx.y, -hx.z}, { hx.x, -hx.y, -hx.z}, { hx.x, -hx.y,  hx.z}, {-hx.x, -hx.y,  hx.z}, {0,-1, 0}, {1, 0, 0}, ux, uz);
+        emitFace({-hx.x, -hx.y,  hx.z}, { hx.x, -hx.y,  hx.z}, { hx.x,  hx.y,  hx.z}, {-hx.x,  hx.y,  hx.z}, {0, 0, 1}, {1, 0, 0}, ux, uy);
+        emitFace({ hx.x, -hx.y, -hx.z}, {-hx.x, -hx.y, -hx.z}, {-hx.x,  hx.y, -hx.z}, { hx.x,  hx.y, -hx.z}, {0, 0,-1}, {-1,0, 0}, ux, uy);
+        emitFace({ hx.x, -hx.y,  hx.z}, { hx.x, -hx.y, -hx.z}, { hx.x,  hx.y, -hx.z}, { hx.x,  hx.y,  hx.z}, {1, 0, 0}, {0, 0,-1}, uz, uy);
+        emitFace({-hx.x, -hx.y, -hx.z}, {-hx.x, -hx.y,  hx.z}, {-hx.x,  hx.y,  hx.z}, {-hx.x,  hx.y, -hx.z}, {-1,0, 0}, {0, 0, 1}, uz, uy);
+
+        MeshSubmesh sub{};
+        sub.firstIndex = firstIndex;
+        sub.indexCount = static_cast<u32>(scene.indices.size()) - firstIndex;
+        sub.vertexOffset = static_cast<i32>(baseVert);
+        sub.materialIndex = matIdx;
+        sub.localBounds = wb;
+        const u32 subIdx = static_cast<u32>(scene.submeshes.size());
+        scene.submeshes.push_back(sub);
+
+        SceneInstance inst{};
+        inst.model = glm::mat4(1.0f);
+        inst.submeshIndex = subIdx;
+        inst.materialIndex = matIdx;
+        inst.worldBounds = wb;
+        inst.castsShadow = castsShadow;
+        inst.useLightmap = false;
+        inst.hlodClusterId = hlodClusterId;
+        scene.instances.push_back(inst);
+    }
+
+    // Walkable ramp along Z
     void addRampZ(f32 x0, f32 x1, f32 zLow, f32 zHigh, f32 yBottom, f32 yTop,
                   u32 matIdx, SurfaceMaterial surface) {
         const u32 baseVert = static_cast<u32>(scene.vertices.size());
         const u32 firstIndex = static_cast<u32>(scene.indices.size());
 
-        auto lmUv = [](glm::vec3 p) -> glm::vec2 {
-            return glm::vec2(
-                std::clamp((p.x + 44.0f) / 88.0f, 0.02f, 0.98f),
-                std::clamp((p.z + 44.0f) / 88.0f, 0.02f, 0.98f));
-        };
-
         auto emitQuad = [&](glm::vec3 p0, glm::vec3 p1, glm::vec3 p2, glm::vec3 p3) {
             const glm::vec3 n = glm::normalize(glm::cross(p1 - p0, p2 - p0));
             const glm::vec3 t = glm::normalize(p1 - p0);
             const u32 v0 = static_cast<u32>(scene.vertices.size()) - baseVert;
-            const f32 uLen = glm::length(p1 - p0) * 0.5f;
-            const f32 vLen = glm::length(p3 - p0) * 0.5f;
-            scene.vertices.push_back({p0, n, {0.0f, 0.0f}, {t, 1.0f}, lmUv(p0)});
-            scene.vertices.push_back({p1, n, {uLen, 0.0f}, {t, 1.0f}, lmUv(p1)});
-            scene.vertices.push_back({p2, n, {uLen, vLen}, {t, 1.0f}, lmUv(p2)});
-            scene.vertices.push_back({p3, n, {0.0f, vLen}, {t, 1.0f}, lmUv(p3)});
+            const f32 uLen = glm::length(p1 - p0) * 0.4f;
+            const f32 vLen = glm::length(p3 - p0) * 0.4f;
+            scene.vertices.push_back({p0, n, {0.0f, 0.0f}, {t, 1.0f}, islandLmUv(p0)});
+            scene.vertices.push_back({p1, n, {uLen, 0.0f}, {t, 1.0f}, islandLmUv(p1)});
+            scene.vertices.push_back({p2, n, {uLen, vLen}, {t, 1.0f}, islandLmUv(p2)});
+            scene.vertices.push_back({p3, n, {0.0f, vLen}, {t, 1.0f}, islandLmUv(p3)});
             scene.indices.push_back(v0 + 0);
             scene.indices.push_back(v0 + 1);
             scene.indices.push_back(v0 + 2);
@@ -279,16 +361,15 @@ struct MapBuilder {
             const glm::vec3 n = glm::normalize(glm::cross(p1 - p0, p2 - p0));
             const glm::vec3 t = glm::normalize(p1 - p0);
             const u32 v0 = static_cast<u32>(scene.vertices.size()) - baseVert;
-            scene.vertices.push_back({p0, n, {0.0f, 0.0f}, {t, 1.0f}, lmUv(p0)});
-            scene.vertices.push_back({p1, n, {2.0f, 0.0f}, {t, 1.0f}, lmUv(p1)});
-            scene.vertices.push_back({p2, n, {2.0f, 1.5f}, {t, 1.0f}, lmUv(p2)});
+            scene.vertices.push_back({p0, n, {0.0f, 0.0f}, {t, 1.0f}, islandLmUv(p0)});
+            scene.vertices.push_back({p1, n, {2.0f, 0.0f}, {t, 1.0f}, islandLmUv(p1)});
+            scene.vertices.push_back({p2, n, {2.0f, 1.5f}, {t, 1.0f}, islandLmUv(p2)});
             scene.indices.push_back(v0 + 0);
             scene.indices.push_back(v0 + 1);
             scene.indices.push_back(v0 + 2);
             scene.collisionTriangles.push_back({p0, p1, p2, surface});
         };
 
-        // Determine orientation: zLow can be > zHigh (ascending toward -Z) or < zHigh (ascending toward +Z)
         const glm::vec3 a0{x0, yBottom, zLow};
         const glm::vec3 a1{x1, yBottom, zLow};
         const glm::vec3 b0{x0, yTop, zHigh};
@@ -297,19 +378,13 @@ struct MapBuilder {
         const glm::vec3 c1{x1, yBottom, zHigh};
 
         if (zLow > zHigh) {
-            // Ascending toward -Z: top slope faces +Y/+Z
             emitQuad(a0, a1, b1, b0);
-            // Back vertical face at zHigh (-Z)
             emitQuad(c1, c0, b0, b1);
-            // Sides
             emitTri(a0, b0, c0);
             emitTri(a1, c1, b1);
         } else {
-            // Ascending toward +Z: top slope faces +Y/-Z
             emitQuad(a1, a0, b0, b1);
-            // Back vertical face at zHigh (+Z)
             emitQuad(c0, c1, b1, b0);
-            // Sides
             emitTri(a0, c0, b0);
             emitTri(a1, b1, c1);
         }
@@ -331,12 +406,179 @@ struct MapBuilder {
         inst.materialIndex = matIdx;
         inst.worldBounds = sub.localBounds;
         inst.castsShadow = true;
-        inst.useLightmap = (lightmapTexIdx >= 0);
+        inst.useLightmap = false;
         scene.instances.push_back(inst);
     }
 
-    // Builds a procedural tiled texture (concrete/asphalt/wood/metal/dirt)
-    i32 makeSurfaceTexture(u32 texSize, SurfaceMaterial type, glm::u8vec3 baseRgb, i32 grainAmp) {
+    // Reusable local-space tapered cylinder/prism submesh for instanced trees, lighthouse, windmill, columns
+    u32 createLocalOctPrismSubmesh(f32 rBottom, f32 rTop, f32 yMin, f32 yMax, u32 matIdx, u32 sides = 8) {
+        const u32 baseVert = static_cast<u32>(scene.vertices.size());
+        const u32 firstIndex = static_cast<u32>(scene.indices.size());
+        constexpr f32 kTwoPi = 6.2831853f;
+
+        for (u32 i = 0; i < sides; ++i) {
+            const f32 a0 = kTwoPi * static_cast<f32>(i) / static_cast<f32>(sides);
+            const f32 a1 = kTwoPi * static_cast<f32>((i + 1u) % sides) / static_cast<f32>(sides);
+            const f32 c0 = std::cos(a0), s0 = std::sin(a0);
+            const f32 c1 = std::cos(a1), s1 = std::sin(a1);
+
+            const glm::vec3 p0(c0 * rBottom, yMin, s0 * rBottom);
+            const glm::vec3 p1(c1 * rBottom, yMin, s1 * rBottom);
+            const glm::vec3 p2(c1 * rTop,    yMax, s1 * rTop);
+            const glm::vec3 p3(c0 * rTop,    yMax, s0 * rTop);
+
+            glm::vec3 n = glm::cross(p3 - p0, p1 - p0);
+            const f32 nl = glm::length(n);
+            n = (nl > 1e-5f) ? (n / nl) : glm::vec3(c0, 0.25f, s0);
+            const glm::vec3 t = glm::normalize(glm::vec3(-s0, 0.0f, c0));
+
+            const u32 v0 = static_cast<u32>(scene.vertices.size()) - baseVert;
+            scene.vertices.push_back({p0, n, {0.0f, 0.0f}, {t, 1.0f}, {0.5f, 0.5f}});
+            scene.vertices.push_back({p1, n, {1.0f, 0.0f}, {t, 1.0f}, {0.5f, 0.5f}});
+            scene.vertices.push_back({p2, n, {1.0f, 2.0f}, {t, 1.0f}, {0.5f, 0.5f}});
+            scene.vertices.push_back({p3, n, {0.0f, 2.0f}, {t, 1.0f}, {0.5f, 0.5f}});
+
+            // Outward-facing CCW winding
+            scene.indices.push_back(v0 + 0);
+            scene.indices.push_back(v0 + 3);
+            scene.indices.push_back(v0 + 2);
+            scene.indices.push_back(v0 + 0);
+            scene.indices.push_back(v0 + 2);
+            scene.indices.push_back(v0 + 1);
+        }
+
+        // Top cap if rTop > 0.02
+        if (rTop > 0.02f) {
+            const u32 centerIdx = static_cast<u32>(scene.vertices.size()) - baseVert;
+            scene.vertices.push_back({{0.0f, yMax, 0.0f}, {0, 1, 0}, {0.5f, 0.5f}, {1, 0, 0, 1}, {0.5f, 0.5f}});
+            for (u32 i = 0; i < sides; ++i) {
+                const f32 a = kTwoPi * static_cast<f32>(i) / static_cast<f32>(sides);
+                scene.vertices.push_back({{std::cos(a) * rTop, yMax, std::sin(a) * rTop},
+                                          {0, 1, 0}, {0.5f + 0.5f * std::cos(a), 0.5f + 0.5f * std::sin(a)},
+                                          {1, 0, 0, 1}, {0.5f, 0.5f}});
+            }
+            for (u32 i = 0; i < sides; ++i) {
+                scene.indices.push_back(centerIdx);
+                scene.indices.push_back(centerIdx + 1u + ((i + 1u) % sides));
+                scene.indices.push_back(centerIdx + 1u + i);
+            }
+        }
+
+        const f32 maxR = std::max(rBottom, rTop);
+        MeshSubmesh sub{};
+        sub.firstIndex = firstIndex;
+        sub.indexCount = static_cast<u32>(scene.indices.size()) - firstIndex;
+        sub.vertexOffset = static_cast<i32>(baseVert);
+        sub.materialIndex = matIdx;
+        sub.localBounds = {{-maxR, yMin, -maxR}, {maxR, yMax, maxR}};
+        const u32 subIdx = static_cast<u32>(scene.submeshes.size());
+        scene.submeshes.push_back(sub);
+        return subIdx;
+    }
+
+    void addSubmeshInstance(u32 subIdx, u32 matIdx, const glm::mat4& model, f32 boundRadiusXZ, f32 yMin, f32 yMax,
+                            bool castsShadow = true, u32 hlodClusterId = UINT32_MAX) {
+        const glm::vec3 pos(model[3].x, model[3].y, model[3].z);
+        SceneInstance inst{};
+        inst.model = model;
+        inst.submeshIndex = subIdx;
+        inst.materialIndex = matIdx;
+        inst.worldBounds = {
+            {pos.x - boundRadiusXZ, pos.y + yMin, pos.z - boundRadiusXZ},
+            {pos.x + boundRadiusXZ, pos.y + yMax, pos.z + boundRadiusXZ}
+        };
+        inst.castsShadow = castsShadow;
+        inst.useLightmap = false;
+        inst.hlodClusterId = hlodClusterId;
+        scene.instances.push_back(inst);
+    }
+
+    // Adds lightweight box collision hull around an instanced tree trunk or boulder
+    void addCollisionBox(glm::vec3 minP, glm::vec3 maxP, SurfaceMaterial surf) {
+        const f32 x0 = minP.x, y0 = minP.y, z0 = minP.z;
+        const f32 x1 = maxP.x, y1 = maxP.y, z1 = maxP.z;
+        auto q = [&](glm::vec3 a, glm::vec3 b, glm::vec3 c, glm::vec3 d) {
+            scene.collisionTriangles.push_back({a, b, c, surf});
+            scene.collisionTriangles.push_back({a, c, d, surf});
+        };
+        q({x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0});
+        q({x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1});
+        q({x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0});
+        q({x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1});
+        q({x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0});
+    }
+
+    // Builds a walkable Mediterranean stucco house with terracotta roof & 2 opposite doorways (anti-camp rule!)
+    void addMediterraneanHouse(glm::vec3 centerXZ,
+                               f32 baseY,
+                               f32 halfW,
+                               f32 halfD,
+                               f32 wallH,
+                               bool doorAlongZ,
+                               u32 wallMat,
+                               u32 roofMat,
+                               u32 trimMat,
+                               MapManifest& manifest) {
+        const u32 clusterId = static_cast<u32>(manifest.hlodClusters.size());
+        const f32 x0 = centerXZ.x - halfW;
+        const f32 x1 = centerXZ.x + halfW;
+        const f32 z0 = centerXZ.z - halfD;
+        const f32 z1 = centerXZ.z + halfD;
+        const f32 t = 0.48f; // Wall thickness
+        const f32 doorW = 2.6f;
+        const f32 doorH = 2.8f;
+
+        // Solid stone plinth foundation so houses never float on gentle slopes
+        addBox({x0 - 0.15f, baseY - 2.2f, z0 - 0.15f}, {x1 + 0.15f, baseY + 0.06f, z1 + 0.15f},
+               trimMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+
+        if (doorAlongZ) {
+            // Solid side walls (-X, +X)
+            addBox({x0, baseY, z0}, {x0 + t, baseY + wallH, z1}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x1 - t, baseY, z0}, {x1, baseY + wallH, z1}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            // Front (+Z) & Back (-Z) walls with wide 2.6m centered doorways
+            const f32 segW = std::max(0.6f, halfW - doorW * 0.5f);
+            addBox({x0, baseY, z1 - t}, {x0 + segW, baseY + wallH, z1}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x1 - segW, baseY, z1 - t}, {x1, baseY + wallH, z1}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x0 + segW, baseY + doorH, z1 - t}, {x1 - segW, baseY + wallH, z1}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+
+            addBox({x0, baseY, z0}, {x0 + segW, baseY + wallH, z0 + t}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x1 - segW, baseY, z0}, {x1, baseY + wallH, z0 + t}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x0 + segW, baseY + doorH, z0}, {x1 - segW, baseY + wallH, z0 + t}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+        } else {
+            // Solid front/back walls (-Z, +Z)
+            addBox({x0, baseY, z0}, {x1, baseY + wallH, z0 + t}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x0, baseY, z1 - t}, {x1, baseY + wallH, z1}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            // Left (-X) & Right (+X) walls with 2.6m centered doorways
+            const f32 segD = std::max(0.6f, halfD - doorW * 0.5f);
+            addBox({x0, baseY, z0}, {x0 + t, baseY + wallH, z0 + segD}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x0, baseY, z1 - segD}, {x0 + t, baseY + wallH, z1}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x0, baseY + doorH, z0 + segD}, {x0 + t, baseY + wallH, z1 - segD}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+
+            addBox({x1 - t, baseY, z0}, {x1, baseY + wallH, z0 + segD}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x1 - t, baseY, z1 - segD}, {x1, baseY + wallH, z1}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+            addBox({x1 - t, baseY + doorH, z0 + segD}, {x1, baseY + wallH, z1 - segD}, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
+        }
+
+        // Stepped Mediterranean terracotta roof overhang (reads crisply from all distances)
+        addBox({x0 - 0.45f, baseY + wallH, z0 - 0.45f}, {x1 + 0.45f, baseY + wallH + 0.55f, z1 + 0.45f},
+               roofMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 2.2f);
+        addBox({x0 + 0.45f, baseY + wallH + 0.55f, z0 + 0.45f}, {x1 - 0.45f, baseY + wallH + 1.25f, z1 - 0.45f},
+               roofMat, SurfaceMaterial::Concrete, false, true, clusterId, false, 2.2f);
+
+        // Single merged HLOD proxy box for >95m rendering
+        const glm::vec3 pMin{x0 - 0.45f, baseY - 0.5f, z0 - 0.45f};
+        const glm::vec3 pMax{x1 + 0.45f, baseY + wallH + 1.25f, z1 + 0.45f};
+        const u32 proxyIdx = addBox(pMin, pMax, wallMat, SurfaceMaterial::Concrete, false, true, clusterId, true, 4.0f);
+
+        HlodCluster cl{};
+        cl.bounds = {{pMin.x, pMin.y, pMin.z}, {pMax.x, pMax.y, pMax.z}};
+        cl.proxyInstanceIndex = proxyIdx;
+        manifest.hlodClusters.push_back(cl);
+    }
+
+    // Builds procedural Mediterranean tile textures (grass, sand, terracotta, water ripples, bark, foliage)
+    i32 makeSurfaceTexture(u32 texSize, SurfaceMaterial type, glm::u8vec3 baseRgb, i32 grainAmp, bool roofTiles = false) {
         ImageData img{};
         img.width = texSize;
         img.height = texSize;
@@ -354,35 +596,33 @@ struct MapBuilder {
                 const i32 rnd = static_cast<i32>(hash2(x, y) % static_cast<u32>(grainAmp * 2 + 1)) - grainAmp;
                 i32 mod = rnd;
 
-                if (type == SurfaceMaterial::Concrete) {
-                    // Subtle panel seams & trowel blotches
-                    if (x == 0 || y == 0 || x == texSize / 2 || y == texSize / 2) {
-                        mod -= 24;
-                    }
-                    const i32 coarse = static_cast<i32>(hash2(x / 8, y / 8) % 19u) - 9;
-                    mod += coarse;
+                if (roofTiles) {
+                    // Mediterranean barrel terracotta tiles
+                    const f32 wave = std::sin(static_cast<f32>(x) / static_cast<f32>(texSize) * 6.2831853f * 8.0f);
+                    mod += static_cast<i32>(wave * 20.0f);
+                    if (y % 24 == 0 || y % 24 == 1) mod -= 28;
+                    mod += static_cast<i32>(hash2(x / 16, y / 24) % 15u) - 7;
+                } else if (type == SurfaceMaterial::Concrete) {
+                    if (x == 0 || y == 0 || x == texSize / 2 || y == texSize / 2) mod -= 16;
+                    mod += static_cast<i32>(hash2(x / 8, y / 8) % 17u) - 8;
                 } else if (type == SurfaceMaterial::Metal) {
-                    // Corrugated steel ribs & subtle brushed scratches
                     const f32 rib = std::sin(static_cast<f32>(x) / static_cast<f32>(texSize) * 6.2831853f * 6.0f);
                     mod += static_cast<i32>(rib * 16.0f);
                     if (y % 32 == 0) mod -= 12;
                 } else if (type == SurfaceMaterial::Wood) {
-                    // Horizontal crate planks & wood grain fibers
                     const f32 grain = std::sin(static_cast<f32>(y) * 0.65f +
                                                static_cast<f32>(hash2(x / 4, y / 16) % 10u) * 0.4f);
                     mod += static_cast<i32>(grain * 14.0f);
-                    if (y % 32 == 0 || y % 32 == 1) mod -= 32;
-                    if (x < 4 || x >= texSize - 4) mod -= 18;
+                    if (y % 32 == 0 || y % 32 == 1) mod -= 26;
                 } else if (type == SurfaceMaterial::Dirt) {
-                    // Clumpy soil pebbles
-                    const i32 clump = static_cast<i32>(hash2(x / 4, y / 4) % 29u) - 14;
-                    mod += clump;
+                    mod += static_cast<i32>(hash2(x / 4, y / 4) % 25u) - 12;
+                    mod += static_cast<i32>(hash2(x / 12, y / 12) % 19u) - 9;
                 }
 
                 const size_t idx = (static_cast<size_t>(y) * texSize + x) * 4;
-                img.pixels[idx + 0] = static_cast<u8>(std::clamp(static_cast<i32>(baseRgb.r) + mod, 12, 245));
-                img.pixels[idx + 1] = static_cast<u8>(std::clamp(static_cast<i32>(baseRgb.g) + mod, 12, 245));
-                img.pixels[idx + 2] = static_cast<u8>(std::clamp(static_cast<i32>(baseRgb.b) + mod, 12, 245));
+                img.pixels[idx + 0] = static_cast<u8>(std::clamp(static_cast<i32>(baseRgb.r) + mod, 12, 248));
+                img.pixels[idx + 1] = static_cast<u8>(std::clamp(static_cast<i32>(baseRgb.g) + mod, 12, 248));
+                img.pixels[idx + 2] = static_cast<u8>(std::clamp(static_cast<i32>(baseRgb.b) + mod, 12, 248));
                 img.pixels[idx + 3] = 255;
             }
         }
@@ -390,65 +630,74 @@ struct MapBuilder {
         scene.textures.push_back(std::move(img));
         return static_cast<i32>(scene.textures.size() - 1);
     }
-
-    // Builds an HLOD-clustered architectural building block (facade + parapet + rooftop vents + ledges)
-    // and registers a single low-poly HLOD proxy box for >65m swapping.
-    void addBuildingCluster(glm::vec3 minP,
-                            glm::vec3 maxP,
-                            u32 wallMat,
-                            u32 trimMat,
-                            u32 metalMat,
-                            u32 glassMat,
-                            MapManifest& manifest) {
-        const u32 clusterId = static_cast<u32>(manifest.hlodClusters.size());
-
-        // Main structural volume (collidable)
-        addBox(minP, maxP, wallMat, SurfaceMaterial::Concrete, true, true, clusterId, false, 3.0f);
-
-        // Concrete rooftop parapet lip
-        const f32 pH = 0.75f;
-        const f32 pW = 0.55f;
-        addBox({minP.x - 0.15f, maxP.y, minP.z - 0.15f}, {maxP.x + 0.15f, maxP.y + pH, minP.z + pW},
-               trimMat, SurfaceMaterial::Concrete, false, true, clusterId, false, 2.5f);
-        addBox({minP.x - 0.15f, maxP.y, maxP.z - pW}, {maxP.x + 0.15f, maxP.y + pH, maxP.z + 0.15f},
-               trimMat, SurfaceMaterial::Concrete, false, true, clusterId, false, 2.5f);
-
-        // Mid-floor concrete cornice band
-        const f32 midY = minP.y + (maxP.y - minP.y) * 0.52f;
-        addBox({minP.x - 0.18f, midY, minP.z - 0.18f}, {maxP.x + 0.18f, midY + 0.35f, maxP.z + 0.18f},
-               trimMat, SurfaceMaterial::Concrete, false, true, clusterId, false, 3.0f);
-
-        // Dark recessed architectural window strips (decorative, no extra physics triangles)
-        const f32 winY0 = midY + 0.85f;
-        const f32 winY1 = std::min(maxP.y - 0.8f, winY0 + 1.85f);
-        if (winY1 > winY0 + 0.5f) {
-            addBox({minP.x + 1.2f, winY0, minP.z - 0.08f}, {maxP.x - 1.2f, winY1, maxP.z + 0.08f},
-                   glassMat, SurfaceMaterial::Metal, false, false, clusterId, false, 2.0f);
-            addBox({minP.x - 0.08f, winY0, minP.z + 1.2f}, {maxP.x + 0.08f, winY1, maxP.z - 1.2f},
-                   glassMat, SurfaceMaterial::Metal, false, false, clusterId, false, 2.0f);
-        }
-
-        // Rooftop steel HVAC unit
-        const glm::vec3 center = (minP + maxP) * 0.5f;
-        const f32 hx = std::min(1.6f, (maxP.x - minP.x) * 0.25f);
-        const f32 hz = std::min(1.4f, (maxP.z - minP.z) * 0.25f);
-        addBox({center.x - hx, maxP.y, center.z - hz}, {center.x + hx, maxP.y + 1.35f, center.z + hz},
-               metalMat, SurfaceMaterial::Metal, false, true, clusterId, false, 1.5f);
-
-        // Single merged HLOD proxy draw for > 65m distance
-        const glm::vec3 proxyMin{minP.x - 0.18f, minP.y, minP.z - 0.18f};
-        const glm::vec3 proxyMax{maxP.x + 0.18f, maxP.y + pH, maxP.z + 0.18f};
-        const u32 proxyIdx = addBox(proxyMin, proxyMax, wallMat, SurfaceMaterial::Concrete,
-                                    false, true, clusterId, true, 4.0f);
-
-        HlodCluster cluster{};
-        cluster.bounds = {{proxyMin.x, proxyMin.y, proxyMin.z}, {proxyMax.x, proxyMax.y + 0.6f, proxyMax.z}};
-        cluster.proxyInstanceIndex = proxyIdx;
-        manifest.hlodClusters.push_back(cluster);
-    }
 };
 
 } // namespace
+
+f32 MapLoader::sampleArborRiverZ(f32 x) noexcept {
+    return 20.0f + 9.0f * std::sin(x * 0.024f) + 3.5f * std::cos(x * 0.055f);
+}
+
+f32 MapLoader::sampleArborValeHeight(f32 x, f32 z) noexcept {
+    // 1. Base rolling Mediterranean hills (gentle, walkable slopes)
+    f32 h = 1.6f
+          + 1.35f * std::sin(x * 0.028f + 0.4f) * std::cos(z * 0.026f)
+          + 0.75f * std::cos(x * 0.055f - z * 0.048f);
+
+    // 2. North Mountain Ridge (z < -62) rising dramatically toward NW Fort Sentinel & NE Bunker
+    const f32 northRidge = smoothstepf(-52.0f, -112.0f, z);
+    h += northRidge * 9.5f;
+
+    // 3. Sky Ravine central mountain pass carve around x = 0, z in [-132, -66]
+    {
+        const f32 dx = std::abs(x);
+        const f32 ravineW = 1.0f - smoothstepf(9.0f, 27.0f, dx);
+        const f32 ravineZ = smoothstepf(-58.0f, -78.0f, z) * (1.0f - smoothstepf(-122.0f, -145.0f, z));
+        h = glm::mix(h, 3.0f, ravineW * ravineZ * 0.88f);
+    }
+
+    // 4. Flatten & elevate signature POI plateaus cleanly so structures sit flush
+    auto blendPlateau = [&](f32 px, f32 pz, f32 innerR, f32 outerR, f32 targetH) {
+        const f32 d = std::hypot(x - px, z - pz);
+        const f32 w = 1.0f - smoothstepf(innerR, outerR, d);
+        h = glm::mix(h, targetH, w);
+    };
+
+    // Fort Sentinel summit plateau (NW peak)
+    blendPlateau(-92.0f, -96.0f, 18.0f, 38.0f, 12.2f);
+    // Redline Research Bunker terrace (NE hillside)
+    blendPlateau(84.0f, -92.0f, 18.0f, 36.0f, 6.8f);
+    // St. Aedric Monastery hilltop (Central-West)
+    blendPlateau(-54.0f, -18.0f, 17.0f, 34.0f, 5.8f);
+    // Vineyards / East Farmlands gentle terrace
+    blendPlateau(86.0f, -12.0f, 22.0f, 44.0f, 3.1f);
+    // Port Tempera flat coastal harbor basin (South-West/Center)
+    blendPlateau(-32.0f, 92.0f, 32.0f, 54.0f, 0.95f);
+    // Central-South Scenic Player Drop / Outlook Terrace
+    blendPlateau(-18.0f, 52.0f, 10.0f, 24.0f, 2.2f);
+    // Sapphire Beach resort sandy cove sloping gently into water
+    {
+        const f32 d = std::hypot(x - 88.0f, z - 94.0f);
+        const f32 w = 1.0f - smoothstepf(22.0f, 44.0f, d);
+        const f32 beachSlope = glm::mix(1.7f, -1.1f, smoothstepf(74.0f, 124.0f, z));
+        h = glm::mix(h, beachSlope, w);
+    }
+
+    // 5. East-West River Valley carving across the entire island
+    {
+        const f32 rz = sampleArborRiverZ(x);
+        const f32 distRiver = std::abs(z - rz);
+        const f32 riverMask = 1.0f - smoothstepf(4.8f, 13.5f, distRiver);
+        h = glm::mix(h, -1.75f, riverMask);
+    }
+
+    // 6. Island coastline taper into surrounding turquoise Mediterranean Sea
+    const f32 edgeDist = std::max(std::abs(x), std::abs(z));
+    const f32 coastFade = smoothstepf(126.0f, 156.0f, edgeDist);
+    h = glm::mix(h, -3.2f, coastFade);
+
+    return h;
+}
 
 bool MapLoader::parseManifestJson(const std::string& jsonText, MapManifest& outManifest) {
     if (jsonText.empty()) {
@@ -477,118 +726,164 @@ bool MapLoader::parseManifestJson(const std::string& jsonText, MapManifest& outM
         outManifest.patrolWaypoints = std::move(parsedWaypoints);
     }
 
-    // Optional coverNodes: [ { "pos": [x,y,z], "normal": [x,y,z], "height": 1.2 }, ... ]
-    const size_t coverKey = findJsonKey(jsonText, "coverNodes");
-    if (coverKey != std::string::npos) {
-        const size_t arrStart = jsonText.find('[', coverKey);
-        if (arrStart != std::string::npos) {
-            size_t cur = arrStart + 1;
-            std::vector<CoverNode> parsedCover;
-            while (cur < jsonText.size()) {
-                const size_t objStart = jsonText.find('{', cur);
-                const size_t arrClose = jsonText.find(']', cur);
-                if (objStart == std::string::npos || (arrClose != std::string::npos && arrClose < objStart)) {
-                    break;
-                }
-                const size_t objEnd = jsonText.find('}', objStart);
-                if (objEnd == std::string::npos) {
-                    break;
-                }
-                const std::string slice = jsonText.substr(objStart, objEnd - objStart + 1);
-                CoverNode node{};
-                size_t pPos = findJsonKey(slice, "pos");
-                size_t nPos = findJsonKey(slice, "normal");
-                size_t hPos = findJsonKey(slice, "height");
-                if (pPos != std::string::npos && parseVec3At(slice, pPos, node.pos)) {
-                    if (nPos != std::string::npos) {
-                        parseVec3At(slice, nPos, node.coverNormal);
-                        if (glm::dot(node.coverNormal, node.coverNormal) > 1e-4f) {
-                            node.coverNormal = glm::normalize(node.coverNormal);
-                        }
-                    }
-                    if (hPos != std::string::npos) {
-                        parseFloatAt(slice, hPos, node.height);
-                    }
-                    parsedCover.push_back(node);
-                }
-                cur = objEnd + 1;
-            }
-            if (!parsedCover.empty()) {
-                outManifest.coverNodes = std::move(parsedCover);
-            }
-        }
-    }
-
     parseStringKey(jsonText, "lightmapPath", outManifest.lightmapPath);
     return true;
 }
 
 void MapLoader::populateDefaultUrbanManifest(MapManifest& outManifest) {
-    outManifest.playerSpawn = {0.0f, 0.0f, 26.0f};
-    outManifest.playerSpawnYaw = 0.0f;
+    outManifest.worldHalfExtent = kIslandHalfExtent;
+    outManifest.riverBaseZ = 20.0f;
 
-    // 10 tactical bot spawns across all 3 lanes, north plaza, underpass, and overwatch catwalk
+    // Scenic elevated central-south lookout facing North toward St. Aedric Monastery, River Bridges, and Sky Ravine
+    const f32 spX = -18.0f;
+    const f32 spZ = 52.0f;
+    outManifest.playerSpawn = {spX, sampleArborValeHeight(spX, spZ) + 0.15f, spZ};
+    outManifest.playerSpawnYaw = 0.0f; // Faces -Z (North across river toward Monastery & Mountain Ridge)
+
+    // 7 Iconic Named POIs from the Arbor Vale Design Concept
+    outManifest.pois = {
+        {"PORT TEMPERA",         "PRT", {-32.0f, sampleArborValeHeight(-32.0f,  92.0f),  92.0f}, 38.0f, 3u},
+        {"ST. AEDRIC MONASTERY", "MON", {-54.0f, sampleArborValeHeight(-54.0f, -18.0f), -18.0f}, 28.0f, 3u},
+        {"FORT SENTINEL",        "FRT", {-92.0f, sampleArborValeHeight(-92.0f, -96.0f), -96.0f}, 30.0f, 3u},
+        {"EAST VINEYARDS",       "VIN", { 86.0f, sampleArborValeHeight( 86.0f, -12.0f), -12.0f}, 34.0f, 2u},
+        {"REDLINE BUNKER",       "BNK", { 84.0f, sampleArborValeHeight( 84.0f, -92.0f), -92.0f}, 28.0f, 3u},
+        {"SAPPHIRE BEACH",       "BCH", { 88.0f, sampleArborValeHeight( 88.0f,  94.0f),  94.0f}, 32.0f, 2u},
+        {"SKY RAVINE",           "RAV", {  0.0f, sampleArborValeHeight(  0.0f, -98.0f), -98.0f}, 26.0f, 2u},
+    };
+
+    auto groundPt = [](f32 x, f32 z, f32 yOff = 0.05f) -> glm::vec3 {
+        return {x, sampleArborValeHeight(x, z) + yOff, z};
+    };
+
+    // 16 Battle Royale Combatant Spawns distributed across all 7 POIs + river bridge approaches
     outManifest.botSpawns = {
-        {  0.0f, 0.0f, -15.0f }, // North Courtyard
-        { -9.5f, 0.0f,  -8.0f }, // Center-West Flank
-        {  9.5f, 0.0f,  -8.0f }, // Center-East Flank
-        {-24.0f, 0.0f, -10.0f }, // West Alley North
-        { 24.0f, 0.0f, -10.0f }, // East Alley North
-        {-23.5f, 0.0f,   8.0f }, // West Alley Mid
-        { 23.5f, 0.0f,   8.0f }, // East Alley Mid
-        { -7.5f, 0.0f, -28.0f }, // Indoor Underpass West
-        {  7.5f, 0.0f, -28.0f }, // Indoor Underpass East
-        {  0.0f, 4.3f, -20.0f }, // Elevated Overwatch Catwalk
+        groundPt(  0.0f,  36.0f), // Central Bridge South Approach (early sightline action!)
+        groundPt(-36.0f,  74.0f), // Port Tempera North Plaza
+        groundPt(-20.0f,  98.0f), // Port Tempera Harbor Alley
+        groundPt(-48.0f,  96.0f), // Port Tempera Warehouse Row
+        groundPt(-52.0f,  -4.0f), // St. Aedric Courtyard South
+        groundPt(-44.0f, -26.0f), // St. Aedric Bell Tower Terrace
+        groundPt(-86.0f, -86.0f), // Fort Sentinel Outer Courtyard
+        groundPt(-98.0f, -102.0f),// Fort Sentinel Inner Keep
+        groundPt(  0.0f, -88.0f), // Sky Ravine Gorge Floor
+        groundPt( 76.0f, -86.0f), // Redline Bunker Apron
+        groundPt( 92.0f, -96.0f), // Redline Bunker Dish Flank
+        groundPt( 74.0f,  -6.0f), // Vineyards West Farmhouse
+        groundPt( 96.0f, -22.0f), // Vineyards Windmill Ridge
+        groundPt( 62.0f,  42.0f), // East Bridge South Road
+        groundPt( 84.0f,  86.0f), // Sapphire Beach Cabanas
+        groundPt(-62.0f,  44.0f), // West Bridge South Bank
     };
 
-    // 14 tactical cover nodes (position behind chest-high cover + normal facing the threat)
+    // 24 Tactical Cover Nodes across bridges, monastery walls, harbor crates, bunker, vineyards & beach
     outManifest.coverNodes = {
-        { { -5.2f, 0.0f,  10.8f }, { 0.0f, 0.0f, -1.0f }, 1.25f }, // South-West courtyard Jersey barrier
-        { {  5.2f, 0.0f,  10.8f }, { 0.0f, 0.0f, -1.0f }, 1.25f }, // South-East courtyard Jersey barrier
-        { {  0.0f, 0.0f,  -4.6f }, { 0.0f, 0.0f,  1.0f }, 1.20f }, // North side of central fountain planter
-        { {  0.0f, 0.0f,   4.6f }, { 0.0f, 0.0f, -1.0f }, 1.20f }, // South side of central fountain planter
-        { { -7.6f, 0.0f,  -3.2f }, { 0.8f, 0.0f,  0.6f }, 1.30f }, // West courtyard wood pallet stack
-        { {  7.6f, 0.0f,  -3.2f }, {-0.8f, 0.0f,  0.6f }, 1.30f }, // East courtyard wood pallet stack
-        { { -5.5f, 0.0f, -13.2f }, { 0.0f, 0.0f,  1.0f }, 1.25f }, // North-West concrete barrier
-        { {  5.5f, 0.0f, -13.2f }, { 0.0f, 0.0f,  1.0f }, 1.25f }, // North-East concrete barrier
-        { {-22.0f, 0.0f,  -3.5f }, { 0.0f, 0.0f,  1.0f }, 1.35f }, // West alley steel container cover
-        { {-25.5f, 0.0f,   9.5f }, { 0.0f, 0.0f,  1.0f }, 1.25f }, // West alley wood crate cover
-        { { 22.0f, 0.0f,  -3.5f }, { 0.0f, 0.0f,  1.0f }, 1.35f }, // East alley steel container cover
-        { { 25.5f, 0.0f,   9.5f }, { 0.0f, 0.0f,  1.0f }, 1.25f }, // East alley wood crate cover
-        { { -8.0f, 0.0f, -26.5f }, { 0.0f, 0.0f,  1.0f }, 1.40f }, // Underpass West concrete column
-        { {  8.0f, 0.0f, -26.5f }, { 0.0f, 0.0f,  1.0f }, 1.40f }, // Underpass East concrete column
+        { groundPt( -3.0f,  32.0f), { 0.0f, 0.0f,  1.0f}, 1.25f }, // Central Bridge South Barrier
+        { groundPt(  3.0f,   8.0f), { 0.0f, 0.0f, -1.0f}, 1.25f }, // Central Bridge North Barrier
+        { groundPt(-62.0f,  34.0f), { 0.0f, 0.0f,  1.0f}, 1.25f }, // West Bridge South Barrier
+        { groundPt( 62.0f,  34.0f), { 0.0f, 0.0f,  1.0f}, 1.25f }, // East Bridge South Barrier
+        { groundPt(-26.0f,  84.0f), { 0.0f, 0.0f, -1.0f}, 1.30f }, // Port Tempera Alley Crates
+        { groundPt(-42.0f,  94.0f), { 1.0f, 0.0f,  0.0f}, 1.30f }, // Port Tempera Dock Barriers
+        { groundPt(-22.0f, 108.0f), { 0.0f, 0.0f, -1.0f}, 1.30f }, // Port Tempera Quay Wall
+        { groundPt(-46.0f, -10.0f), { 0.6f, 0.0f,  0.8f}, 1.25f }, // St. Aedric Cloister Wall
+        { groundPt(-60.0f, -22.0f), { 0.8f, 0.0f,  0.6f}, 1.25f }, // St. Aedric Chapel Column
+        { groundPt(-84.0f, -88.0f), { 0.7f, 0.0f,  0.7f}, 1.35f }, // Fort Sentinel Rampart Wall
+        { groundPt(-96.0f, -92.0f), { 0.7f, 0.0f,  0.7f}, 1.35f }, // Fort Sentinel Keep Entry
+        { groundPt( -5.0f, -92.0f), { 0.0f, 0.0f,  1.0f}, 1.35f }, // Sky Ravine Cable Car Cover
+        { groundPt(  6.0f, -102.0f),{ 0.0f, 0.0f,  1.0f}, 1.35f }, // Sky Ravine Boulder
+        { groundPt( 76.0f, -84.0f), {-0.7f, 0.0f,  0.7f}, 1.30f }, // Redline Bunker Concrete Berm
+        { groundPt( 88.0f, -98.0f), {-0.7f, 0.0f,  0.7f}, 1.30f }, // Redline Bunker Entrance
+        { groundPt( 76.0f, -16.0f), {-1.0f, 0.0f,  0.0f}, 1.20f }, // Vineyard Stone Wall West
+        { groundPt( 94.0f,  -6.0f), {-0.6f, 0.0f,  0.8f}, 1.20f }, // Vineyard Olive Row
+        { groundPt( 82.0f,  86.0f), {-0.6f, 0.0f, -0.8f}, 1.25f }, // Sapphire Beach Cabana
+        { groundPt( 96.0f, 100.0f), {-0.8f, 0.0f, -0.6f}, 1.30f }, // Sapphire Beach Shipwreck
+        { groundPt(-14.0f, -24.0f), { 0.0f, 0.0f,  1.0f}, 1.25f }, // Central Plateau Rock Clump
+        { groundPt( 24.0f, -28.0f), {-0.7f, 0.0f,  0.7f}, 1.25f }, // Central Forest Cover Clump
+        { groundPt( 22.0f,  58.0f), {-0.7f, 0.0f, -0.7f}, 1.25f }, // South Meadow Cover Clump
+        { groundPt(-68.0f,  58.0f), { 0.7f, 0.0f, -0.7f}, 1.25f }, // West Coast Road Clump
+        { groundPt(  0.0f, -48.0f), { 0.0f, 0.0f,  1.0f}, 1.25f }, // North Approach Boulder
     };
 
-    // 16 patrol waypoints linking Center Courtyard, West Alley, East Alley, and North Underpass
+    // 24 Interconnected Patrol & Zone-Rotation Waypoints across Arbor Vale
     outManifest.patrolWaypoints = {
-        {  0.0f, 0.0f,  15.0f },
-        { -8.5f, 0.0f,  14.0f },
-        {  8.5f, 0.0f,  14.0f },
-        { -9.0f, 0.0f,   0.0f },
-        {  9.0f, 0.0f,   0.0f },
-        { -8.5f, 0.0f, -14.0f },
-        {  8.5f, 0.0f, -14.0f },
-        {  0.0f, 0.0f, -16.5f },
-        {-24.0f, 0.0f,  15.5f },
-        {-24.0f, 0.0f,   0.0f },
-        {-24.0f, 0.0f, -15.5f },
-        { 24.0f, 0.0f,  15.5f },
-        { 24.0f, 0.0f,   0.0f },
-        { 24.0f, 0.0f, -15.5f },
-        {-12.0f, 0.0f, -28.0f },
-        { 12.0f, 0.0f, -28.0f },
+        groundPt(  0.0f,  36.0f), // Central Bridge South
+        groundPt(  0.0f,   4.0f), // Central Bridge North
+        groundPt(  0.0f, -32.0f), // Central Crossroads
+        groundPt(  0.0f, -68.0f), // Sky Ravine Entrance
+        groundPt(  0.0f, -98.0f), // Sky Ravine Gorge
+        groundPt(-34.0f,  66.0f), // Port Tempera Gate
+        groundPt(-32.0f,  94.0f), // Port Tempera Plaza
+        groundPt(-16.0f, 108.0f), // Port Tempera Pier
+        groundPt(-62.0f,  40.0f), // West Bridge South
+        groundPt(-62.0f,   2.0f), // West Bridge North
+        groundPt(-52.0f, -18.0f), // St. Aedric Courtyard
+        groundPt(-76.0f, -58.0f), // Monastery -> Fort Trail
+        groundPt(-90.0f, -94.0f), // Fort Sentinel Courtyard
+        groundPt( 62.0f,  42.0f), // East Bridge South
+        groundPt( 62.0f,   0.0f), // East Bridge North
+        groundPt( 84.0f, -12.0f), // East Vineyards Plaza
+        groundPt( 84.0f, -52.0f), // Vineyards -> Bunker Trail
+        groundPt( 84.0f, -88.0f), // Redline Bunker Courtyard
+        groundPt( 44.0f, -88.0f), // Bunker -> Ravine Ridge
+        groundPt( 34.0f,  66.0f), // South Road -> Beach
+        groundPt( 84.0f,  88.0f), // Sapphire Beach Cove
+        groundPt(-18.0f,  52.0f), // South Lookout
+        groundPt( 28.0f, -16.0f), // Central Forest Meadow
+        groundPt(-26.0f, -52.0f), // North-West Meadow
+    };
+
+    // 24 Tiered Loot Caches & 4 Recon Beacon Contracts across POIs + spawn outlook
+    outManifest.lootSpawns = {
+        // Immediate nearby starter gear near player spawn so first 10 seconds feel rewarding
+        { groundPt(-14.5f,  46.5f, 0.35f), LootType::ArmorPlate,  1u },
+        { groundPt(-21.5f,  45.0f, 0.35f), LootType::AmmoCache,   1u },
+        { groundPt( -6.5f,  34.5f, 0.35f), LootType::ReconBeacon, 2u }, // Visible right by Central Bridge!
+
+        // Port Tempera (High-Tier Harbor Loot)
+        { groundPt(-32.0f,  92.0f, 0.35f), LootType::ArmorPlate,  3u },
+        { groundPt(-44.0f, 102.0f, 0.35f), LootType::AmmoCache,   3u },
+        { groundPt(-14.0f, 102.0f, 0.35f), LootType::MedKit,      2u },
+
+        // St. Aedric Monastery (High-Tier Hilltop)
+        { groundPt(-54.0f, -18.0f, 0.35f), LootType::ArmorPlate,  3u },
+        { groundPt(-47.0f, -14.0f, 0.35f), LootType::ReconBeacon, 3u },
+        { groundPt(-60.0f, -24.0f, 0.35f), LootType::AmmoCache,   2u },
+
+        // Fort Sentinel (Peak Fortress)
+        { groundPt(-92.0f, -96.0f, 0.35f), LootType::ArmorPlate,  3u },
+        { groundPt(-84.0f, -90.0f, 0.35f), LootType::MedKit,      3u },
+        { groundPt(-98.0f, -88.0f, 0.35f), LootType::AmmoCache,   3u },
+
+        // Redline Research Bunker (High-Tier Underground/Hillside)
+        { groundPt( 84.0f, -92.0f, 0.35f), LootType::ArmorPlate,  3u },
+        { groundPt( 78.0f, -86.0f, 0.35f), LootType::ReconBeacon, 3u },
+        { groundPt( 90.0f, -96.0f, 0.35f), LootType::AmmoCache,   3u },
+
+        // East Vineyards
+        { groundPt( 84.0f, -10.0f, 0.35f), LootType::ArmorPlate,  2u },
+        { groundPt( 96.0f, -22.0f, 0.35f), LootType::MedKit,      2u },
+        { groundPt( 72.0f,  -4.0f, 0.35f), LootType::AmmoCache,   2u },
+
+        // Sapphire Beach
+        { groundPt( 86.0f,  90.0f, 0.35f), LootType::ArmorPlate,  2u },
+        { groundPt( 98.0f,  98.0f, 0.35f), LootType::MedKit,      2u },
+
+        // Sky Ravine & Central Plateau Risk-Reward Caches
+        { groundPt(  0.0f, -98.0f, 0.35f), LootType::ArmorPlate,  3u },
+        { groundPt(  3.5f, -94.0f, 0.35f), LootType::AmmoCache,   2u },
+        { groundPt( 18.0f, -24.0f, 0.35f), LootType::ReconBeacon, 2u },
+        { groundPt(-62.0f,   4.0f, 0.35f), LootType::MedKit,      2u },
     };
 }
 
-void MapLoader::buildProceduralUrbanDistrict(const PlatformServices& platform,
-                                             bool astcSupported,
-                                             i32 lightmapTexIdx,
-                                             LoadedSceneData& outScene,
-                                             MapManifest& outManifest) {
-    outScene.loadedMapName = "URBAN_DISTRICT_PBR";
+void MapLoader::buildArborValeIsland(const PlatformServices& platform,
+                                     bool astcSupported,
+                                     i32 lightmapTexIdx,
+                                     LoadedSceneData& outScene,
+                                     MapManifest& outManifest) {
+    outScene.loadedMapName = "ARBOR_VALE_BR";
     MapBuilder b{outScene, lightmapTexIdx};
 
-    // Helper to load a real Poly Haven CC0 photoscanned PBR set (diffuse, normal GL, ARM / roughness / AO)
+    // Load real Poly Haven CC0 photoscanned PBR sets (diffuse, normal GL, ARM) for crisp micro-detail
     struct PbrSet {
         i32 albedo = -1;
         i32 normal = -1;
@@ -609,7 +904,6 @@ void MapLoader::buildProceduralUrbanDistrict(const PlatformServices& platform,
             outScene.textures.push_back(std::move(img));
             set.normal = static_cast<i32>(outScene.textures.size() - 1);
         }
-        // Poly Haven ARM packs R = AO, G = Roughness, B = Metallic (exact match for glTF mrMap + occlusionMap)
         img = ImageData{};
         if (TextureLoader::loadFromAsset(platform, folder + "/arm.jpg", false, astcSupported, img)) {
             outScene.textures.push_back(std::move(img));
@@ -635,223 +929,597 @@ void MapLoader::buildProceduralUrbanDistrict(const PlatformServices& platform,
     const PbrSet pbrBrick    = loadPbrSet("textures/world/brick");
     const PbrSet pbrMetal    = loadPbrSet("textures/world/metal");
 
-    // Fallback procedural textures only if any photoscanned set is absent, plus wood/dirt accents
-    const i32 fbAsphalt  = pbrAsphalt.loaded  ? pbrAsphalt.albedo  : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {56, 58, 62}, 14);
-    const i32 fbConcrete = pbrConcrete.loaded ? pbrConcrete.albedo : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {158, 154, 146}, 12);
-    const i32 fbBrick    = pbrBrick.loaded    ? pbrBrick.albedo    : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {152, 114, 96}, 12);
-    const i32 fbMetal    = pbrMetal.loaded    ? pbrMetal.albedo    : b.makeSurfaceTexture(128, SurfaceMaterial::Metal, {88, 94, 102}, 10);
-    const i32 woodTex    = b.makeSurfaceTexture(128, SurfaceMaterial::Wood, {148, 114, 76}, 11);
-    const i32 dirtTex    = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt, {104, 84, 62}, 16);
+    const i32 fbAsphalt  = pbrAsphalt.loaded  ? pbrAsphalt.albedo  : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {66, 68, 72}, 12);
+    const i32 fbConcrete = pbrConcrete.loaded ? pbrConcrete.albedo : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {178, 172, 160}, 10);
+    const i32 fbBrick    = pbrBrick.loaded    ? pbrBrick.albedo    : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {176, 148, 126}, 12);
+    const i32 fbMetal    = pbrMetal.loaded    ? pbrMetal.albedo    : b.makeSurfaceTexture(128, SurfaceMaterial::Metal, {96, 102, 108}, 10);
 
-    // Photoscanned PBR world materials (ARM drives roughness/AO/metallic directly when loaded)
-    const u32 matAsphalt   = b.addMaterial({0.90f, 0.91f, 0.94f, 1.0f}, 0.02f, pbrAsphalt.mr >= 0 ? 1.0f : 0.88f,
-                                           fbAsphalt, pbrAsphalt.normal, pbrAsphalt.mr, pbrAsphalt.ao);
-    const u32 matConcrete  = b.addMaterial({0.95f, 0.94f, 0.92f, 1.0f}, 0.02f, pbrConcrete.mr >= 0 ? 1.0f : 0.86f,
-                                           fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
-    const u32 matFacadeA   = b.addMaterial({0.98f, 0.94f, 0.90f, 1.0f}, 0.02f, pbrBrick.mr >= 0 ? 1.0f : 0.84f,
-                                           fbBrick, pbrBrick.normal, pbrBrick.mr, pbrBrick.ao);
-    const u32 matFacadeB   = b.addMaterial({0.84f, 0.87f, 0.90f, 1.0f}, 0.03f, pbrConcrete.mr >= 0 ? 1.0f : 0.84f,
-                                           fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
-    const u32 matMetalOlv  = b.addMaterial({0.66f, 0.74f, 0.62f, 1.0f}, pbrMetal.mr >= 0 ? 0.95f : 0.74f, pbrMetal.mr >= 0 ? 0.92f : 0.42f,
-                                           fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
-    const u32 matMetalRust = b.addMaterial({0.96f, 0.92f, 0.90f, 1.0f}, pbrMetal.mr >= 0 ? 0.95f : 0.70f, pbrMetal.mr >= 0 ? 0.95f : 0.48f,
-                                           fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
-    const u32 matSteel     = b.addMaterial({0.78f, 0.82f, 0.86f, 1.0f}, pbrMetal.mr >= 0 ? 1.0f : 0.84f, pbrMetal.mr >= 0 ? 0.82f : 0.34f,
-                                           fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
-    const u32 matWood      = b.addMaterial({0.94f, 0.90f, 0.84f, 1.0f}, 0.02f, 0.84f, woodTex, pbrConcrete.normal);
-    const u32 matDirt      = b.addMaterial({0.92f, 0.88f, 0.82f, 1.0f}, 0.01f, 0.95f, dirtTex, pbrAsphalt.normal);
-    const u32 matGlass     = b.addMaterial({0.08f, 0.11f, 0.15f, 1.0f}, 0.92f, 0.12f, -1, -1, -1, -1, {0.0f, 0.0f, 0.0f}, 1.0f, false);
-    const u32 matLight     = b.addMaterial({1.0f, 0.94f, 0.82f, 1.0f}, 0.0f, 0.20f, -1, -1, -1, -1, {1.0f, 0.84f, 0.56f}, 5.5f, false);
+    // Mediterranean biome & architectural procedural textures paired with Poly Haven normal/ARM detail
+    const i32 grassTex      = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt,     {114, 132,  76}, 16); // #72844C Mediterranean meadow
+    const i32 sandTex       = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt,     {222, 198, 152}, 10); // #DEC698 Sapphire Beach sand
+    const i32 vineyardTex   = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt,     {134, 114,  82}, 15); // Terraced olive earth
+    const i32 terracottaTex = b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {184,  86,  40}, 12, true); // #B85628 barrel tiles
+    const i32 woodTex       = b.makeSurfaceTexture(128, SurfaceMaterial::Wood,     {148, 110,  72}, 11);
+    const i32 cypressTex    = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt,     { 52,  82,  38}, 14); // #345226 Cypress foliage
+    const i32 oliveTex      = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt,     { 88, 108,  66}, 14); // #586C42 Olive foliage
 
-    // -------------------------------------------------------------------------
-    // 1. Ground plane: Photoscanned cracked asphalt roads
-    //    + raised weathered concrete central courtyard plaza
-    // -------------------------------------------------------------------------
-    b.addBox({-42.0f, -0.40f, -42.0f}, {42.0f, 0.0f, 42.0f}, matAsphalt, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 4.2f);
-    // Raised subtle curb plaza tile in the center courtyard (flush 0.04m curb so player walks seamlessly)
-    b.addBox({-12.5f, 0.0f, -18.0f}, {12.5f, 0.04f, 22.0f}, matConcrete, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 3.4f);
-
-    // -------------------------------------------------------------------------
-    // 2. Center Courtyard: Planter Dirt Bed, Monument & Fortifications
-    // -------------------------------------------------------------------------
-    b.addBox({-3.6f, 0.0f, -3.2f}, {3.6f, 1.15f, -2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({-3.6f, 0.0f,  2.5f}, {3.6f, 1.15f,  3.2f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({-3.6f, 0.0f, -2.5f}, {-2.9f, 1.15f, 2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({ 2.9f, 0.0f, -2.5f}, { 3.6f, 1.15f, 2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({-2.9f, 0.0f, -2.5f}, { 2.9f, 0.88f, 2.5f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 2.2f);
-    // Central weathered concrete obelisk monument on the planter
-    b.addBox({-1.1f, 0.88f, -1.1f}, {1.1f, 3.4f, 1.1f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 2.8f);
-
-    // Tactical wooden supply crate stacks flanking center courtyard
-    b.addBox({-9.2f, 0.0f, -4.4f}, {-6.4f, 1.32f, -2.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.6f);
-    b.addBox({-8.8f, 1.32f, -4.1f}, {-7.1f, 2.25f, -2.7f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
-    b.addBox({ 6.4f, 0.0f, -4.4f}, { 9.2f, 1.32f, -2.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.6f);
-    b.addBox({ 7.1f, 1.32f, -4.1f}, { 8.8f, 2.25f, -2.7f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
-
-    // Sandbag / dirt fortification berms near south spawn flanks
-    b.addBox({-10.5f, 0.0f, 18.0f}, {-6.2f, 1.10f, 19.6f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 1.8f);
-    b.addBox({  6.2f, 0.0f, 18.0f}, {10.5f, 1.10f, 19.6f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 1.8f);
+    // Mediterranean Art Direction PBR Material Palette
+    const u32 matGrass       = b.addMaterial({0.95f, 0.98f, 0.88f, 1.0f}, 0.01f, 0.94f, grassTex,      pbrAsphalt.normal);
+    const u32 matSand        = b.addMaterial({0.98f, 0.95f, 0.88f, 1.0f}, 0.01f, 0.92f, sandTex,       pbrAsphalt.normal);
+    const u32 matVineyard    = b.addMaterial({0.96f, 0.92f, 0.84f, 1.0f}, 0.01f, 0.95f, vineyardTex,   pbrAsphalt.normal);
+    const u32 matMountain    = b.addMaterial({0.78f, 0.75f, 0.69f, 1.0f}, 0.02f, pbrConcrete.mr >= 0 ? 1.0f : 0.90f,
+                                             fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
+    const u32 matAsphalt     = b.addMaterial({0.84f, 0.85f, 0.88f, 1.0f}, 0.02f, pbrAsphalt.mr >= 0 ? 1.0f : 0.88f,
+                                             fbAsphalt, pbrAsphalt.normal, pbrAsphalt.mr, pbrAsphalt.ao);
+    const u32 matStuccoWhite = b.addMaterial({0.95f, 0.92f, 0.85f, 1.0f}, 0.01f, pbrConcrete.mr >= 0 ? 0.95f : 0.86f,
+                                             fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
+    const u32 matStuccoOchre = b.addMaterial({0.96f, 0.82f, 0.64f, 1.0f}, 0.01f, pbrConcrete.mr >= 0 ? 0.95f : 0.86f,
+                                             fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
+    const u32 matLimestone   = b.addMaterial({0.90f, 0.85f, 0.76f, 1.0f}, 0.02f, pbrBrick.mr >= 0 ? 1.0f : 0.88f,
+                                             fbBrick, pbrBrick.normal, pbrBrick.mr, pbrBrick.ao);
+    const u32 matTerracotta  = b.addMaterial({0.98f, 0.88f, 0.82f, 1.0f}, 0.02f, 0.78f, terracottaTex, pbrBrick.normal);
+    const u32 matBunkerConc  = b.addMaterial({0.72f, 0.75f, 0.76f, 1.0f}, 0.04f, pbrConcrete.mr >= 0 ? 1.0f : 0.84f,
+                                             fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
+    const u32 matMetalRust   = b.addMaterial({0.86f, 0.56f, 0.42f, 1.0f}, pbrMetal.mr >= 0 ? 0.92f : 0.72f, pbrMetal.mr >= 0 ? 0.92f : 0.48f,
+                                             fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
+    const u32 matMetalDark   = b.addMaterial({0.58f, 0.62f, 0.60f, 1.0f}, pbrMetal.mr >= 0 ? 0.96f : 0.82f, pbrMetal.mr >= 0 ? 0.80f : 0.36f,
+                                             fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
+    const u32 matWood        = b.addMaterial({0.95f, 0.90f, 0.82f, 1.0f}, 0.02f, 0.85f, woodTex,       pbrConcrete.normal);
+    const u32 matBark        = b.addMaterial({0.52f, 0.40f, 0.30f, 1.0f}, 0.01f, 0.94f, woodTex,       pbrConcrete.normal);
+    const u32 matCypress     = b.addMaterial({0.86f, 0.95f, 0.82f, 1.0f}, 0.01f, 0.92f, cypressTex);
+    const u32 matOlive       = b.addMaterial({0.90f, 0.96f, 0.84f, 1.0f}, 0.01f, 0.90f, oliveTex);
+    const u32 matWater       = b.addMaterial({0.09f, 0.44f, 0.54f, 1.0f}, 0.08f, 0.10f, -1, pbrAsphalt.normal);
+    const u32 matBeaconWarm  = b.addMaterial({1.00f, 0.90f, 0.68f, 1.0f}, 0.0f,  0.18f, -1, -1, -1, -1, {1.00f, 0.78f, 0.38f}, 7.0f);
+    const u32 matBeaconCyan  = b.addMaterial({0.42f, 0.92f, 1.00f, 1.0f}, 0.0f,  0.18f, -1, -1, -1, -1, {0.22f, 0.82f, 1.00f}, 6.0f);
 
     // -------------------------------------------------------------------------
-    // 3. Lane Dividers (Brick & Concrete Urban Walls with 3 Breezeways)
+    // 1. Chunked 320m x 320m Mediterranean Island Heightfield Terrain (8 x 8 chunks)
+    //    Each 40m x 40m chunk frustum-culls cleanly in SpatialCuller!
     // -------------------------------------------------------------------------
-    b.addBox({-16.2f, 0.0f,   3.4f}, {-13.0f, 5.4f,  11.8f}, matFacadeA, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({-16.2f, 0.0f, -11.8f}, {-13.0f, 5.4f,  -3.4f}, matFacadeA, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({ 13.0f, 0.0f,   3.4f}, { 16.2f, 5.4f,  11.8f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
-    b.addBox({ 13.0f, 0.0f, -11.8f}, { 16.2f, 5.4f,  -3.4f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+    {
+        constexpr i32 kChunks = 8;
+        constexpr i32 kCellsPerChunk = 10;
+        constexpr f32 kChunkSize = (kIslandHalfExtent * 2.0f) / static_cast<f32>(kChunks);
+        constexpr f32 kStep = kChunkSize / static_cast<f32>(kCellsPerChunk);
 
-    // -------------------------------------------------------------------------
-    // 4. West & East Flanking Alleys: Corrugated Metal Containers & Barricades
-    // -------------------------------------------------------------------------
-    b.addBox({-23.4f, 0.0f,  -9.2f}, {-20.4f, 2.75f,  -2.2f}, matMetalOlv, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.6f);
-    b.addBox({-29.8f, 0.0f,   2.2f}, {-26.8f, 2.75f,   8.8f}, matMetalRust, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.6f);
-    b.addBox({-26.6f, 0.0f,  10.2f}, {-23.8f, 1.32f,  12.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.5f);
+        for (i32 cz = 0; cz < kChunks; ++cz) {
+            for (i32 cx = 0; cx < kChunks; ++cx) {
+                const f32 xStart = -kIslandHalfExtent + static_cast<f32>(cx) * kChunkSize;
+                const f32 zStart = -kIslandHalfExtent + static_cast<f32>(cz) * kChunkSize;
+                const f32 midX = xStart + kChunkSize * 0.5f;
+                const f32 midZ = zStart + kChunkSize * 0.5f;
 
-    b.addBox({ 20.4f, 0.0f,  -9.2f}, { 23.4f, 2.75f,  -2.2f}, matMetalRust, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.6f);
-    b.addBox({ 26.8f, 0.0f,   2.2f}, { 29.8f, 2.75f,   8.8f}, matMetalOlv, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.6f);
-    b.addBox({ 23.8f, 0.0f,  10.2f}, { 26.6f, 1.32f,  12.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.5f);
+                // Choose biome surface material for this 40m x 40m chunk
+                u32 chunkMat = matGrass;
+                SurfaceMaterial chunkSurf = SurfaceMaterial::Dirt;
+                if (midZ < -64.0f) {
+                    chunkMat = matMountain;
+                    chunkSurf = SurfaceMaterial::Concrete;
+                } else if (midX > 38.0f && midZ > 54.0f) {
+                    chunkMat = matSand;
+                    chunkSurf = SurfaceMaterial::Dirt;
+                } else if (midX < 24.0f && midZ > 64.0f) {
+                    chunkMat = matLimestone;
+                    chunkSurf = SurfaceMaterial::Concrete;
+                } else if (midX > 46.0f && midZ >= -58.0f && midZ <= 48.0f) {
+                    chunkMat = matVineyard;
+                    chunkSurf = SurfaceMaterial::Dirt;
+                }
 
-    // -------------------------------------------------------------------------
-    // 5. Elevated Overwatch Catwalk (y = 4.2m) + Steel Railings + Concrete Ramps
-    // -------------------------------------------------------------------------
-    const f32 catY = 4.2f;
-    b.addBox({-16.2f, catY - 0.30f, -21.8f}, {16.2f, catY, -18.2f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.4f);
-    b.addBox({-12.4f, 0.0f, -21.6f}, {-11.7f, catY - 0.30f, -20.9f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
-    b.addBox({ 11.7f, 0.0f, -21.6f}, { 12.4f, catY - 0.30f, -20.9f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
-    b.addBox({-11.5f, catY, -18.45f}, {-2.6f, catY + 1.05f, -18.20f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
-    b.addBox({  2.6f, catY, -18.45f}, {11.5f, catY + 1.05f, -18.20f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
-    b.addBox({ -2.6f, catY, -21.80f}, { 2.6f, catY + 1.05f, -21.55f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
+                const u32 baseVert = static_cast<u32>(outScene.vertices.size());
+                const u32 firstIndex = static_cast<u32>(outScene.indices.size());
+                AABB cb{{xStart, 1e9f, zStart}, {xStart + kChunkSize, -1e9f, zStart + kChunkSize}};
 
-    b.addBox({-19.2f, catY - 0.30f, -21.8f}, {-16.2f, catY, -14.8f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.4f);
-    b.addBox({ 16.2f, catY - 0.30f, -21.8f}, { 19.2f, catY, -14.8f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.4f);
+                for (i32 j = 0; j <= kCellsPerChunk; ++j) {
+                    const f32 wz = zStart + static_cast<f32>(j) * kStep;
+                    for (i32 i = 0; i <= kCellsPerChunk; ++i) {
+                        const f32 wx = xStart + static_cast<f32>(i) * kStep;
+                        const f32 wy = sampleArborValeHeight(wx, wz);
+                        cb.min[1] = std::min(cb.min[1], wy);
+                        cb.max[1] = std::max(cb.max[1], wy);
 
-    b.addRampZ(-19.2f, -16.4f, -3.8f, -14.8f, 0.0f, catY, matConcrete, SurfaceMaterial::Concrete);
-    b.addRampZ( 16.4f,  19.2f, -3.8f, -14.8f, 0.0f, catY, matConcrete, SurfaceMaterial::Concrete);
+                        const f32 hL = sampleArborValeHeight(wx - 1.2f, wz);
+                        const f32 hR = sampleArborValeHeight(wx + 1.2f, wz);
+                        const f32 hD = sampleArborValeHeight(wx, wz - 1.2f);
+                        const f32 hU = sampleArborValeHeight(wx, wz + 1.2f);
+                        const glm::vec3 nrm = glm::normalize(glm::vec3(hL - hR, 2.4f, hD - hU));
+                        const glm::vec3 tan = glm::normalize(glm::vec3(2.4f, hR - hL, 0.0f));
 
-    // -------------------------------------------------------------------------
-    // 6. Indoor Concrete Underpass (z in [-33.0, -23.5], x in [-26.0, 26.0])
-    // -------------------------------------------------------------------------
-    b.addBox({-26.0f, 4.6f, -33.2f}, {26.0f, 5.8f, -23.4f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
-    b.addBox({-26.0f, 0.0f, -33.4f}, {26.0f, 5.8f, -32.2f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
-    b.addBox({-15.5f, 0.0f, -28.8f}, {-14.1f, 4.6f, -27.4f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({ -8.6f, 0.0f, -28.0f}, { -7.2f, 4.6f, -26.6f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({  7.2f, 0.0f, -28.0f}, {  8.6f, 4.6f, -26.6f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({ 14.1f, 0.0f, -28.8f}, { 15.5f, 4.6f, -27.4f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    // Warm overhead tactical fluorescent light strips inside the underpass (blooms in HDR)
-    b.addBox({-12.0f, 4.46f, -28.4f}, {-6.0f, 4.60f, -28.0f}, matLight, SurfaceMaterial::Metal, false, false);
-    b.addBox({  6.0f, 4.46f, -28.4f}, {12.0f, 4.60f, -28.0f}, matLight, SurfaceMaterial::Metal, false, false);
-    b.addBox({ -3.0f, 4.46f, -25.4f}, { 3.0f, 4.60f, -25.0f}, matLight, SurfaceMaterial::Metal, false, false);
+                        outScene.vertices.push_back({
+                            {wx, wy, wz},
+                            nrm,
+                            {wx * 0.18f, wz * 0.18f},
+                            {tan, 1.0f},
+                            MapBuilder::islandLmUv({wx, wy, wz})
+                        });
+                    }
+                }
 
-    // -------------------------------------------------------------------------
-    // 7. Perimeter Multi-Story Urban Buildings (HLOD Clusters 0..7)
-    // -------------------------------------------------------------------------
-    b.addBuildingCluster({-41.0f, 0.0f, -34.0f}, {-31.5f, 13.5f,  -4.0f}, matFacadeA, matConcrete, matSteel, matGlass, outManifest);
-    b.addBuildingCluster({-41.0f, 0.0f,   2.0f}, {-31.5f, 11.0f,  34.0f}, matFacadeB, matConcrete, matSteel, matGlass, outManifest);
-    b.addBuildingCluster({ 31.5f, 0.0f, -34.0f}, { 41.0f, 14.2f,  -4.0f}, matFacadeB, matConcrete, matSteel, matGlass, outManifest);
-    b.addBuildingCluster({ 31.5f, 0.0f,   2.0f}, { 41.0f, 11.8f,  34.0f}, matFacadeA, matConcrete, matSteel, matGlass, outManifest);
-    b.addBuildingCluster({-31.0f, 0.0f, -42.0f}, { -4.0f, 16.5f, -33.4f}, matFacadeA, matConcrete, matSteel, matGlass, outManifest);
-    b.addBuildingCluster({  4.0f, 0.0f, -42.0f}, { 31.0f, 15.0f, -33.4f}, matFacadeB, matConcrete, matSteel, matGlass, outManifest);
-    b.addBuildingCluster({-31.0f, 0.0f,  32.5f}, { -5.0f, 12.0f,  41.5f}, matFacadeB, matConcrete, matSteel, matGlass, outManifest);
-    b.addBuildingCluster({  5.0f, 0.0f,  32.5f}, { 31.0f, 13.2f,  41.5f}, matFacadeA, matConcrete, matSteel, matGlass, outManifest);
+                const u32 stride = static_cast<u32>(kCellsPerChunk + 1);
+                for (i32 j = 0; j < kCellsPerChunk; ++j) {
+                    for (i32 i = 0; i < kCellsPerChunk; ++i) {
+                        const u32 v00 = static_cast<u32>(j) * stride + static_cast<u32>(i);
+                        const u32 v10 = v00 + 1u;
+                        const u32 v01 = v00 + stride;
+                        const u32 v11 = v01 + 1u;
 
-    // Perimeter low security boundary walls plugging alley gaps so nobody leaves the arena
-    b.addBox({-32.0f, 0.0f,  32.0f}, { 32.0f, 4.5f,  32.8f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
-    b.addBox({ -5.0f, 0.0f, -34.0f}, {  5.0f, 9.5f, -33.0f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
-    b.addBox({-32.0f, 0.0f,  -4.5f}, {-31.2f, 4.5f,   2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
-    b.addBox({ 31.2f, 0.0f,  -4.5f}, { 32.0f, 4.5f,   2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+                        // CCW facing +Y
+                        outScene.indices.push_back(v00);
+                        outScene.indices.push_back(v01);
+                        outScene.indices.push_back(v11);
+                        outScene.indices.push_back(v00);
+                        outScene.indices.push_back(v11);
+                        outScene.indices.push_back(v10);
 
-    // -------------------------------------------------------------------------
-    // 8. Real Scanned CC0 Poly Haven Urban Props (.glb) with Jolt OBB Collisions
-    //    Replaces flat cover silhouettes across the 3-lane courtyard, alleys & underpass
-    // -------------------------------------------------------------------------
-    const std::vector<PropPlacement> barrierPlacements = {
-        // South Courtyard tactical Jersey barriers (paired angled roadblocks)
-        { { -6.1f, 0.04f,  9.6f },  4.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { { -4.2f, 0.04f,  9.6f }, -3.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { {  4.2f, 0.04f,  9.6f },  3.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { {  6.1f, 0.04f,  9.6f }, -5.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        // North Courtyard roadblocks
-        { { -6.4f, 0.04f, -11.8f },  2.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { { -4.5f, 0.04f, -11.8f }, -4.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { {  4.5f, 0.04f, -11.8f },  4.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { {  6.4f, 0.04f, -11.8f }, -2.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        // West & East Alley north choke barriers
-        { {-22.8f, 0.00f, -17.0f },  6.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { {-21.0f, 0.00f, -17.0f }, -3.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { { 21.0f, 0.00f, -17.0f },  3.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        { { 22.8f, 0.00f, -17.0f }, -6.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
-        // South spawn lane flank barriers
-        { { -3.6f, 0.04f,  20.6f }, 16.0f, 1.10f, SurfaceMaterial::Concrete, true, true },
-        { {  3.6f, 0.04f,  20.6f }, -16.0f, 1.10f, SurfaceMaterial::Concrete, true, true },
-    };
-    const bool loadedBarriers = GltfLoader::loadPropInstances(
-        platform, "props/concrete_barrier.glb", astcSupported, lightmapTexIdx, barrierPlacements, outScene);
-    if (!loadedBarriers) {
-        // Safe fallback boxes only if barrier GLB is missing
-        b.addBox({-7.4f, 0.0f,  9.2f}, {-3.0f, 1.22f, 10.0f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-        b.addBox({ 3.0f, 0.0f,  9.2f}, { 7.4f, 1.22f, 10.0f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-        b.addBox({-7.5f, 0.0f, -12.2f}, {-3.4f, 1.22f, -11.4f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-        b.addBox({ 3.4f, 0.0f, -12.2f}, { 7.5f, 1.22f, -11.4f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-        b.addBox({-24.2f, 0.0f, -17.5f}, {-20.2f, 1.25f, -16.6f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-        b.addBox({ 20.2f, 0.0f, -17.5f}, { 24.2f, 1.25f, -16.6f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+                        const glm::vec3 p00 = outScene.vertices[baseVert + v00].pos;
+                        const glm::vec3 p10 = outScene.vertices[baseVert + v10].pos;
+                        const glm::vec3 p01 = outScene.vertices[baseVert + v01].pos;
+                        const glm::vec3 p11 = outScene.vertices[baseVert + v11].pos;
+                        outScene.collisionTriangles.push_back({p00, p01, p11, chunkSurf});
+                        outScene.collisionTriangles.push_back({p00, p11, p10, chunkSurf});
+                    }
+                }
+
+                MeshSubmesh sub{};
+                sub.firstIndex = firstIndex;
+                sub.indexCount = static_cast<u32>(outScene.indices.size()) - firstIndex;
+                sub.vertexOffset = static_cast<i32>(baseVert);
+                sub.materialIndex = chunkMat;
+                sub.localBounds = cb;
+                const u32 subIdx = static_cast<u32>(outScene.submeshes.size());
+                outScene.submeshes.push_back(sub);
+
+                SceneInstance inst{};
+                inst.model = glm::mat4(1.0f);
+                inst.submeshIndex = subIdx;
+                inst.materialIndex = chunkMat;
+                inst.worldBounds = cb;
+                inst.castsShadow = false; // Terrain receives shadows without self-shadow acne
+                inst.useLightmap = false;
+                outScene.instances.push_back(inst);
+            }
+        }
     }
 
-    // Weathered industrial oil drums clustered by containers, walls, and underpass columns
+    // -------------------------------------------------------------------------
+    // 2. Surrounding Mediterranean Turquoise Sea + East-West River Ribbon
+    // -------------------------------------------------------------------------
+    // Vast shimmering turquoise sea horizon (920m x 920m)
+    b.addBox({-460.0f, -2.0f, -460.0f}, {460.0f, -1.55f, 460.0f},
+             matWater, SurfaceMaterial::Dirt, false, false, UINT32_MAX, false, 14.0f);
+
+    // East-West River Water Ribbon following sampleArborRiverZ(x)
+    for (i32 seg = -15; seg < 15; ++seg) {
+        const f32 x0 = static_cast<f32>(seg) * 10.0f;
+        const f32 x1 = x0 + 10.2f;
+        const f32 rz = sampleArborRiverZ((x0 + x1) * 0.5f);
+        b.addBox({x0, -0.85f, rz - 7.5f}, {x1, -0.62f, rz + 7.5f},
+                 matWater, SurfaceMaterial::Dirt, false, false, UINT32_MAX, false, 6.0f);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Three Tactical River Bridges (West Stone, Center Highway, East Vineyard)
+    //    Each bridge has flanking parapets + walkable approach ramps!
+    // -------------------------------------------------------------------------
+    auto buildRiverBridge = [&](f32 bx, f32 halfW, u32 deckMat, u32 railMat) {
+        const f32 rz = sampleArborRiverZ(bx);
+        const f32 deckY = 1.65f;
+        const f32 zNorth = rz - 11.0f;
+        const f32 zSouth = rz + 11.0f;
+        const f32 hNorth = sampleArborValeHeight(bx, zNorth - 7.5f);
+        const f32 hSouth = sampleArborValeHeight(bx, zSouth + 7.5f);
+
+        // Main bridge deck
+        b.addBox({bx - halfW, deckY - 0.55f, zNorth}, {bx + halfW, deckY, zSouth},
+                 deckMat, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+        // Bridge piers into riverbed
+        b.addBox({bx - halfW + 0.4f, -2.8f, rz - 6.0f}, {bx - halfW + 1.6f, deckY - 0.55f, rz - 4.4f},
+                 railMat, SurfaceMaterial::Concrete, true, true);
+        b.addBox({bx + halfW - 1.6f, -2.8f, rz - 6.0f}, {bx + halfW - 0.4f, deckY - 0.55f, rz - 4.4f},
+                 railMat, SurfaceMaterial::Concrete, true, true);
+        b.addBox({bx - halfW + 0.4f, -2.8f, rz + 4.4f}, {bx - halfW + 1.6f, deckY - 0.55f, rz + 6.0f},
+                 railMat, SurfaceMaterial::Concrete, true, true);
+        b.addBox({bx + halfW - 1.6f, -2.8f, rz + 4.4f}, {bx + halfW - 0.4f, deckY - 0.55f, rz + 6.0f},
+                 railMat, SurfaceMaterial::Concrete, true, true);
+
+        // Waist-high stone/concrete side parapets (with mid-gaps for tactical vaulting/flanks)
+        b.addBox({bx - halfW, deckY, zNorth}, {bx - halfW + 0.45f, deckY + 1.05f, rz - 2.0f},
+                 railMat, SurfaceMaterial::Concrete, true, true);
+        b.addBox({bx - halfW, deckY, rz + 2.0f}, {bx - halfW + 0.45f, deckY + 1.05f, zSouth},
+                 railMat, SurfaceMaterial::Concrete, true, true);
+        b.addBox({bx + halfW - 0.45f, deckY, zNorth}, {bx + halfW, deckY + 1.05f, rz - 2.0f},
+                 railMat, SurfaceMaterial::Concrete, true, true);
+        b.addBox({bx + halfW - 0.45f, deckY, rz + 2.0f}, {bx + halfW, deckY + 1.05f, zSouth},
+                 railMat, SurfaceMaterial::Concrete, true, true);
+
+        // Smooth walkable approach ramps connecting ground to bridge deck
+        b.addRampZ(bx - halfW, bx + halfW, zSouth + 7.5f, zSouth, std::min(hSouth - 0.35f, deckY - 0.25f), deckY, deckMat, SurfaceMaterial::Concrete);
+        b.addRampZ(bx - halfW, bx + halfW, zNorth - 7.5f, zNorth, std::min(hNorth - 0.35f, deckY - 0.25f), deckY, deckMat, SurfaceMaterial::Concrete);
+    };
+
+    buildRiverBridge(-62.0f, 3.8f, matLimestone, matLimestone); // West Stone Arch Bridge -> St. Aedric
+    buildRiverBridge(  0.0f, 4.6f, matAsphalt,   matBunkerConc); // Center Highway Bridge -> Main Spine
+    buildRiverBridge( 62.0f, 3.6f, matWood,      matLimestone); // East Timber/Stone Bridge -> Vineyards
+
+    // -------------------------------------------------------------------------
+    // 4. POI 1: PORT TEMPERA (South Harbor City, (-32, +92))
+    //    Coastal docks, townhouses, warehouses, helipad, cargo crane, and
+    //    the 30m LEANING CLOCKTOWER LIGHTHOUSE (island's tallest skyline landmark!)
+    // -------------------------------------------------------------------------
+    {
+        const f32 baseY = 0.95f;
+        // Paved harbor stone quay plaza & extending pier over water
+        b.addBox({-60.0f, baseY - 0.3f, 74.0f}, {  6.0f, baseY + 0.04f, 118.0f}, matAsphalt, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 4.2f);
+        b.addBox({-28.0f, baseY - 1.8f, 118.0f}, {-10.0f, baseY + 0.04f, 140.0f}, matLimestone, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.2f);
+
+        // Dense Mediterranean harbor townhouses & 2-exit CQB warehouses
+        b.addMediterraneanHouse({-48.0f, 0.0f,  84.0f}, baseY, 5.5f, 4.5f, 4.8f, true,  matStuccoWhite, matTerracotta, matLimestone, outManifest);
+        b.addMediterraneanHouse({-32.0f, 0.0f,  82.0f}, baseY, 5.2f, 4.2f, 5.4f, false, matStuccoOchre, matTerracotta, matLimestone, outManifest);
+        b.addMediterraneanHouse({-16.0f, 0.0f,  84.0f}, baseY, 5.5f, 4.4f, 4.6f, true,  matStuccoWhite, matTerracotta, matLimestone, outManifest);
+        b.addMediterraneanHouse({-50.0f, 0.0f, 102.0f}, baseY, 6.2f, 5.0f, 5.6f, false, matBunkerConc,  matMetalRust,  matLimestone, outManifest); // Harbor Warehouse
+        b.addMediterraneanHouse({-34.0f, 0.0f, 104.0f}, baseY, 4.8f, 4.2f, 4.6f, true,  matStuccoOchre, matTerracotta, matLimestone, outManifest);
+
+        // Coastal Helipad with glowing perimeter beacons
+        b.addBox({ -8.0f, baseY, 96.0f}, {  4.0f, baseY + 0.18f, 108.0f}, matBunkerConc, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 3.0f);
+        b.addBox({ -4.5f, baseY + 0.19f, 99.0f}, { -3.5f, baseY + 0.22f, 105.0f}, matBeaconWarm, SurfaceMaterial::Concrete, false, false);
+        b.addBox({  0.5f, baseY + 0.19f, 99.0f}, {  1.5f, baseY + 0.22f, 105.0f}, matBeaconWarm, SurfaceMaterial::Concrete, false, false);
+        b.addBox({ -3.5f, baseY + 0.19f, 101.6f},{  0.5f, baseY + 0.22f, 102.4f}, matBeaconWarm, SurfaceMaterial::Concrete, false, false);
+
+        // Tall Red-Rust Harbor Cargo Crane
+        b.addBox({-44.0f, baseY, 114.0f}, {-42.6f, baseY + 15.5f, 115.4f}, matMetalRust, SurfaceMaterial::Metal, true, true);
+        b.addBox({-37.0f, baseY, 114.0f}, {-35.6f, baseY + 15.5f, 115.4f}, matMetalRust, SurfaceMaterial::Metal, true, true);
+        b.addBox({-45.5f, baseY + 14.4f, 113.2f}, {-34.0f, baseY + 16.0f, 116.2f}, matMetalRust, SurfaceMaterial::Metal, true, true);
+        b.addBox({-42.0f, baseY + 15.2f, 114.0f}, {-24.0f, baseY + 16.4f, 115.4f}, matMetalRust, SurfaceMaterial::Metal, false, true);
+
+        // SIGNATURE LANDMARK: 30m Leaning Clocktower Lighthouse on the Pier!
+        b.addOrientedBox({-19.0f, baseY + 13.5f, 131.0f}, {2.6f, 13.8f, 2.6f}, {0.0f, 0.0f, 0.055f},
+                         matStuccoWhite, SurfaceMaterial::Concrete, true, true);
+        b.addOrientedBox({-19.8f, baseY + 27.6f, 131.0f}, {3.1f, 0.7f, 3.1f}, {0.0f, 0.0f, 0.055f},
+                         matTerracotta, SurfaceMaterial::Concrete, false, true);
+        b.addOrientedBox({-20.0f, baseY + 29.4f, 131.0f}, {1.8f, 1.4f, 1.8f}, {0.0f, 0.0f, 0.055f},
+                         matBeaconWarm, SurfaceMaterial::Metal, false, false); // Glowing lantern visible across the island!
+        b.addOrientedBox({-20.1f, baseY + 31.4f, 131.0f}, {2.1f, 1.1f, 2.1f}, {0.0f, 0.0f, 0.055f},
+                         matTerracotta, SurfaceMaterial::Concrete, false, true);
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. POI 2: ST. AEDRIC MONASTERY (Central-West Hilltop, (-54, -18))
+    //    Limestone cloister courtyard, open-sightline chapel hall, and 24m BELL TOWER
+    // -------------------------------------------------------------------------
+    {
+        const f32 baseY = 5.8f;
+        // Flagstone courtyard terrace
+        b.addBox({-70.0f, baseY - 1.5f, -34.0f}, {-38.0f, baseY + 0.05f, -2.0f}, matLimestone, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+
+        // Low waist-high courtyard perimeter parapet walls with wide entrances on N/S/E/W
+        b.addBox({-70.0f, baseY,  -3.2f}, {-58.0f, baseY + 1.35f,  -2.2f}, matLimestone, SurfaceMaterial::Concrete, true, true);
+        b.addBox({-50.0f, baseY,  -3.2f}, {-38.0f, baseY + 1.35f,  -2.2f}, matLimestone, SurfaceMaterial::Concrete, true, true);
+        b.addBox({-39.0f, baseY, -34.0f}, {-38.0f, baseY + 1.35f, -22.0f}, matLimestone, SurfaceMaterial::Concrete, true, true);
+        b.addBox({-39.0f, baseY, -14.0f}, {-38.0f, baseY + 1.35f,  -2.2f}, matLimestone, SurfaceMaterial::Concrete, true, true);
+
+        // Walkable Open-Sightline Monastery Chapel (two wide opposite portals)
+        b.addMediterraneanHouse({-56.0f, 0.0f, -21.0f}, baseY, 7.2f, 5.2f, 5.6f, false,
+                                matLimestone, matTerracotta, matStuccoWhite, outManifest);
+
+        // Courtyard stone colonnade pillars
+        for (i32 p = 0; p < 4; ++p) {
+            const f32 px = -64.0f + static_cast<f32>(p) * 6.5f;
+            b.addBox({px - 0.55f, baseY, -9.5f}, {px + 0.55f, baseY + 3.8f, -8.4f}, matStuccoWhite, SurfaceMaterial::Concrete, true, true);
+        }
+
+        // SIGNATURE LANDMARK: 24m St. Aedric Limestone Bell Tower overlooking the central valley
+        b.addBox({-46.5f, baseY - 1.0f, -26.5f}, {-41.5f, baseY + 19.5f, -21.5f}, matLimestone, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+        // Open belfry arches at top
+        b.addBox({-46.5f, baseY + 19.5f, -26.5f}, {-45.4f, baseY + 23.2f, -25.4f}, matStuccoWhite, SurfaceMaterial::Concrete, false, true);
+        b.addBox({-42.6f, baseY + 19.5f, -26.5f}, {-41.5f, baseY + 23.2f, -25.4f}, matStuccoWhite, SurfaceMaterial::Concrete, false, true);
+        b.addBox({-46.5f, baseY + 19.5f, -22.6f}, {-45.4f, baseY + 23.2f, -21.5f}, matStuccoWhite, SurfaceMaterial::Concrete, false, true);
+        b.addBox({-42.6f, baseY + 19.5f, -22.6f}, {-41.5f, baseY + 23.2f, -21.5f}, matStuccoWhite, SurfaceMaterial::Concrete, false, true);
+        b.addBox({-47.0f, baseY + 23.2f, -27.0f}, {-41.0f, baseY + 24.8f, -21.0f}, matTerracotta, SurfaceMaterial::Concrete, false, true);
+        b.addBox({-44.6f, baseY + 20.6f, -24.6f}, {-43.4f, baseY + 22.0f, -23.4f}, matBeaconWarm, SurfaceMaterial::Metal, false, false);
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. POI 3: FORT SENTINEL (North-West Peak, (-92, -96))
+    //    Ruined stone fortress with outer ramparts, stone ramps, inner keep,
+    //    and 22m COLLAPSED WATCHTOWER landmark
+    // -------------------------------------------------------------------------
+    {
+        const f32 baseY = 12.2f;
+        // Fortress summit flagstone yard
+        b.addBox({-109.0f, baseY - 2.0f, -113.0f}, {-75.0f, baseY + 0.05f, -79.0f}, matLimestone, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.6f);
+
+        // Outer ramparts (walkable 3.2m high walls with exposed crenellated parapets + wide South & East breaches)
+        b.addBox({-109.0f, baseY, -113.0f}, {-75.0f, baseY + 3.2f, -109.2f}, matLimestone, SurfaceMaterial::Concrete, true, true); // North curtain
+        b.addBox({-109.0f, baseY, -109.2f}, {-105.2f, baseY + 3.2f, -79.0f}, matLimestone, SurfaceMaterial::Concrete, true, true); // West curtain
+        b.addBox({-109.0f, baseY,  -82.8f}, {-95.0f, baseY + 3.2f,  -79.0f}, matLimestone, SurfaceMaterial::Concrete, true, true); // South-West curtain
+        b.addBox({ -85.0f, baseY,  -82.8f}, {-75.0f, baseY + 3.2f,  -79.0f}, matLimestone, SurfaceMaterial::Concrete, true, true); // South-East curtain
+        b.addBox({ -78.8f, baseY, -109.2f}, {-75.0f, baseY + 3.2f,  -97.0f}, matLimestone, SurfaceMaterial::Concrete, true, true); // East-North curtain
+        b.addBox({ -78.8f, baseY,  -88.0f}, {-75.0f, baseY + 3.2f,  -79.0f}, matLimestone, SurfaceMaterial::Concrete, true, true); // East-South curtain
+
+        // Walkable ramp up onto the North rampart walkway
+        b.addRampZ(-103.5f, -99.5f, -98.0f, -109.0f, baseY, baseY + 3.2f, matLimestone, SurfaceMaterial::Concrete);
+
+        // Inner Keep (2-exit walkable stone hall)
+        b.addMediterraneanHouse({-93.0f, 0.0f, -97.0f}, baseY, 6.0f, 5.2f, 5.2f, true,
+                                matLimestone, matMountain, matLimestone, outManifest);
+
+        // SIGNATURE LANDMARK: 22m Collapsed Stone Watchtower (NW corner of Fort Sentinel)
+        b.addBox({-109.5f, baseY - 2.0f, -113.5f}, {-102.5f, baseY + 19.5f, -106.5f}, matLimestone, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+        b.addOrientedBox({-104.5f, baseY + 20.5f, -108.5f}, {2.6f, 2.2f, 2.6f}, {0.18f, 0.25f, -0.22f},
+                         matMountain, SurfaceMaterial::Concrete, false, true); // Jagged collapsed crown
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. POI 4: EAST VINEYARDS / FARMLANDS ((+86, -12))
+    //    Stone farmhouses, olive groves, low rock cover walls, irrigation canal,
+    //    and 20m BROKEN WINDMILL landmark
+    // -------------------------------------------------------------------------
+    {
+        const f32 baseY = 3.1f;
+        // Two walkable Mediterranean farmhouses
+        b.addMediterraneanHouse({ 74.0f, 0.0f,  -6.0f}, baseY, 5.2f, 4.4f, 4.5f, true,  matStuccoOchre, matTerracotta, matLimestone, outManifest);
+        b.addMediterraneanHouse({ 96.0f, 0.0f,   2.0f}, baseY, 4.8f, 4.0f, 4.2f, false, matStuccoWhite, matTerracotta, matLimestone, outManifest);
+
+        // Low limestone vineyard cover walls & timber grape trellises (break up long-range sightlines)
+        for (i32 r = 0; r < 5; ++r) {
+            const f32 rz = -28.0f + static_cast<f32>(r) * 7.2f;
+            b.addBox({ 80.0f, baseY - 0.6f, rz}, { 92.0f, baseY + 1.15f, rz + 0.55f}, matLimestone, SurfaceMaterial::Concrete, true, true);
+            b.addBox({ 96.0f, baseY - 0.6f, rz + 2.0f}, {108.0f, baseY + 1.15f, rz + 2.55f}, matWood, SurfaceMaterial::Wood, true, true);
+        }
+
+        // SIGNATURE LANDMARK: 20m Mediterranean Broken Windmill on the Vineyard Crest
+        const u32 millTowerSub = b.createLocalOctPrismSubmesh(3.4f, 2.2f, -1.0f, 17.5f, matStuccoWhite, 8);
+        const u32 millCapSub   = b.createLocalOctPrismSubmesh(2.4f, 0.2f, 17.5f, 20.6f, matTerracotta, 8);
+        const glm::mat4 millXform = glm::translate(glm::mat4(1.0f), {96.0f, baseY, -24.0f});
+        b.addSubmeshInstance(millTowerSub, matStuccoWhite, millXform, 3.8f, -1.0f, 17.5f, true);
+        b.addSubmeshInstance(millCapSub,   matTerracotta,  millXform, 2.8f, 17.5f, 20.6f, true);
+        b.addCollisionBox({93.0f, baseY, -27.0f}, {99.0f, baseY + 6.0f, -21.0f}, SurfaceMaterial::Concrete);
+        // Angled broken timber windmill sails
+        b.addOrientedBox({96.0f, baseY + 15.2f, -21.2f}, {8.2f, 0.45f, 0.22f}, {0.0f, 0.0f, 0.52f}, matWood, SurfaceMaterial::Wood, false, true);
+        b.addOrientedBox({96.0f, baseY + 15.2f, -21.2f}, {5.6f, 0.45f, 0.22f}, {0.0f, 0.0f, 2.08f}, matWood, SurfaceMaterial::Wood, false, true);
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. POI 5: REDLINE RESEARCH BUNKER (North-East Hillside, (+84, -92))
+    //    Reinforced concrete bunker with twin entry portals, glowing CQB control
+    //    room, and towering 19m BROKEN SATELLITE DISH surface landmark
+    // -------------------------------------------------------------------------
+    {
+        const f32 baseY = 6.8f;
+        // Concrete military compound apron
+        b.addBox({68.0f, baseY - 2.0f, -108.0f}, {102.0f, baseY + 0.05f, -76.0f}, matBunkerConc, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.6f);
+
+        // Main concrete bunker structure (walkable 2-exit interior hall + heavy blast roof)
+        b.addMediterraneanHouse({84.0f, 0.0f, -92.0f}, baseY, 10.5f, 8.2f, 4.6f, true,
+                                matBunkerConc, matBunkerConc, matMetalDark, outManifest);
+
+        // Glowing cyan-amber server console banks inside the CQB bunker control room
+        b.addBox({78.0f, baseY, -94.0f}, {80.2f, baseY + 2.1f, -90.0f}, matMetalDark, SurfaceMaterial::Metal, true, true);
+        b.addBox({80.22f, baseY + 1.1f, -93.6f}, {80.35f, baseY + 1.75f, -90.4f}, matBeaconCyan, SurfaceMaterial::Metal, false, false);
+        b.addBox({87.8f, baseY, -94.0f}, {90.0f, baseY + 2.1f, -90.0f}, matMetalDark, SurfaceMaterial::Metal, true, true);
+        b.addBox({87.65f, baseY + 1.1f, -93.6f}, {87.78f, baseY + 1.75f, -90.4f}, matBeaconWarm, SurfaceMaterial::Metal, false, false);
+
+        // SIGNATURE LANDMARK: 19m Broken Military Satellite Dish on Bunker Roof
+        const f32 roofY = baseY + 5.85f;
+        b.addBox({82.5f, roofY, -93.5f}, {85.5f, roofY + 8.5f, -90.5f}, matMetalDark, SurfaceMaterial::Metal, true, true);
+        b.addOrientedBox({84.0f, roofY + 10.2f, -92.0f}, {6.4f, 0.55f, 6.4f}, {0.58f, 0.35f, -0.25f},
+                         matStuccoWhite, SurfaceMaterial::Metal, false, true);
+        b.addOrientedBox({86.2f, roofY + 13.0f, -90.0f}, {0.35f, 3.2f, 0.35f}, {0.58f, 0.35f, -0.25f},
+                         matMetalRust, SurfaceMaterial::Metal, false, true);
+        b.addBox({83.6f, roofY + 14.5f, -92.4f}, {84.4f, roofY + 15.3f, -91.6f}, matBeaconCyan, SurfaceMaterial::Metal, false, false);
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. POI 6: SAPPHIRE BEACH (South-East Resort Cove, (+88, +94))
+    //    Beach cabanas, broken wooden resort pier, and tilted weathered SHIPWRECK
+    // -------------------------------------------------------------------------
+    {
+        // Three resort beach cabanas along the sand
+        for (i32 c = 0; c < 3; ++c) {
+            const f32 cx = 74.0f + static_cast<f32>(c) * 11.5f;
+            const f32 cz = 82.0f + static_cast<f32>(c) * 2.5f;
+            const f32 cy = sampleArborValeHeight(cx, cz);
+            b.addBox({cx - 2.4f, cy - 0.8f, cz - 2.2f}, {cx + 2.4f, cy + 0.15f, cz + 2.2f}, matWood, SurfaceMaterial::Wood, true, true);
+            b.addBox({cx - 2.2f, cy, cz - 2.0f}, {cx - 1.9f, cy + 2.8f, cz - 1.7f}, matWood, SurfaceMaterial::Wood, true, true);
+            b.addBox({cx + 1.9f, cy, cz - 2.0f}, {cx + 2.2f, cy + 2.8f, cz - 1.7f}, matWood, SurfaceMaterial::Wood, true, true);
+            b.addBox({cx - 2.2f, cy, cz + 1.7f}, {cx - 1.9f, cy + 2.8f, cz + 2.0f}, matWood, SurfaceMaterial::Wood, true, true);
+            b.addBox({cx + 1.9f, cy, cz + 1.7f}, {cx + 2.2f, cy + 2.8f, cz + 2.0f}, matWood, SurfaceMaterial::Wood, true, true);
+            b.addBox({cx - 2.8f, cy + 2.8f, cz - 2.6f}, {cx + 2.8f, cy + 3.25f, cz + 2.6f}, matStuccoWhite, SurfaceMaterial::Wood, false, true);
+        }
+
+        // Broken wooden resort pier jutting over shallow turquoise cove
+        b.addBox({78.0f, -0.35f, 96.0f}, {82.2f, 0.15f, 118.0f}, matWood, SurfaceMaterial::Wood, true, true);
+        b.addOrientedBox({80.1f, -0.65f, 122.0f}, {2.0f, 0.22f, 3.8f}, {0.14f, 0.08f, -0.09f}, matWood, SurfaceMaterial::Wood, true, true);
+
+        // SIGNATURE LANDMARK: Tilted Weathered Coastal Shipwreck Hull
+        const f32 wy = sampleArborValeHeight(102.0f, 102.0f);
+        b.addOrientedBox({102.0f, wy + 1.8f, 102.0f}, {3.6f, 2.2f, 9.5f}, {0.06f, -0.45f, 0.24f},
+                         matMetalRust, SurfaceMaterial::Metal, true, true);
+        b.addOrientedBox({100.8f, wy + 4.4f, 100.5f}, {2.2f, 1.8f, 3.2f}, {0.06f, -0.45f, 0.24f},
+                         matStuccoWhite, SurfaceMaterial::Metal, true, true);
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. POI 7: SKY RAVINE (North Mountain Pass, (0, -98))
+    //     Half-destroyed high concrete gorge bridge + fallen cable car cabin
+    // -------------------------------------------------------------------------
+    {
+        const f32 gorgeY = sampleArborValeHeight(0.0f, -98.0f);
+        // High dramatic broken bridge spans jutting from West & East cliffs over the ravine
+        b.addOrientedBox({-15.5f, 12.2f, -98.0f}, {10.5f, 0.75f, 3.4f}, {0.0f, 0.0f, -0.08f},
+                         matBunkerConc, SurfaceMaterial::Concrete, true, true);
+        b.addOrientedBox({ 16.5f, 11.6f, -98.0f}, { 9.5f, 0.75f, 3.4f}, {0.0f, 0.0f,  0.14f},
+                         matBunkerConc, SurfaceMaterial::Concrete, true, true);
+        // Massive concrete bridge support pylons flanking the gorge road
+        b.addBox({-12.0f, gorgeY - 1.0f, -101.0f}, {-9.2f, 12.2f, -95.0f}, matBunkerConc, SurfaceMaterial::Concrete, true, true);
+        b.addBox({  9.2f, gorgeY - 1.0f, -101.0f}, {12.0f, 12.2f, -95.0f}, matBunkerConc, SurfaceMaterial::Concrete, true, true);
+
+        // Fallen steel cable car cabin wedged at a dramatic angle on the ravine floor (tactical cover!)
+        b.addOrientedBox({-1.5f, gorgeY + 1.55f, -94.0f}, {2.4f, 1.75f, 3.6f}, {0.16f, 0.38f, -0.22f},
+                         matMetalRust, SurfaceMaterial::Metal, true, true);
+        b.addOrientedBox({-1.5f, gorgeY + 3.4f, -94.0f}, {0.4f, 0.8f, 0.4f}, {0.16f, 0.38f, -0.22f},
+                         matBeaconWarm, SurfaceMaterial::Metal, false, false);
+    }
+
+    // -------------------------------------------------------------------------
+    // 11. Instanced Mediterranean Cypress & Olive Trees + Cover Clump Boulders
+    //     Reuses 5 shared submeshes -> draws 90+ natural objects in ~5 GPU calls!
+    // -------------------------------------------------------------------------
+    {
+        const u32 cypressTrunkSub  = b.createLocalOctPrismSubmesh(0.28f, 0.16f, -0.6f, 2.8f, matBark, 6);
+        const u32 cypressCanopySub = b.createLocalOctPrismSubmesh(1.35f, 0.18f,  2.1f, 11.5f, matCypress, 7);
+        const u32 oliveTrunkSub    = b.createLocalOctPrismSubmesh(0.36f, 0.24f, -0.6f, 2.6f, matBark, 6);
+        const u32 oliveCanopySub   = b.createLocalOctPrismSubmesh(2.85f, 1.65f,  2.2f, 5.6f, matOlive, 7);
+        const u32 boulderSub       = b.createLocalOctPrismSubmesh(2.15f, 1.10f, -0.4f, 1.85f, matMountain, 7);
+
+        // Curated Mediterranean cypress groves (tall iconic silhouettes along hills, monastery, vineyards & roads)
+        const glm::vec2 cypressCoords[] = {
+            {-34.0f, -12.0f}, {-36.0f, -24.0f}, {-68.0f, -38.0f}, {-74.0f, -20.0f}, {-42.0f,  -4.0f},
+            {-22.0f, -36.0f}, {-16.0f, -48.0f}, { 16.0f, -36.0f}, { 28.0f, -46.0f}, { 44.0f, -24.0f},
+            { 64.0f, -24.0f}, { 68.0f,  -8.0f}, { 72.0f, -36.0f}, {106.0f, -34.0f}, {112.0f, -10.0f},
+            {-12.0f,  60.0f}, {-26.0f,  58.0f}, { 16.0f,  52.0f}, { 36.0f,  58.0f}, { 54.0f,  66.0f},
+            {-76.0f,  54.0f}, {-82.0f,  74.0f}, {-64.0f,  72.0f}, { 46.0f, -68.0f}, {-46.0f, -68.0f},
+            { 56.0f, -86.0f}, {108.0f, -72.0f}, {-64.0f, -88.0f}, { 22.0f,  -4.0f}, {-24.0f,  -6.0f},
+        };
+        for (size_t i = 0; i < sizeof(cypressCoords) / sizeof(cypressCoords[0]); ++i) {
+            const f32 tx = cypressCoords[i].x;
+            const f32 tz = cypressCoords[i].y;
+            const f32 ty = sampleArborValeHeight(tx, tz);
+            if (ty < 0.0f) continue;
+            const f32 sc = 0.85f + static_cast<f32>(i % 4u) * 0.14f;
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), {tx, ty, tz});
+            m = glm::rotate(m, static_cast<f32>(i) * 1.13f, {0.0f, 1.0f, 0.0f});
+            m = glm::scale(m, {sc, sc, sc});
+            b.addSubmeshInstance(cypressTrunkSub,  matBark,    m, 0.6f * sc, -0.6f, 3.0f * sc, true);
+            b.addSubmeshInstance(cypressCanopySub, matCypress, m, 1.6f * sc,  1.8f, 12.0f * sc, true);
+            b.addCollisionBox({tx - 0.42f, ty, tz - 0.42f}, {tx + 0.42f, ty + 2.8f, tz + 0.42f}, SurfaceMaterial::Wood);
+        }
+
+        // Broad sunlit Mediterranean olive trees across vineyards, central plateau & beach cliffs
+        const glm::vec2 oliveCoords[] = {
+            { 70.0f, -20.0f}, { 78.0f, -34.0f}, { 88.0f, -38.0f}, {104.0f, -18.0f}, {110.0f,   8.0f},
+            { 78.0f,  12.0f}, { 10.0f, -18.0f}, { 24.0f, -24.0f}, { 36.0f, -12.0f}, {-14.0f, -18.0f},
+            {-28.0f, -30.0f}, { -6.0f, -54.0f}, { 28.0f, -64.0f}, {-36.0f, -56.0f}, { 42.0f,  48.0f},
+            { 22.0f,  66.0f}, { 64.0f,  74.0f}, { 98.0f,  72.0f}, {-50.0f,  48.0f}, {-84.0f,  36.0f},
+            {-88.0f, -36.0f}, {-96.0f, -58.0f}, { 52.0f, -44.0f}, { 12.0f,  46.0f},
+        };
+        for (size_t i = 0; i < sizeof(oliveCoords) / sizeof(oliveCoords[0]); ++i) {
+            const f32 tx = oliveCoords[i].x;
+            const f32 tz = oliveCoords[i].y;
+            const f32 ty = sampleArborValeHeight(tx, tz);
+            if (ty < 0.0f) continue;
+            const f32 sc = 0.88f + static_cast<f32>(i % 3u) * 0.16f;
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), {tx, ty, tz});
+            m = glm::rotate(m, static_cast<f32>(i) * 1.71f, {0.0f, 1.0f, 0.0f});
+            m = glm::scale(m, {sc, sc, sc});
+            b.addSubmeshInstance(oliveTrunkSub,  matBark,  m, 0.7f * sc, -0.6f, 2.8f * sc, true);
+            b.addSubmeshInstance(oliveCanopySub, matOlive, m, 3.2f * sc,  1.8f, 6.0f * sc, true);
+            b.addCollisionBox({tx - 0.48f, ty, tz - 0.48f}, {tx + 0.48f, ty + 2.6f, tz + 0.48f}, SurfaceMaterial::Wood);
+        }
+
+        // Intermediate cover-clump limestone boulders at sprintable distances between POIs (no empty sniper fields!)
+        const glm::vec2 boulderCoords[] = {
+            {-14.0f, -24.0f}, { 24.0f, -28.0f}, {  0.0f, -48.0f}, {-26.0f, -48.0f}, { 34.0f, -52.0f},
+            { 22.0f,  58.0f}, {-68.0f,  58.0f}, { 46.0f,  68.0f}, {-46.0f,  46.0f}, { 40.0f,  -4.0f},
+            {-24.0f,   2.0f}, { 30.0f,  36.0f}, {-34.0f,  36.0f}, { -6.0f, -86.0f}, {  6.0f, -102.0f},
+            {-70.0f, -72.0f}, { 58.0f, -74.0f}, {112.0f,  58.0f}, {-96.0f,  12.0f}, { 16.0f,  84.0f},
+            {-76.0f,  96.0f}, { 72.0f,  64.0f},
+        };
+        for (size_t i = 0; i < sizeof(boulderCoords) / sizeof(boulderCoords[0]); ++i) {
+            const f32 bx = boulderCoords[i].x;
+            const f32 bz = boulderCoords[i].y;
+            const f32 by = sampleArborValeHeight(bx, bz);
+            const f32 sx = 0.95f + static_cast<f32>(i % 3u) * 0.35f;
+            const f32 sy = 0.85f + static_cast<f32>((i + 1u) % 3u) * 0.25f;
+            glm::mat4 m = glm::translate(glm::mat4(1.0f), {bx, by, bz});
+            m = glm::rotate(m, static_cast<f32>(i) * 0.87f, {0.0f, 1.0f, 0.0f});
+            m = glm::scale(m, {sx, sy, sx * 0.88f});
+            b.addSubmeshInstance(boulderSub, matMountain, m, 2.3f * sx, -0.5f, 2.0f * sy, true);
+            b.addCollisionBox({bx - 1.55f * sx, by - 0.2f, bz - 1.45f * sx},
+                              {bx + 1.55f * sx, by + 1.65f * sy, bz + 1.45f * sx}, SurfaceMaterial::Concrete);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 12. Real Scanned CC0 Poly Haven Urban/Military Props (.glb) with Jolt Collisions
+    //     Scattered across bridges, Port Tempera, Monastery, Fort, Bunker & Beach
+    // -------------------------------------------------------------------------
+    auto propAt = [](f32 x, f32 z, f32 yawDeg, f32 scale, SurfaceMaterial surf, bool col = true) -> PropPlacement {
+        return { {x, sampleArborValeHeight(x, z), z}, yawDeg, scale, surf, col, true };
+    };
+
+    const std::vector<PropPlacement> barrierPlacements = {
+        // Central Bridge South & North checkpoints
+        propAt( -2.8f,  32.5f,  12.0f, 1.25f, SurfaceMaterial::Concrete),
+        propAt(  2.8f,  32.5f, -10.0f, 1.25f, SurfaceMaterial::Concrete),
+        propAt( -2.8f,   7.5f,  -8.0f, 1.25f, SurfaceMaterial::Concrete),
+        propAt(  2.8f,   7.5f,  14.0f, 1.25f, SurfaceMaterial::Concrete),
+        // West & East bridgeheads
+        propAt(-62.0f,  34.0f,   5.0f, 1.20f, SurfaceMaterial::Concrete),
+        propAt( 62.0f,  34.0f,  -5.0f, 1.20f, SurfaceMaterial::Concrete),
+        // Port Tempera street barricades
+        propAt(-26.0f,  84.0f,  18.0f, 1.20f, SurfaceMaterial::Concrete),
+        propAt(-42.0f,  94.0f,  85.0f, 1.20f, SurfaceMaterial::Concrete),
+        propAt(-22.0f, 108.0f,  -6.0f, 1.20f, SurfaceMaterial::Concrete),
+        // Redline Bunker perimeter
+        propAt( 75.5f, -82.0f,  32.0f, 1.25f, SurfaceMaterial::Concrete),
+        propAt( 92.0f, -82.0f, -24.0f, 1.25f, SurfaceMaterial::Concrete),
+        // Fort Sentinel breach cover
+        propAt(-90.0f, -81.0f,   6.0f, 1.20f, SurfaceMaterial::Concrete),
+        // Player start outlook flanking cover
+        propAt(-12.5f,  49.5f, -20.0f, 1.18f, SurfaceMaterial::Concrete),
+        propAt(-23.5f,  49.5f,  22.0f, 1.18f, SurfaceMaterial::Concrete),
+    };
+    GltfLoader::loadPropInstances(
+        platform, "props/concrete_barrier.glb", astcSupported, lightmapTexIdx, barrierPlacements, outScene);
+
     const std::vector<PropPlacement> barrelPlacements = {
-        { { -12.2f, 0.04f,  11.0f },  15.0f, 1.10f, SurfaceMaterial::Metal, true, true },
-        { { -11.5f, 0.04f,  10.3f }, 125.0f, 1.10f, SurfaceMaterial::Metal, true, true },
-        { {  12.2f, 0.04f,  11.0f },  45.0f, 1.10f, SurfaceMaterial::Metal, true, true },
-        { {  11.5f, 0.04f,  10.2f }, 210.0f, 1.10f, SurfaceMaterial::Metal, true, true },
-        { { -19.6f, 0.00f,  -2.4f },  30.0f, 1.12f, SurfaceMaterial::Metal, true, true },
-        { { -19.6f, 0.00f,  -3.2f }, 165.0f, 1.12f, SurfaceMaterial::Metal, true, true },
-        { {  19.6f, 0.00f,  -2.4f },  72.0f, 1.12f, SurfaceMaterial::Metal, true, true },
-        { {  19.6f, 0.00f,  -3.2f }, 290.0f, 1.12f, SurfaceMaterial::Metal, true, true },
-        { {  -4.3f, 0.04f,   2.8f },  55.0f, 1.08f, SurfaceMaterial::Metal, true, true },
-        { {   4.3f, 0.04f,  -2.8f }, 190.0f, 1.08f, SurfaceMaterial::Metal, true, true },
-        { { -14.8f, 0.00f, -26.5f },  10.0f, 1.10f, SurfaceMaterial::Metal, true, true },
-        { {  14.8f, 0.00f, -26.5f }, 140.0f, 1.10f, SurfaceMaterial::Metal, true, true },
+        propAt(-38.0f,  92.0f,  20.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt(-37.2f,  92.8f, 140.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt(-18.5f, 118.0f,  45.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt( 78.0f, -86.0f,  30.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt( 78.8f, -86.6f, 210.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt( 88.0f,  -8.0f,  60.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt( -3.5f, -92.0f, 110.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt( 84.0f,  86.0f,  15.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt(-50.0f, -12.0f,  75.0f, 1.15f, SurfaceMaterial::Metal),
+        propAt(-88.0f, -90.0f, 165.0f, 1.15f, SurfaceMaterial::Metal),
     };
     GltfLoader::loadPropInstances(
         platform, "props/oil_barrel.glb", astcSupported, lightmapTexIdx, barrelPlacements, outScene);
 
-    // Scanned wooden supply crates scattered around courtyard cover & alleys
     const std::vector<PropPlacement> cratePlacements = {
-        { { -8.3f, 0.04f,   9.7f },  14.0f, 1.45f, SurfaceMaterial::Wood, true, true },
-        { { -8.1f, 0.55f,   9.6f }, -22.0f, 1.35f, SurfaceMaterial::Wood, false, true },
-        { {  8.3f, 0.04f,   9.7f }, -18.0f, 1.45f, SurfaceMaterial::Wood, true, true },
-        { { -10.0f, 0.04f, -3.5f },  25.0f, 1.50f, SurfaceMaterial::Wood, true, true },
-        { {  10.0f, 0.04f, -3.5f }, -20.0f, 1.50f, SurfaceMaterial::Wood, true, true },
-        { { -25.2f, 0.00f,  13.2f },  12.0f, 1.55f, SurfaceMaterial::Wood, true, true },
-        { {  25.2f, 0.00f,  13.2f }, -14.0f, 1.55f, SurfaceMaterial::Wood, true, true },
-        { {  -5.4f, 0.00f, -31.2f },   8.0f, 1.55f, SurfaceMaterial::Wood, true, true },
-        { {   5.4f, 0.00f, -31.2f }, -11.0f, 1.55f, SurfaceMaterial::Wood, true, true },
-        { {  -6.8f, catY,  -20.8f },   6.0f, 1.45f, SurfaceMaterial::Wood, true, true },
-        { {   6.8f, catY,  -20.8f },  -9.0f, 1.45f, SurfaceMaterial::Wood, true, true },
+        propAt(-15.0f,  46.5f,  16.0f, 1.55f, SurfaceMaterial::Wood),
+        propAt(-32.0f,  92.0f, -12.0f, 1.60f, SurfaceMaterial::Wood),
+        propAt(-46.0f, 102.0f,  24.0f, 1.60f, SurfaceMaterial::Wood),
+        propAt(-54.0f, -16.0f,   8.0f, 1.55f, SurfaceMaterial::Wood),
+        propAt(-91.0f, -94.0f, -18.0f, 1.55f, SurfaceMaterial::Wood),
+        propAt( 84.0f, -90.0f,  14.0f, 1.55f, SurfaceMaterial::Wood),
+        propAt( 84.0f, -10.0f, -22.0f, 1.55f, SurfaceMaterial::Wood),
+        propAt( 86.0f,  90.0f,  30.0f, 1.55f, SurfaceMaterial::Wood),
+        propAt(  1.5f, -96.0f, -15.0f, 1.55f, SurfaceMaterial::Wood),
     };
     GltfLoader::loadPropInstances(
         platform, "props/wooden_crate.glb", astcSupported, lightmapTexIdx, cratePlacements, outScene);
 
-    // Urban street electrical utility cabinets against lane divider walls & building facades
     const std::vector<PropPlacement> utilityPlacements = {
-        { { -12.6f, 0.04f,   6.8f },  90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
-        { {  12.6f, 0.04f,   6.8f }, -90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
-        { { -12.6f, 0.04f,  -7.5f },  90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
-        { {  12.6f, 0.04f,  -7.5f }, -90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
-        { { -30.8f, 0.00f,  -9.0f },  90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
-        { {  30.8f, 0.00f,  -9.0f }, -90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
+        propAt( 73.5f, -92.0f,  90.0f, 1.20f, SurfaceMaterial::Metal),
+        propAt( 94.5f, -92.0f, -90.0f, 1.20f, SurfaceMaterial::Metal),
+        propAt(-42.0f,  84.0f,   0.0f, 1.20f, SurfaceMaterial::Metal),
+        propAt(-14.0f,  98.0f,  90.0f, 1.20f, SurfaceMaterial::Metal),
+        propAt(  4.8f,  34.0f, -90.0f, 1.20f, SurfaceMaterial::Metal),
     };
     GltfLoader::loadPropInstances(
         platform, "props/utility_box.glb", astcSupported, lightmapTexIdx, utilityPlacements, outScene);
 
-    // Tactical steel ammo cans resting on top of crates, planters, and catwalk positions
     const std::vector<PropPlacement> ammoPlacements = {
-        { {  -2.2f, 1.15f,   2.85f },  28.0f, 1.6f, SurfaceMaterial::Metal, false, true },
-        { {   2.2f, 1.15f,  -2.85f }, 145.0f, 1.6f, SurfaceMaterial::Metal, false, true },
-        { {  -7.8f, 2.25f,  -3.4f  }, -35.0f, 1.6f, SurfaceMaterial::Metal, false, true },
-        { {   7.8f, 2.25f,  -3.4f  },  42.0f, 1.6f, SurfaceMaterial::Metal, false, true },
-        { {   0.0f, catY,  -19.1f  },  12.0f, 1.7f, SurfaceMaterial::Metal, false, true },
-        { {  -8.1f, 0.04f,  17.4f  },  18.0f, 1.7f, SurfaceMaterial::Metal, false, true },
-        { {   8.1f, 0.04f,  17.4f  }, -24.0f, 1.7f, SurfaceMaterial::Metal, false, true },
+        propAt(-21.5f,  45.0f,  25.0f, 1.85f, SurfaceMaterial::Metal, false),
+        propAt(-30.5f,  92.0f, -30.0f, 1.85f, SurfaceMaterial::Metal, false),
+        propAt(-52.5f, -18.0f,  15.0f, 1.85f, SurfaceMaterial::Metal, false),
+        propAt(-93.0f, -95.0f,  42.0f, 1.85f, SurfaceMaterial::Metal, false),
+        propAt( 85.5f, -92.0f, -18.0f, 1.85f, SurfaceMaterial::Metal, false),
+        propAt( 82.5f, -10.0f,  12.0f, 1.85f, SurfaceMaterial::Metal, false),
+        propAt(  3.5f, -94.0f,  36.0f, 1.85f, SurfaceMaterial::Metal, false),
     };
     GltfLoader::loadPropInstances(
         platform, "props/ammo_box.glb", astcSupported, lightmapTexIdx, ammoPlacements, outScene);
@@ -866,7 +1534,7 @@ bool MapLoader::loadUrbanDistrict(const PlatformServices& platform,
                                   MapManifest& outManifest) {
     outManifest = MapManifest{};
 
-    // Attempt to read optional tactical sidecar manifest
+    // Optional external map_manifest.json sidecar override
     bool manifestParsed = false;
     {
         std::vector<u8> bytes;
@@ -876,7 +1544,6 @@ bool MapLoader::loadUrbanDistrict(const PlatformServices& platform,
         }
     }
 
-    // Optional external lightmap override from manifest
     i32 mapLightmapIdx = defaultLightmapTexIdx;
     if (!outManifest.lightmapPath.empty()) {
         ImageData lmImg{};
@@ -886,22 +1553,23 @@ bool MapLoader::loadUrbanDistrict(const PlatformServices& platform,
         }
     }
 
-    // Attempt to load external urban district GLB
+    // Attempt to load external .glb map if user packages one; otherwise build flagship Arbor Vale BR Island!
     if (GltfLoader::loadFromAsset(platform, "maps/urban_district/map_visual.glb",
                                   astcSupported, false, mapLightmapIdx, outScene)) {
-        outScene.loadedMapName = "URBAN_DISTRICT_GLB";
+        outScene.loadedMapName = "ARBOR_VALE_GLB";
         if (!manifestParsed || outManifest.botSpawns.empty() || outManifest.patrolWaypoints.empty()) {
             MapManifest fallback{};
             populateDefaultUrbanManifest(fallback);
             if (outManifest.botSpawns.empty()) outManifest.botSpawns = std::move(fallback.botSpawns);
             if (outManifest.coverNodes.empty()) outManifest.coverNodes = std::move(fallback.coverNodes);
             if (outManifest.patrolWaypoints.empty()) outManifest.patrolWaypoints = std::move(fallback.patrolWaypoints);
+            if (outManifest.pois.empty()) outManifest.pois = std::move(fallback.pois);
+            if (outManifest.lootSpawns.empty()) outManifest.lootSpawns = std::move(fallback.lootSpawns);
         }
         return true;
     }
 
-    // Build upgraded 3-lane urban district with real Poly Haven PBR textures & scanned .glb props
-    buildProceduralUrbanDistrict(platform, astcSupported, mapLightmapIdx, outScene, outManifest);
+    buildArborValeIsland(platform, astcSupported, mapLightmapIdx, outScene, outManifest);
     return true;
 }
 

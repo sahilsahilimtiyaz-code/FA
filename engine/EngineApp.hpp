@@ -8,6 +8,7 @@
 #include "engine/gameplay/FpsController.hpp"
 #include "engine/gameplay/WeaponViewmodel.hpp"
 #include "engine/gameplay/BotSystem.hpp"
+#include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/renderer/ForwardRenderer.hpp"
 
@@ -32,6 +33,7 @@ private:
     WeaponViewmodel m_viewmodel;
     PhysicsWorld m_physics;
     BotSystem m_bots;
+    BattleRoyaleSystem m_br;
     AudioEngine m_audio;
     TelemetryHud m_hud;
     ForwardRenderer m_renderer;
@@ -43,12 +45,15 @@ private:
     i32 m_settingsFlashRow = -1;
     f32 m_settingsFlashTimer = 0.0f;
 
-    // Player combat survival state (100 HP, 4.5s regen delay, smooth auto-respawn)
+    // Player combat survival state (100 HP + 100 Armor Shield, 4.5s regen delay, BR match reset)
     static constexpr f32 kPlayerMaxHp = 100.0f;
+    static constexpr f32 kPlayerMaxArmor = 100.0f;
     static constexpr f32 kRegenDelaySec = 4.5f;
     f32 m_playerHealth = kPlayerMaxHp;
+    f32 m_playerArmor = 50.0f;
     f32 m_timeSinceLastHit = 10.0f;
     f32 m_playerRespawnTimer = 0.0f;
+    f32 m_victoryResetTimer = 0.0f;
     f32 m_damageVignettePulse = 0.0f;
     f32 m_damageVignetteAngle = 0.0f;
 

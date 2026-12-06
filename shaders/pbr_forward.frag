@@ -235,21 +235,14 @@ void main() {
         float grimeDelta = (macro - 0.5);
 
         // Subtle patchy weathering variation in albedo & roughness across multi-meter spans
-        baseColor.rgb *= (1.0 + grimeDelta * 0.28);
-        roughness = clamp(roughness - grimeDelta * 0.16, 0.08, 0.98);
+        baseColor.rgb *= (1.0 + grimeDelta * 0.20);
+        roughness = clamp(roughness - grimeDelta * 0.14, 0.08, 0.98);
 
-        // Street-level dampness / urban soot darkening near ground & curb contact
+        // Gentle warm limestone & plaster weathering variation on vertical facades
         float verticality = 1.0 - abs(geomN.y);
-        float baseContact = mix(0.62, 1.0, smoothstep(0.0, 1.05, max(inWorldPos.y, 0.0)));
-        ao *= mix(1.0, baseContact, verticality * 0.88);
-
-        // Vertical rain-streak stains on weathered concrete & brick walls
-        float rainStreak = valueNoise2D(vec2((inWorldPos.x + inWorldPos.z) * 1.15, inWorldPos.y * 0.18));
-        float streakMask = verticality * smoothstep(0.56, 0.92, rainStreak) * 0.18;
+        float rainStreak = valueNoise2D(vec2((inWorldPos.x + inWorldPos.z) * 0.95, inWorldPos.y * 0.16));
+        float streakMask = verticality * smoothstep(0.60, 0.94, rainStreak) * 0.10;
         baseColor.rgb *= (1.0 - streakMask);
-
-        float grimeMask = verticality * (1.0 - smoothstep(0.0, 1.35, max(inWorldPos.y, 0.0))) * (0.14 + 0.10 * macroB);
-        baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.60, 0.58, 0.54), grimeMask);
     }
 
     // Procedural tri-planar micro-grain detail normal, roughness breakup & edge wear for weapons/hands
@@ -368,17 +361,17 @@ void main() {
 
     vec3 color = ambient + Lo + emissive;
 
-    // Atmospheric aerial perspective haze (height-layered + warm golden-hour sun Mie scattering, world only)
+    // Mediterranean island aerial perspective haze (keeps distant Lighthouse, Monastery & Fort crisp across 320m)
     if (!isViewmodel) {
         vec3 toFrag = inWorldPos - frame.cameraPos.xyz;
         float dist = length(toFrag);
         vec3 viewDir = toFrag / max(dist, 1e-4);
-        float heightDensity = exp(-max(inWorldPos.y, 0.0) * 0.055);
-        float fogDist = max(dist - 10.0, 0.0);
-        float fogFactor = (1.0 - exp(-fogDist * (0.0072 + 0.0045 * heightDensity)));
+        float heightDensity = exp(-max(inWorldPos.y, 0.0) * 0.045);
+        float fogDist = max(dist - 48.0, 0.0);
+        float fogFactor = (1.0 - exp(-fogDist * (0.0022 + 0.0014 * heightDensity)));
         float sunScatter = pow(max(dot(viewDir, L), 0.0), 6.0);
-        vec3 fogColor = mix(frame.shCoeffs[3].rgb, frame.sunColor.rgb * vec3(0.95, 0.72, 0.48), sunScatter * 0.48);
-        color = mix(color, fogColor, clamp(fogFactor, 0.0, 0.62));
+        vec3 fogColor = mix(frame.shCoeffs[3].rgb, frame.sunColor.rgb * vec3(0.98, 0.82, 0.60), sunScatter * 0.42);
+        color = mix(color, fogColor, clamp(fogFactor, 0.0, 0.42));
     }
 
     // Output linear HDR directly to R16G16B16A16_SFLOAT offscreen buffer (SSAO, Bloom, FXAA & ACES run in resolve)
