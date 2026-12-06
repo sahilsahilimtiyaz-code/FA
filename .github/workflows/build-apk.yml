@@ -134,9 +134,10 @@ jobs:
           cp -f "$FINAL_APK" "$RAW_APK"
           rm -f "$ALIGNED_APK" "${FINAL_APK}.idsig"
 
-          echo "=== 1. ZIP CRC & structure check ==="
+          echo "=== 1. ZIP CRC & header structure check ==="
           unzip -t "$FINAL_APK" >/dev/null
-          echo "unzip -t passed"
+          python3 -m zipfile -t "$FINAL_APK"
+          echo "unzip -t and python3 zipfile -t passed"
 
           echo "=== 2. 16 KB page alignment check ==="
           "$BUILD_TOOLS/zipalign" -c -P 16 4 "$FINAL_APK"
@@ -149,18 +150,21 @@ jobs:
           "$BUILD_TOOLS/aapt2" dump badging "$FINAL_APK" | head -n 40
 
           echo "=== 5. Verify native libs, shaders & assets inside APK ==="
-          unzip -l "$FINAL_APK" | grep -E 'libg68_android\.so|libc\+\+_shared\.so|\.spv|rifle\.glb|\.wav'
+          unzip -l "$FINAL_APK" | grep -E 'libg68_android\.so|libc\+\+_shared\.so|\.spv|rifle\.glb|\.wav|sky\.hdr|concrete_barrier\.glb'
 
           echo "=== 6. Final APK size & SHA-256 ==="
           ls -lh "$FINAL_APK"
           sha256sum "$FINAL_APK"
 
-      - name: Upload Debug APK artifact (uncompressed)
+      - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: g68-debug-apk
           path: android/app/build/outputs/apk/debug/G68-debug.apk
-          compression-level: 0
+          # Must use DEFLATE (>=1), NOT 0: upload-artifact@v4 with compression-level: 0 emits
+          # STORE entries with streaming data descriptors (CRC=0 in local header), which causes
+          # "Corrupt archive (CRC error)" in ZArchiver and strict Android unzippers (Issue #675).
+          compression-level: 6
           if-no-files-found: error
           retention-days: 14
 
@@ -173,8 +177,9 @@ jobs:
           set -euo pipefail
           TAG="latest-debug"
           APK="android/app/build/outputs/apk/debug/G68-debug.apk"
+          SIZE_H="$(ls -lh "$APK" | awk '{print $5}')"
           SHA="$(sha256sum "$APK" | awk '{print $1}')"
-          NOTES="$(printf 'Automated arm64-v8a Debug APK build for commit %s.\n\nDownload **G68-debug.apk** directly from Assets below (no ZIP extraction required).\nSHA-256: `%s`' "${GITHUB_SHA}" "${SHA}")"
+          NOTES="$(printf 'Automated arm64-v8a Debug APK build for commit %s.\n\nDownload **G68-debug.apk** directly from Assets below (no ZIP extraction required).\n- Size: `%s`\n- SHA-256: `%s`' "${GITHUB_SHA}" "${SIZE_H}" "${SHA}")"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "G68 Latest Debug APK" --notes "$NOTES" --prerelease
@@ -186,4 +191,12 @@ jobs:
               --prerelease \
               --target "${GITHUB_SHA}"
           fi
+
+          {
+            echo "### G68 Debug APK Ready"
+            echo "- **Direct APK download (no ZIP needed):** https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/G68-debug.apk"
+            echo "- **Size:** \`${SIZE_H}\`"
+            echo "- **SHA-256:** \`${SHA}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
 
