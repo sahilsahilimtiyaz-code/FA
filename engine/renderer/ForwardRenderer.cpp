@@ -2390,9 +2390,9 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 for (u32 i = 0; i < debCnt && gpuInstCount < kMaxVisibleInstances; ++i) {
                     const DeathDebris& d = debris[i];
                     if (d.kind != kind) continue;
-                    const f32 remain = std::max(0.0f, d.maxLife - d.age);
+                    const f32 remain = std::max(0.0f, d.life);
                     const f32 fadeScale = std::clamp(remain / 0.35f, 0.0f, 1.0f);
-                    const glm::vec3 sc = d.scale * (0.18f + 0.82f * fadeScale);
+                    const glm::vec3 sc(d.scale * (0.18f + 0.82f * fadeScale));
                     glm::mat4 dm = glm::translate(glm::mat4(1.0f), d.pos);
                     dm = glm::rotate(dm, d.rotEuler.y, {0.0f, 1.0f, 0.0f});
                     dm = glm::rotate(dm, d.rotEuler.x, {1.0f, 0.0f, 0.0f});
@@ -2443,8 +2443,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                         vmFx = packInstanceFx(InstanceFxMode::MastercraftGlow, std::clamp(mcGlow * boost, 0.22f, 1.0f));
                     } else if ((combat.blueTracersEnabled || inspectingNow) &&
                                part.partRole != WeaponPartRole::RightHand &&
-                               part.partRole != WeaponPartRole::LeftHand &&
-                               part.partRole != WeaponPartRole::Reticle) {
+                               part.partRole != WeaponPartRole::LeftHand) {
                         vmFx = packInstanceFx(InstanceFxMode::MastercraftGlow,
                                               mcGlow * (inspectingNow ? 0.56f : 0.24f));
                     }
