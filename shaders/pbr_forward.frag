@@ -9,6 +9,7 @@ layout(location = 5) in vec2 inUv1;
 layout(location = 6) flat in uint inFlags; // bit 0 = useLightmap, bit 1 = isViewmodel
 layout(location = 7) in vec3 inObjPos;
 layout(location = 8) in vec3 inObjNormal;
+layout(location = 9) flat in uint inFxPacked;
 
 layout(std140, set = 0, binding = 0) uniform FrameUBO {
     mat4 viewProj;
@@ -360,6 +361,58 @@ void main() {
     vec3 emissive = emissiveTex * material.emissiveFactor.rgb * material.mrEmissive.z;
 
     vec3 color = ambient + Lo + emissive;
+
+    // Per-instance cosmetic & Blue Tracer Death FX shader overlays (Cryo, 16-Bit Digital, Lightning, Mastercraft)
+    uint fxMode = inFxPacked & 0xFFu;
+    float fxAmt = float((inFxPacked >> 8u) & 0xFFu) / 255.0;
+    if (fxMode != 0u && fxAmt > 0.005) {
+        float tNow = frame.cameraPos.w;
+        float fresnelFx = pow(clamp(1.0 - NdotV, 0.0, 1.0), 2.4);
+
+        if (fxMode == 1u) {
+            // Cryo Dismemberment freeze: crystalline glacial ice coating + icy Fresnel rim + specular sparkle
+            float facetA = valueNoise2D(inWorldPos.xz * 14.0 + vec2(inWorldPos.y * 11.0, -inWorldPos.y * 7.5));
+            float facetB = valueNoise2D(inWorldPos.xy * 28.0 - vec2(inWorldPos.z * 19.0, tNow * 0.4));
+            float frostCrystal = smoothstep(0.32, 0.88, facetA * 0.65 + facetB * 0.35);
+            vec3 iceTint = mix(vec3(0.30, 0.78, 1.0), vec3(0.84, 0.98, 1.0), frostCrystal);
+            vec3 iceBase = mix(color, iceTint * (0.45 + 0.55 * NdotL) + envSpec * 1.4, fxAmt * 0.78);
+            vec3 iceGlow = vec3(0.16, 0.78, 1.0) * (0.55 + 1.95 * fresnelFx + 0.85 * frostCrystal) * fxAmt;
+            color = iceBase + iceGlow;
+        } else if (fxMode == 2u) {
+            // Digital / 16-Bit Death Effect: quantized 3D voxel grid, scrolling cyan scanlines & cyberpunk glitch
+            vec3 voxCell = floor(inWorldPos * 16.0);
+            float cellHash = hash21(voxCell.xz + vec2(voxCell.y * 13.7, floor(tNow * 18.0) * 0.37));
+            float scanline = 0.5 + 0.5 * sin(inWorldPos.y * 48.0 - tNow * 32.0);
+            vec3 cellFrac = fract(inWorldPos * 16.0);
+            float edgeGrid = step(0.86, max(max(cellFrac.x, cellFrac.y), cellFrac.z));
+            float glitchBand = smoothstep(0.62, 0.96, cellHash) * (0.55 + 0.45 * scanline);
+            vec3 cyberBlue = mix(vec3(0.05, 0.48, 1.0), vec3(0.36, 0.96, 1.0), scanline);
+            color = mix(color * (0.28 + 0.55 * scanline), cyberBlue * (1.2 + 1.4 * glitchBand), fxAmt * 0.82);
+            color += vec3(0.18, 0.86, 1.0) * (edgeGrid * 1.45 + fresnelFx * 1.65 + glitchBand * 1.35) * fxAmt;
+        } else if (fxMode == 3u) {
+            // Lightning / Plasma Death Effect: animated high-voltage cyan electric veins & corona surge
+            float arcA = valueNoise2D(vec2(inWorldPos.y * 18.0 - tNow * 24.0, (inWorldPos.x + inWorldPos.z) * 14.0));
+            float arcB = valueNoise2D(vec2(inWorldPos.x * 26.0 + tNow * 31.0, inWorldPos.z * 26.0 - inWorldPos.y * 16.0));
+            float vein = pow(clamp(1.0 - abs(arcA - 0.5) * 4.5, 0.0, 1.0), 2.5) +
+                         pow(clamp(1.0 - abs(arcB - 0.5) * 4.2, 0.0, 1.0), 2.5);
+            float strobe = 0.65 + 0.35 * sin(tNow * 58.0 + inWorldPos.y * 12.0);
+            color = mix(color, color * vec3(0.38, 0.72, 1.15), fxAmt * 0.55);
+            color += vec3(0.28, 0.86, 1.0) * (fresnelFx * 2.1 + vein * 2.4 * strobe) * fxAmt;
+            color += vec3(0.85, 0.97, 1.0) * (vein * vein * 1.8 * strobe) * fxAmt;
+        } else if (fxMode == 4u) {
+            // Mastercraft "Ice Drake" weapon cryo veins & cold plasma rim glow
+            float veinWave = valueNoise2D(vec2(inObjPos.z * 16.0 - tNow * 2.6, (inObjPos.x + inObjPos.y) * 18.0));
+            float veinRidge = smoothstep(0.64, 0.92, veinWave);
+            float pulse = 0.78 + 0.22 * sin(tNow * 5.2 - inObjPos.z * 10.0);
+            vec3 drakeCyan = mix(vec3(0.10, 0.66, 1.0), vec3(0.62, 0.95, 1.0), veinRidge);
+            color += drakeCyan * (fresnelFx * 0.95 + veinRidge * 0.85) * pulse * fxAmt;
+        } else if (fxMode == 5u) {
+            // Blue Tracer bullet impact shimmer flash on living enemies
+            float sparkNoise = valueNoise2D(inWorldPos.xy * 22.0 + vec2(tNow * 19.0, inWorldPos.z * 15.0));
+            vec3 hitBlue = mix(vec3(0.14, 0.72, 1.0), vec3(0.80, 0.97, 1.0), sparkNoise);
+            color += hitBlue * (0.42 + 1.55 * fresnelFx + 0.55 * sparkNoise) * fxAmt;
+        }
+    }
 
     // Mediterranean island aerial perspective haze (keeps distant Lighthouse, Monastery & Fort crisp across 320m)
     if (!isViewmodel) {

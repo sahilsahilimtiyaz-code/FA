@@ -244,6 +244,7 @@ void ForwardRenderer::unloadWorldScene() {
         slotParts.clear();
     }
     m_hasShellMesh = false;
+    m_hasDebrisMeshes = false;
 }
 
 bool ForwardRenderer::uploadWorldScene(const LoadedSceneData& sceneData, const MapManifest& manifest) {
@@ -259,6 +260,11 @@ bool ForwardRenderer::uploadWorldScene(const LoadedSceneData& sceneData, const M
     m_shellSubmeshIndex = sceneData.shellSubmeshIndex;
     m_shellMaterialIndex = sceneData.shellMaterialIndex;
     m_hasShellMesh = sceneData.hasShellMesh;
+    m_iceShardSubmeshIndex = sceneData.iceShardSubmeshIndex;
+    m_iceShardMaterialIndex = sceneData.iceShardMaterialIndex;
+    m_voxelSubmeshIndex = sceneData.voxelSubmeshIndex;
+    m_voxelMaterialIndex = sceneData.voxelMaterialIndex;
+    m_hasDebrisMeshes = sceneData.hasDebrisMeshes;
 
     // Sort world instances once at map load by (materialIndex, submeshIndex) to maximize GPU instancing merges
     std::sort(m_worldInstances.begin(), m_worldInstances.end(),
@@ -2258,7 +2264,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                       m_visibleWorldIndices.data() + m_visibleWorldIndices.size());
         }
 
-        auto appendMainBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx, bool useLm) noexcept {
+        auto appendMainBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx, bool useLm, u32 fxPacked = 0u) noexcept {
             if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
                 return;
             }
@@ -2267,7 +2273,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
             gpuInstances[slotIdx].materialAndFlags[1] = useLm ? 1u : 0u;
             gpuInstances[slotIdx].materialAndFlags[2] = 0;
-            gpuInstances[slotIdx].materialAndFlags[3] = 0;
+            gpuInstances[slotIdx].materialAndFlags[3] = fxPacked;
 
             const MeshSubmesh& sub = m_submeshes[subIdx];
             if (!m_drawBatches.empty() &&
@@ -2323,7 +2329,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         for (u32 p = 0; p < botPartCount; ++p) {
             const BotRenderPart& bp = botParts[p];
             if (aabbInFrustum(bp.worldBounds, frustum)) {
-                appendMainBatch(bp.model, bp.submeshIndex, bp.materialIndex, false);
+                appendMainBatch(bp.model, bp.submeshIndex, bp.materialIndex, false, bp.fxPacked);
             }
         }
 
@@ -2370,24 +2376,85 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             }
         }
 
+        // 4B. Instanced 3D Blue Death Effect debris (Cryo Ice Shards & 16-Bit Digital Voxels)
+        if (combat.screen == AppScreen::Playing && m_hasDebrisMeshes && physics.deathDebrisCount() > 0 && gpuInstCount < kMaxVisibleInstances) {
+            const u32 debCnt = physics.deathDebrisCount();
+            const DeathDebris* debris = physics.deathDebris();
+            auto emitDebrisKind = [&](DeathDebrisKind kind, u32 subIdx, u32 matIdx, u32 fxPacked) noexcept {
+                if (subIdx >= m_submeshes.size() || gpuInstCount >= kMaxVisibleInstances) {
+                    return;
+                }
+                const MeshSubmesh& sub = m_submeshes[subIdx];
+                const u32 batchStart = gpuInstCount;
+                u32 count = 0;
+                for (u32 i = 0; i < debCnt && gpuInstCount < kMaxVisibleInstances; ++i) {
+                    const DeathDebris& d = debris[i];
+                    if (d.kind != kind) continue;
+                    const f32 remain = std::max(0.0f, d.maxLife - d.age);
+                    const f32 fadeScale = std::clamp(remain / 0.35f, 0.0f, 1.0f);
+                    const glm::vec3 sc = d.scale * (0.18f + 0.82f * fadeScale);
+                    glm::mat4 dm = glm::translate(glm::mat4(1.0f), d.pos);
+                    dm = glm::rotate(dm, d.rotEuler.y, {0.0f, 1.0f, 0.0f});
+                    dm = glm::rotate(dm, d.rotEuler.x, {1.0f, 0.0f, 0.0f});
+                    dm = glm::rotate(dm, d.rotEuler.z, {0.0f, 0.0f, 1.0f});
+                    dm = glm::scale(dm, sc);
+
+                    const u32 slotIdx = gpuInstCount++;
+                    std::memcpy(gpuInstances[slotIdx].model, &dm[0][0], sizeof(f32) * 16);
+                    gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
+                    gpuInstances[slotIdx].materialAndFlags[1] = 0;
+                    gpuInstances[slotIdx].materialAndFlags[2] = 0;
+                    gpuInstances[slotIdx].materialAndFlags[3] = fxPacked;
+                    ++count;
+                }
+                if (count > 0) {
+                    m_drawBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, batchStart, count});
+                }
+            };
+            emitDebrisKind(DeathDebrisKind::IceShard, m_iceShardSubmeshIndex, m_iceShardMaterialIndex,
+                           packInstanceFx(InstanceFxMode::CryoFreeze, 0.78f));
+            emitDebrisKind(DeathDebrisKind::DigitalVoxel, m_voxelSubmeshIndex, m_voxelMaterialIndex,
+                           packInstanceFx(InstanceFxMode::DigitalGlitch, 0.88f));
+        }
+
         // 5. Dedicated 1P weapon viewmodel batches for active weapon slot (Playing state only)
         if (combat.screen == AppScreen::Playing) {
             const u32 activeSlot = std::min(viewmodel.activeSlot(), LoadedSceneData::kMaxWeaponSlots - 1u);
             const auto& activeParts = m_weaponSlotParts[activeSlot];
             if (!activeParts.empty()) {
                 const glm::mat4 weaponRoot = viewmodel.weaponRootMatrix(fps);
+                const f32 mcGlow = viewmodel.mastercraftGlowIntensity();
+                const bool inspectingNow = viewmodel.isInspecting();
                 for (const SceneInstance& part : activeParts) {
                     if (gpuInstCount >= kMaxVisibleInstances) {
                         break;
                     }
                     const MeshSubmesh& sub = m_submeshes[part.submeshIndex];
                     const glm::mat4 model = weaponRoot * viewmodel.partLocalTransform(part.partRole) * part.model;
+                    u32 vmFx = 0u;
+                    const bool isMastercraftPart =
+                        part.partRole == WeaponPartRole::MastercraftWingLeft ||
+                        part.partRole == WeaponPartRole::MastercraftWingRight ||
+                        part.partRole == WeaponPartRole::MastercraftSpine ||
+                        part.partRole == WeaponPartRole::MastercraftCore ||
+                        part.partRole == WeaponPartRole::MastercraftJaw;
+                    if (isMastercraftPart) {
+                        const f32 boost = (part.partRole == WeaponPartRole::MastercraftCore) ? 1.0f : 0.88f;
+                        vmFx = packInstanceFx(InstanceFxMode::MastercraftGlow, std::clamp(mcGlow * boost, 0.22f, 1.0f));
+                    } else if ((combat.blueTracersEnabled || inspectingNow) &&
+                               part.partRole != WeaponPartRole::RightHand &&
+                               part.partRole != WeaponPartRole::LeftHand &&
+                               part.partRole != WeaponPartRole::Reticle) {
+                        vmFx = packInstanceFx(InstanceFxMode::MastercraftGlow,
+                                              mcGlow * (inspectingNow ? 0.56f : 0.24f));
+                    }
+
                     const u32 slotIdx = gpuInstCount++;
                     std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
                     gpuInstances[slotIdx].materialAndFlags[0] = part.materialIndex;
                     gpuInstances[slotIdx].materialAndFlags[1] = 0;
                     gpuInstances[slotIdx].materialAndFlags[2] = 1; // isViewmodel
-                    gpuInstances[slotIdx].materialAndFlags[3] = 0;
+                    gpuInstances[slotIdx].materialAndFlags[3] = vmFx;
                     m_viewmodelBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, part.materialIndex, slotIdx, 1});
                 }
             }
@@ -2443,11 +2510,34 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     ubo.muzzleLightPosRadius[0] = muzzlePos.x;
     ubo.muzzleLightPosRadius[1] = muzzlePos.y;
     ubo.muzzleLightPosRadius[2] = muzzlePos.z;
-    ubo.muzzleLightPosRadius[3] = 7.5f;
-    ubo.muzzleLightColorInt[0] = 1.0f;
-    ubo.muzzleLightColorInt[1] = 0.70f;
-    ubo.muzzleLightColorInt[2] = 0.30f;
-    ubo.muzzleLightColorInt[3] = flash * 12.0f;
+    if (flash > 0.02f) {
+        if (combat.blueTracersEnabled) {
+            ubo.muzzleLightPosRadius[3] = 8.4f;
+            ubo.muzzleLightColorInt[0] = 0.14f;
+            ubo.muzzleLightColorInt[1] = 0.74f;
+            ubo.muzzleLightColorInt[2] = 1.00f;
+            ubo.muzzleLightColorInt[3] = flash * 13.5f;
+        } else {
+            ubo.muzzleLightPosRadius[3] = 7.5f;
+            ubo.muzzleLightColorInt[0] = 1.0f;
+            ubo.muzzleLightColorInt[1] = 0.70f;
+            ubo.muzzleLightColorInt[2] = 0.30f;
+            ubo.muzzleLightColorInt[3] = flash * 12.0f;
+        }
+    } else if (combat.screen == AppScreen::Playing && viewmodel.isInspecting()) {
+        // Cryo Mastercraft Ice Drake ambient glow illuminating gloves and nearby surfaces during inspect
+        ubo.muzzleLightPosRadius[3] = 3.5f;
+        ubo.muzzleLightColorInt[0] = 0.16f;
+        ubo.muzzleLightColorInt[1] = 0.76f;
+        ubo.muzzleLightColorInt[2] = 1.00f;
+        ubo.muzzleLightColorInt[3] = viewmodel.mastercraftGlowIntensity() * 2.5f;
+    } else {
+        ubo.muzzleLightPosRadius[3] = 7.5f;
+        ubo.muzzleLightColorInt[0] = 0.0f;
+        ubo.muzzleLightColorInt[1] = 0.0f;
+        ubo.muzzleLightColorInt[2] = 0.0f;
+        ubo.muzzleLightColorInt[3] = 0.0f;
+    }
     std::memcpy(frame.frameUboMapped, &ubo, sizeof(ubo));
 
     const HitConfirmEvent& hc = bots.hitConfirm();
@@ -2503,9 +2593,17 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.hitMarkerAlpha = (hc.active && hc.duration > 1e-4f) ? std::clamp(hc.timer / hc.duration, 0.0f, 1.0f) : 0.0f;
     snap.hitMarkerCritical = hc.active && (hc.zone == HitZone::Head || hc.lethal);
     snap.hitMarkerLethal = hc.active && hc.lethal;
+    snap.hitMarkerBlue = hc.active && hc.blueTracer;
     snap.killFeed = bots.killFeed();
     snap.killFeedCount = bots.killFeedCapacity();
     snap.timeSec = timeSec;
+    snap.blueTracersEnabled = combat.blueTracersEnabled;
+    snap.deathEffect = combat.deathEffect;
+    snap.inspecting = viewmodel.isInspecting();
+    snap.inspectProgress = viewmodel.inspectProgress();
+    snap.inspectFlash = combat.inspectFlash;
+    snap.cosmeticToastText = combat.cosmeticToastText;
+    snap.cosmeticToastAlpha = combat.cosmeticToastAlpha;
     snap.settingsOpen = combat.settingsOpen;
     snap.qualityProfile = m_quality;
     snap.settingsFlashRow = combat.settingsFlashRow;

@@ -8,7 +8,7 @@ layout(location = 4) in vec2 inUv1;
 
 struct InstanceData {
     mat4 model;
-    uvec4 materialAndFlags; // x = materialIndex, y = useLightmap (0/1), z = isViewmodel (0/1)
+    uvec4 materialAndFlags; // x = materialIndex, y = useLightmap (0/1), z = isViewmodel (0/1), w = fxPacked (mode | (amt << 8))
 };
 
 layout(std140, set = 0, binding = 0) uniform FrameUBO {
@@ -39,6 +39,7 @@ layout(location = 5) out vec2 outUv1;
 layout(location = 6) flat out uint outFlags; // bit 0 = useLightmap, bit 1 = isViewmodel
 layout(location = 7) out vec3 outObjPos;
 layout(location = 8) out vec3 outObjNormal;
+layout(location = 9) flat out uint outFxPacked;
 
 void main() {
     InstanceData inst = instanceBuf.instances[gl_InstanceIndex];
@@ -71,6 +72,7 @@ void main() {
     uint isVm = (inst.materialAndFlags.z != 0u) ? 2u : 0u;
     uint useLm = (inst.materialAndFlags.y != 0u) ? 1u : 0u;
     outFlags = useLm | isVm;
+    outFxPacked = inst.materialAndFlags.w;
 
     mat4 activeViewProj = (inst.materialAndFlags.z != 0u) ? frame.viewmodelViewProj : frame.viewProj;
     gl_Position = frame.preTransform * (activeViewProj * worldPos);

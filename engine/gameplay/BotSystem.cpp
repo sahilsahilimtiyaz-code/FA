@@ -47,6 +47,7 @@ AABB approxBoxBounds(const glm::mat4& m, f32 radius) noexcept {
 BotSystem::BotSystem() {
     m_renderParts.init(kMaxRenderParts);
     m_shotEvents.init(kMaxShotEvents);
+    m_deathFxEvents.init(kMaxDeathFxEvents);
 }
 
 f32 BotSystem::nextRand01() noexcept {
@@ -136,6 +137,11 @@ void BotSystem::spawnBotAt(BotEntity& bot, glm::vec3 spawnPos, u32 wpIdx) noexce
     bot.deathBlend = 0.0f;
     bot.flinchTimer = 0.0f;
     bot.aimBlend = 0.0f;
+    bot.blueHitFlashTimer = 0.0f;
+    bot.deathEffect = DeathEffectType::Standard;
+    bot.deathFxTimer = 0.0f;
+    bot.lightningArcCooldown = 0.0f;
+    bot.deathShattered = false;
     bot.reactionTimer = 0.0f;
     bot.burstCooldown = 0.35f + nextRand01() * 0.4f;
     bot.shotInterval = 0.0f;
@@ -151,7 +157,8 @@ void BotSystem::spawnBotAt(BotEntity& bot, glm::vec3 spawnPos, u32 wpIdx) noexce
     bot.coverIdx = -1;
 }
 
-void BotSystem::pushKillFeed(const char* killer, const char* victim, const char* weapon, bool headshot) noexcept {
+void BotSystem::pushKillFeed(const char* killer, const char* victim, const char* weapon,
+                             bool headshot, DeathEffectType deathEffect) noexcept {
     // Shift older entries down (zero allocations)
     for (size_t i = kMaxKillFeed - 1; i > 0; --i) {
         m_killFeed[i] = m_killFeed[i - 1];
@@ -162,11 +169,12 @@ void BotSystem::pushKillFeed(const char* killer, const char* victim, const char*
     copyLabel(e.victim, sizeof(e.victim), victim);
     copyLabel(e.weapon, sizeof(e.weapon), weapon);
     e.headshot = headshot;
+    e.deathEffect = deathEffect;
     e.ageSec = 0.0f;
 }
 
 void BotSystem::notifyPlayerEliminated(const char* killerName) noexcept {
-    pushKillFeed(killerName ? killerName : "HOSTILE", "YOU", "RIFLE", false);
+    pushKillFeed(killerName ? killerName : "HOSTILE", "YOU", "RIFLE", false, DeathEffectType::Standard);
 }
 
 ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
@@ -174,7 +182,9 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
                                                 f32 hitDistance,
                                                 const WeaponSpec& weapon,
                                                 const char* weaponName,
-                                                glm::vec3 playerPos) noexcept {
+                                                glm::vec3 playerPos,
+                                                DeathEffectType activeDeathEffect,
+                                                bool blueTracers) noexcept {
     ShotImpactOutcome out{};
     if (botId < 0 || botId >= static_cast<i32>(kMaxBots)) {
         return out;
@@ -199,6 +209,9 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
     const f32 dmg = baseDmg * falloff;
     bot.hp -= dmg;
     bot.flinchTimer = 0.14f;
+    if (blueTracers) {
+        bot.blueHitFlashTimer = 0.24f;
+    }
     bot.lastKnownPlayerPos = playerPos;
     bot.losMemoryTimer = 4.0f;
 
@@ -212,9 +225,16 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
         bot.respawnTimer = 6.0f;
         bot.burstRemaining = 0;
         bot.vel = glm::vec3(0.0f);
+        bot.deathEffect = activeDeathEffect;
+        bot.deathFxTimer = 0.0f;
+        bot.lightningArcCooldown = 0.0f;
+        bot.deathShattered = false;
         out.lethal = true;
         ++m_playerKills;
-        pushKillFeed("YOU", bot.name, weaponName ? weaponName : "M4A1", out.headshot);
+        pushKillFeed("YOU", bot.name, weaponName ? weaponName : "M4A1", out.headshot, activeDeathEffect);
+        if (activeDeathEffect != DeathEffectType::Standard && m_deathFxEvents.size() < kMaxDeathFxEvents) {
+            m_deathFxEvents.push_back({activeDeathEffect, bot.pos + glm::vec3(0.0f, 1.05f, 0.0f), false});
+        }
     } else {
         // Alert patrol bots immediately when hit, or seek cover when wounded
         if (bot.hp < 45.0f && m_coverCount > 0) {
@@ -230,6 +250,7 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
     m_hitConfirm.active = true;
     m_hitConfirm.zone = zone;
     m_hitConfirm.lethal = out.lethal;
+    m_hitConfirm.blueTracer = blueTracers;
     m_hitConfirm.duration = (out.headshot || out.lethal) ? 0.22f : 0.14f;
     m_hitConfirm.timer = m_hitConfirm.duration;
     return out;
@@ -327,17 +348,46 @@ void BotSystem::tickBotAi20Hz(BotEntity& bot,
 
 void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& physics) noexcept {
     const bool alive = (bot.state != BotState::Eliminated);
+    const bool specialDeath = (!alive && bot.deathEffect != DeathEffectType::Standard);
     const f32 crouchOffset = bot.crouchBlend * 0.42f;
     const f32 speed = std::hypot(bot.vel.x, bot.vel.z);
     const f32 strideAmp = alive ? std::clamp(speed / 3.4f, 0.0f, 1.0f) : 0.0f;
     const f32 legSwing = std::sin(bot.walkPhase) * 0.48f * strideAmp;
     const f32 armSwing = std::sin(bot.walkPhase + kPi) * 0.28f * strideAmp * (1.0f - bot.aimBlend);
-    const f32 deathPitch = bot.deathBlend * 1.48f; // Collapses backward ~85 deg
+    // Cryo/Digital/Lightning freeze or convulse upright before shattering instead of falling backward
+    const f32 deathPitch = specialDeath ? 0.0f : (bot.deathBlend * 1.48f);
     const f32 flinchPitch = (bot.flinchTimer > 0.0f) ? (-bot.flinchTimer * 1.2f) : 0.0f;
 
+    glm::vec3 fxJitter(0.0f);
+    f32 fxScale = 1.0f;
+    u32 fxPacked = 0u;
+    if (specialDeath) {
+        const f32 delay = std::max(deathEffectShatterDelaySec(bot.deathEffect), 0.05f);
+        const f32 prog = std::clamp(bot.deathFxTimer / delay, 0.0f, 1.0f);
+        fxPacked = packInstanceFx(deathEffectShaderMode(bot.deathEffect), std::clamp(0.42f + prog * 0.58f, 0.0f, 1.0f));
+        if (bot.deathEffect == DeathEffectType::Digital) {
+            const f32 stepPhase = std::floor(bot.deathFxTimer * 36.0f);
+            fxJitter.x = std::sin(stepPhase * 12.7f) * 0.06f * (0.4f + prog);
+            fxJitter.z = std::cos(stepPhase * 19.3f) * 0.06f * (0.4f + prog);
+            fxScale = 1.0f - prog * 0.14f;
+        } else if (bot.deathEffect == DeathEffectType::Lightning) {
+            fxJitter.x = std::sin(bot.deathFxTimer * 85.0f) * 0.032f;
+            fxJitter.y = std::abs(std::sin(bot.deathFxTimer * 48.0f)) * 0.035f;
+            fxJitter.z = std::cos(bot.deathFxTimer * 74.0f) * 0.032f;
+        } else if (bot.deathEffect == DeathEffectType::Cryo) {
+            // Slight crystalline ice shell expansion just before shattering
+            fxScale = 1.0f + prog * 0.045f;
+        }
+    } else if (bot.blueHitFlashTimer > 0.0f) {
+        fxPacked = packInstanceFx(InstanceFxMode::CryoHitFlash, std::clamp(bot.blueHitFlashTimer / 0.24f, 0.0f, 1.0f));
+    }
+
     // Root transform at feet (yaw rotates local -Z forward)
-    glm::mat4 root = glm::translate(glm::mat4(1.0f), bot.pos);
+    glm::mat4 root = glm::translate(glm::mat4(1.0f), bot.pos + fxJitter);
     root = glm::rotate(root, bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+    if (std::abs(fxScale - 1.0f) > 1e-4f) {
+        root = glm::scale(root, glm::vec3(fxScale));
+    }
     if (deathPitch > 0.001f) {
         // Pivot fall slightly above heels so corpse rests cleanly on floor
         root = glm::translate(root, glm::vec3(0.0f, 0.14f * bot.deathBlend, 0.0f));
@@ -387,7 +437,7 @@ void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& ph
     }
 
     auto emitPart = [&](const glm::mat4& partMat, u32 sub, u32 mat, f32 rad) noexcept {
-        m_renderParts.push_back({partMat, sub, mat, approxBoxBounds(partMat, rad)});
+        m_renderParts.push_back({partMat, sub, mat, approxBoxBounds(partMat, rad), fxPacked});
     };
 
     const f32 pelvisY = 0.80f - crouchOffset * 0.65f;
@@ -455,6 +505,7 @@ void BotSystem::update(f32 dt,
     dt = std::clamp(dt, 0.0001f, 0.05f);
     m_renderParts.clear();
     m_shotEvents.clear();
+    m_deathFxEvents.clear();
 
     // Update HitConfirm decay
     if (m_hitConfirm.active) {
@@ -481,18 +532,60 @@ void BotSystem::update(f32 dt,
         if (!bot.enabled) continue;
 
         bot.flinchTimer = std::max(0.0f, bot.flinchTimer - dt);
+        bot.blueHitFlashTimer = std::max(0.0f, bot.blueHitFlashTimer - dt);
         bot.losMemoryTimer = std::max(0.0f, bot.losMemoryTimer - dt);
 
         if (bot.state == BotState::Eliminated) {
-            bot.deathBlend = std::min(1.0f, bot.deathBlend + dt * 2.6f);
             bot.respawnTimer = std::max(0.0f, bot.respawnTimer - dt);
             physics.syncBotCapsule(i, bot.pos, false);
 
-            // Battle Royale: eliminated combatants stay out until match reset; keep body visible 2.5s
-            if (bot.respawnTimer > 3.5f) {
-                emitBotVisualsAndHitboxes(bot, physics);
+            if (bot.deathEffect != DeathEffectType::Standard) {
+                bot.deathFxTimer += dt;
+                const glm::vec3 botCenter = bot.pos + glm::vec3(0.0f, 1.02f, 0.0f);
+                const f32 shatterDelay = deathEffectShatterDelaySec(bot.deathEffect);
+
+                if (!bot.deathShattered) {
+                    if (bot.deathEffect == DeathEffectType::Lightning) {
+                        bot.lightningArcCooldown -= dt;
+                        if (bot.lightningArcCooldown <= 0.0f) {
+                            bot.lightningArcCooldown = 0.075f;
+                            physics.spawnLightningArcBurst(botCenter, 0.92f, 4u);
+                        }
+                    } else if (bot.deathEffect == DeathEffectType::Cryo) {
+                        bot.lightningArcCooldown -= dt;
+                        if (bot.lightningArcCooldown <= 0.0f) {
+                            bot.lightningArcCooldown = 0.09f;
+                            physics.spawnGunSmoke(botCenter, {0.0f, 0.35f, 0.0f}, 0.16f, {0.52f, 0.90f, 1.0f}, 0.36f);
+                        }
+                    }
+
+                    if (bot.deathFxTimer >= shatterDelay) {
+                        bot.deathShattered = true;
+                        if (bot.deathEffect == DeathEffectType::Cryo) {
+                            physics.spawnCryoShatterEffect(botCenter, bot.pos.y);
+                        } else if (bot.deathEffect == DeathEffectType::Digital) {
+                            physics.spawnDigitalDissolveEffect(botCenter, bot.pos.y);
+                        } else if (bot.deathEffect == DeathEffectType::Lightning) {
+                            physics.spawnPlasmaVaporizeEffect(botCenter, bot.pos.y);
+                        }
+                        if (m_deathFxEvents.size() < kMaxDeathFxEvents) {
+                            m_deathFxEvents.push_back({bot.deathEffect, botCenter, true});
+                        }
+                        physics.setBotHitVolume(i, BotHitVolume{});
+                    } else {
+                        emitBotVisualsAndHitboxes(bot, physics);
+                    }
+                } else {
+                    physics.setBotHitVolume(i, BotHitVolume{});
+                }
             } else {
-                physics.setBotHitVolume(i, BotHitVolume{});
+                bot.deathBlend = std::min(1.0f, bot.deathBlend + dt * 2.6f);
+                // Battle Royale: eliminated combatants stay out until match reset; keep body visible 2.5s
+                if (bot.respawnTimer > 3.5f) {
+                    emitBotVisualsAndHitboxes(bot, physics);
+                } else {
+                    physics.setBotHitVolume(i, BotHitVolume{});
+                }
             }
             continue;
         }

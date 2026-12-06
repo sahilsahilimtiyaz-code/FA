@@ -9,6 +9,7 @@
 #include "engine/gameplay/WeaponViewmodel.hpp"
 #include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
+#include "engine/gameplay/CosmeticFx.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/renderer/QualityProfile.hpp"
@@ -71,6 +72,11 @@ struct CombatRenderState {
     f32 reloadFlash = 0.0f;
     f32 swapFlash = 0.0f;
     f32 qualityFlash = 0.0f;
+    f32 inspectFlash = 0.0f;
+    bool blueTracersEnabled = true;
+    DeathEffectType deathEffect = DeathEffectType::Cryo;
+    const char* cosmeticToastText = nullptr;
+    f32 cosmeticToastAlpha = 0.0f;
     bool telemetryExpanded = false;
     bool settingsOpen = false;
     i32 settingsFlashRow = -1;
@@ -171,6 +177,11 @@ private:
     u32 m_shellSubmeshIndex = 0;
     u32 m_shellMaterialIndex = 0;
     bool m_hasShellMesh = false;
+    u32 m_iceShardSubmeshIndex = 0;
+    u32 m_iceShardMaterialIndex = 0;
+    u32 m_voxelSubmeshIndex = 0;
+    u32 m_voxelMaterialIndex = 0;
+    bool m_hasDebrisMeshes = false;
 
     std::vector<GpuTexture> m_textures;
     GpuTexture m_fontTexture;

@@ -6,6 +6,7 @@
 #include "engine/assets/MapLoader.hpp"
 #include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
+#include "engine/gameplay/CosmeticFx.hpp"
 #include "engine/renderer/QualityProfile.hpp"
 #include <glm/glm.hpp>
 #include <vector>
@@ -49,10 +50,11 @@ struct HudLayout {
     HudRect slideBtn{};
     HudRect reloadBtn{};
     HudRect swapBtn{};
+    HudRect inspectBtn{};
     HudRect qualityBtn{};
 
-    // Interactive Graphics Settings modal layout (shared between HUD render & touch/mouse hit-test)
-    static constexpr u32 kSettingsRowCount = 8;
+    // Interactive Graphics & Combat FX Settings modal layout (shared between HUD render & touch/mouse hit-test)
+    static constexpr u32 kSettingsRowCount = 10;
     HudRect settingsModal{};
     HudRect settingsCloseBtn{};
     HudRect settingsRows[kSettingsRowCount]{};
@@ -60,6 +62,7 @@ struct HudLayout {
 
     // Frontend Lobby & Select Map hitboxes (shared between render & touch/mouse hit-test)
     HudRect lobbyWeaponBtn{};
+    HudRect lobbyDeathFxBtn{};
     HudRect lobbySelectMapBtn{};
     HudRect lobbyStartBtn{};
     HudRect mapCards[kGameMapCount]{};
@@ -118,11 +121,21 @@ struct TelemetrySnapshot {
     u32 aliveBots = 0;
     u32 totalBots = 0;
     f32 hitMarkerAlpha = 0.0f;
-    bool hitMarkerCritical = false; // Headshot or lethal kill -> crimson double-tick
+    bool hitMarkerCritical = false; // Headshot or lethal kill -> double-tick
     bool hitMarkerLethal = false;
+    bool hitMarkerBlue = false;     // Blue Tracer Pack active -> electric cyan hitmarker
     const KillFeedEntry* killFeed = nullptr;
     u32 killFeedCount = 0;
     f32 timeSec = 0.0f;
+
+    // Blue Tracer Pack & Mastercraft "Ice Drake" Inspection HUD state
+    bool blueTracersEnabled = true;
+    DeathEffectType deathEffect = DeathEffectType::Cryo;
+    bool inspecting = false;
+    f32 inspectProgress = 0.0f;
+    f32 inspectFlash = 0.0f;
+    const char* cosmeticToastText = nullptr;
+    f32 cosmeticToastAlpha = 0.0f;
 
     // Interactive Graphics Settings modal state
     bool settingsOpen = false;
