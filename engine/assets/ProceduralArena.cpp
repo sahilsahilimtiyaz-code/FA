@@ -260,8 +260,6 @@ void ProceduralArena::buildEnvironment(bool buildFallbackMap,
     constexpr u32 floorMR = 8;
     constexpr u32 crateAlbedo = 9;
     constexpr u32 crateMR = 10;
-    constexpr u32 gunAlbedo = 11;
-    constexpr u32 gunMR = 12;
 
     auto makeMat = [&](glm::vec4 color, f32 metal, f32 rough, f32 emissiveStr, glm::vec3 emissiveCol,
                        u32 albedo, u32 normal, u32 mr, i32 lm,

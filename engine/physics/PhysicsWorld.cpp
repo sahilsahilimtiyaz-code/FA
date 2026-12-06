@@ -99,12 +99,6 @@ public:
     }
 };
 
-class SurfacePhysicsMaterial final : public JPH::PhysicsMaterial {
-public:
-    explicit SurfacePhysicsMaterial(SurfaceMaterial s) : surface(s) {}
-    SurfaceMaterial surface;
-};
-
 f32 nextRandFloat(u32& state) noexcept {
     state = state * 1664525u + 1013904223u;
     return static_cast<f32>((state >> 8) & 0x00FFFFFFu) / static_cast<f32>(0x01000000u);
@@ -281,9 +275,10 @@ bool PhysicsWorld::init(const std::vector<CollisionTriangle>& mapTriangles, glm:
                                 m_impl->objVsObjFilter);
     m_impl->physicsSystem->SetGravity(JPH::Vec3(0.0f, -18.0f, 0.0f));
 
-    // Create 4 tagged per-surface physics materials (Concrete, Metal, Wood, Dirt)
+    // Create 4 distinct per-surface physics material instances (Concrete, Metal, Wood, Dirt)
+    // Identified by pointer equality so we never require Jolt RTTI (CPP_RTTI_ENABLED=OFF)
     for (u32 i = 0; i < static_cast<u32>(SurfaceMaterial::Count); ++i) {
-        m_impl->surfaceMaterials[i] = new SurfacePhysicsMaterial(static_cast<SurfaceMaterial>(i));
+        m_impl->surfaceMaterials[i] = new JPH::PhysicsMaterial();
     }
 
     JPH::BodyInterface& bodyInterface = m_impl->physicsSystem->GetBodyInterface();
