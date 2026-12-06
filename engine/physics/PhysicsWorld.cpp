@@ -5,6 +5,7 @@
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Collision/PhysicsMaterial.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
@@ -28,7 +29,8 @@ namespace {
 namespace Layers {
 static constexpr JPH::ObjectLayer NON_MOVING = 0;
 static constexpr JPH::ObjectLayer MOVING = 1;
-static constexpr JPH::uint NUM_LAYERS = 2;
+static constexpr JPH::ObjectLayer ENEMY_MOVING = 2;
+static constexpr JPH::uint NUM_LAYERS = 3;
 } // namespace Layers
 
 namespace BroadPhaseLayers {
@@ -42,6 +44,7 @@ public:
     BPLayerInterfaceImpl() {
         mObjectToBroadPhase[Layers::NON_MOVING] = BroadPhaseLayers::NON_MOVING;
         mObjectToBroadPhase[Layers::MOVING] = BroadPhaseLayers::MOVING;
+        mObjectToBroadPhase[Layers::ENEMY_MOVING] = BroadPhaseLayers::MOVING;
     }
 
     JPH::uint GetNumBroadPhaseLayers() const override { return BroadPhaseLayers::NUM_LAYERS; }
@@ -72,6 +75,8 @@ public:
                 return inLayer2 == BroadPhaseLayers::MOVING;
             case Layers::MOVING:
                 return true;
+            case Layers::ENEMY_MOVING:
+                return true;
             default:
                 return false;
         }
@@ -83,18 +88,135 @@ public:
     bool ShouldCollide(JPH::ObjectLayer inObject1, JPH::ObjectLayer inObject2) const override {
         switch (inObject1) {
             case Layers::NON_MOVING:
-                return inObject2 == Layers::MOVING;
+                return inObject2 == Layers::MOVING || inObject2 == Layers::ENEMY_MOVING;
             case Layers::MOVING:
                 return true;
+            case Layers::ENEMY_MOVING:
+                return inObject2 == Layers::NON_MOVING || inObject2 == Layers::MOVING;
             default:
                 return false;
         }
     }
 };
 
+class SurfacePhysicsMaterial final : public JPH::PhysicsMaterial {
+public:
+    explicit SurfacePhysicsMaterial(SurfaceMaterial s) : surface(s) {}
+    SurfaceMaterial surface;
+};
+
 f32 nextRandFloat(u32& state) noexcept {
     state = state * 1664525u + 1013904223u;
     return static_cast<f32>((state >> 8) & 0x00FFFFFFu) / static_cast<f32>(0x01000000u);
+}
+
+// Fast slab ray-AABB intersection test for broadphase bot reject
+bool rayIntersectsAabb(glm::vec3 ro, glm::vec3 rd, f32 maxT, const AABB& b) noexcept {
+    f32 tmin = 0.0f;
+    f32 tmax = maxT;
+    for (int i = 0; i < 3; ++i) {
+        const f32 d = rd[i];
+        const f32 o = ro[i];
+        if (std::abs(d) < 1e-6f) {
+            if (o < b.min[i] || o > b.max[i]) {
+                return false;
+            }
+        } else {
+            const f32 invD = 1.0f / d;
+            f32 t0 = (b.min[i] - o) * invD;
+            f32 t1 = (b.max[i] - o) * invD;
+            if (t0 > t1) std::swap(t0, t1);
+            tmin = std::max(tmin, t0);
+            tmax = std::min(tmax, t1);
+            if (tmax < tmin) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool raySphereIntersect(glm::vec3 ro, glm::vec3 rd, glm::vec3 center, f32 radius,
+                        f32 maxT, f32& outT, glm::vec3& outNormal) noexcept {
+    const glm::vec3 oc = ro - center;
+    const f32 b = glm::dot(oc, rd);
+    const f32 c = glm::dot(oc, oc) - radius * radius;
+    const f32 disc = b * b - c;
+    if (disc < 0.0f) {
+        return false;
+    }
+    const f32 sqrtD = std::sqrt(disc);
+    f32 t = -b - sqrtD;
+    if (t < 0.0f) {
+        t = -b + sqrtD;
+    }
+    if (t < 0.0f || t > maxT) {
+        return false;
+    }
+    outT = t;
+    const glm::vec3 p = ro + rd * t;
+    const glm::vec3 n = p - center;
+    outNormal = (glm::dot(n, n) > 1e-6f) ? glm::normalize(n) : -rd;
+    return true;
+}
+
+// Analytical ray-capsule intersection (segment [a, b] with radius r)
+bool rayCapsuleIntersect(glm::vec3 ro, glm::vec3 rd, glm::vec3 pa, glm::vec3 pb, f32 r,
+                         f32 maxT, f32& outT, glm::vec3& outNormal) noexcept {
+    const glm::vec3 ba = pb - pa;
+    const f32 baba = glm::dot(ba, ba);
+    if (baba < 1e-6f) {
+        return raySphereIntersect(ro, rd, pa, r, maxT, outT, outNormal);
+    }
+    const glm::vec3 oa = ro - pa;
+    const f32 bard = glm::dot(ba, rd);
+    const f32 baoa = glm::dot(ba, oa);
+    const f32 rdoa = glm::dot(rd, oa);
+    const f32 oaoa = glm::dot(oa, oa);
+
+    f32 a = baba - bard * bard;
+    f32 b = baba * rdoa - baoa * bard;
+    f32 c = baba * oaoa - baoa * baoa - r * r * baba;
+    f32 h = b * b - a * c;
+
+    f32 bestT = maxT;
+    bool hit = false;
+    glm::vec3 bestNormal = -rd;
+
+    if (h >= 0.0f && a > 1e-6f) {
+        const f32 t = (-b - std::sqrt(h)) / a;
+        if (t >= 0.0f && t < bestT) {
+            const f32 y = baoa + t * bard;
+            if (y >= 0.0f && y <= baba) {
+                bestT = t;
+                const glm::vec3 p = ro + rd * t;
+                const glm::vec3 axisPt = pa + ba * (y / baba);
+                const glm::vec3 n = p - axisPt;
+                bestNormal = (glm::dot(n, n) > 1e-6f) ? glm::normalize(n) : -rd;
+                hit = true;
+            }
+        }
+    }
+
+    // Check spherical endcaps
+    f32 capT = 0.0f;
+    glm::vec3 capN{0.0f};
+    if (raySphereIntersect(ro, rd, pa, r, bestT, capT, capN)) {
+        bestT = capT;
+        bestNormal = capN;
+        hit = true;
+    }
+    if (raySphereIntersect(ro, rd, pb, r, bestT, capT, capN)) {
+        bestT = capT;
+        bestNormal = capN;
+        hit = true;
+    }
+
+    if (hit) {
+        outT = bestT;
+        outNormal = bestNormal;
+    }
+    return hit;
 }
 
 bool gJoltGlobalInitialized = false;
@@ -112,7 +234,11 @@ struct PhysicsWorld::Impl {
 
     JPH::RefConst<JPH::Shape> standingShape;
     JPH::RefConst<JPH::Shape> crouchingShape;
+    JPH::RefConst<JPH::Shape> botCapsuleShape;
     JPH::Ref<JPH::CharacterVirtual> character;
+
+    std::array<JPH::RefConst<JPH::PhysicsMaterial>, static_cast<size_t>(SurfaceMaterial::Count)> surfaceMaterials;
+    std::array<JPH::BodyID, PhysicsWorld::kMaxBotSlots> botBodyIds;
 
     JPH::BodyID mapBodyId;
     bool isCrouched = false;
@@ -155,19 +281,33 @@ bool PhysicsWorld::init(const std::vector<CollisionTriangle>& mapTriangles, glm:
                                 m_impl->objVsObjFilter);
     m_impl->physicsSystem->SetGravity(JPH::Vec3(0.0f, -18.0f, 0.0f));
 
+    // Create 4 tagged per-surface physics materials (Concrete, Metal, Wood, Dirt)
+    for (u32 i = 0; i < static_cast<u32>(SurfaceMaterial::Count); ++i) {
+        m_impl->surfaceMaterials[i] = new SurfacePhysicsMaterial(static_cast<SurfaceMaterial>(i));
+    }
+
     JPH::BodyInterface& bodyInterface = m_impl->physicsSystem->GetBodyInterface();
 
     if (!mapTriangles.empty()) {
         JPH::TriangleList joltTris;
         joltTris.reserve(mapTriangles.size());
         for (const CollisionTriangle& t : mapTriangles) {
+            const u32 matIdx = std::min(static_cast<u32>(t.surface),
+                                        static_cast<u32>(SurfaceMaterial::Count) - 1u);
             joltTris.emplace_back(
                 JPH::Float3(t.a.x, t.a.y, t.a.z),
                 JPH::Float3(t.b.x, t.b.y, t.b.z),
-                JPH::Float3(t.c.x, t.c.y, t.c.z)
+                JPH::Float3(t.c.x, t.c.y, t.c.z),
+                matIdx
             );
         }
-        JPH::MeshShapeSettings meshSettings(std::move(joltTris));
+        JPH::PhysicsMaterialList matList;
+        matList.reserve(static_cast<size_t>(SurfaceMaterial::Count));
+        for (u32 i = 0; i < static_cast<u32>(SurfaceMaterial::Count); ++i) {
+            matList.push_back(m_impl->surfaceMaterials[i]);
+        }
+
+        JPH::MeshShapeSettings meshSettings(std::move(joltTris), std::move(matList));
         meshSettings.SetEmbedded();
         auto shapeRes = meshSettings.Create();
         if (shapeRes.HasError()) {
@@ -178,7 +318,8 @@ bool PhysicsWorld::init(const std::vector<CollisionTriangle>& mapTriangles, glm:
             JPH::EMotionType::Static, Layers::NON_MOVING);
         m_impl->mapBodyId = bodyInterface.CreateAndAddBody(mapSettings, JPH::EActivation::DontActivate);
     } else {
-        JPH::BoxShapeSettings floorSettings(JPH::Vec3(48.0f, 0.25f, 48.0f));
+        JPH::BoxShapeSettings floorSettings(JPH::Vec3(48.0f, 0.25f, 48.0f), 0.05f,
+                                            m_impl->surfaceMaterials[static_cast<size_t>(SurfaceMaterial::Concrete)].GetPtr());
         floorSettings.SetEmbedded();
         JPH::BodyCreationSettings floorBody(
             floorSettings.Create().Get(), JPH::RVec3(0.0, -0.25, 0.0), JPH::Quat::sIdentity(),
@@ -186,7 +327,7 @@ bool PhysicsWorld::init(const std::vector<CollisionTriangle>& mapTriangles, glm:
         m_impl->mapBodyId = bodyInterface.CreateAndAddBody(floorBody, JPH::EActivation::DontActivate);
     }
 
-    // Standing capsule: total height 1.80m (radius 0.35, halfHeight 0.55), base at y=0
+    // Standing player capsule: total height 1.80m (radius 0.35, halfHeight 0.55), base at y=0
     {
         JPH::CapsuleShapeSettings cap(0.55f, 0.35f);
         cap.SetEmbedded();
@@ -194,13 +335,32 @@ bool PhysicsWorld::init(const std::vector<CollisionTriangle>& mapTriangles, glm:
         rt.SetEmbedded();
         m_impl->standingShape = rt.Create().Get();
     }
-    // Crouching/sliding capsule: total height 1.05m (radius 0.35, halfHeight 0.175), base at y=0
+    // Crouching/sliding player capsule: total height 1.05m (radius 0.35, halfHeight 0.175), base at y=0
     {
         JPH::CapsuleShapeSettings cap(0.175f, 0.35f);
         cap.SetEmbedded();
         JPH::RotatedTranslatedShapeSettings rt(JPH::Vec3(0.0f, 0.525f, 0.0f), JPH::Quat::sIdentity(), cap.Create().Get());
         rt.SetEmbedded();
         m_impl->crouchingShape = rt.Create().Get();
+    }
+    // Kinematic Bot capsules (pre-allocated pool of kMaxBotSlots on Layers::ENEMY_MOVING)
+    {
+        JPH::CapsuleShapeSettings cap(0.515f, 0.36f);
+        cap.SetEmbedded();
+        JPH::RotatedTranslatedShapeSettings rt(JPH::Vec3(0.0f, 0.875f, 0.0f), JPH::Quat::sIdentity(), cap.Create().Get());
+        rt.SetEmbedded();
+        m_impl->botCapsuleShape = rt.Create().Get();
+
+        for (size_t i = 0; i < kMaxBotSlots; ++i) {
+            JPH::BodyCreationSettings botSettings(
+                m_impl->botCapsuleShape,
+                JPH::RVec3(0.0, -120.0 - static_cast<double>(i) * 4.0, 0.0),
+                JPH::Quat::sIdentity(),
+                JPH::EMotionType::Kinematic,
+                Layers::ENEMY_MOVING);
+            m_impl->botBodyIds[i] = bodyInterface.CreateAndAddBody(botSettings, JPH::EActivation::DontActivate);
+            m_botHitVolumes[i] = BotHitVolume{};
+        }
     }
 
     JPH::CharacterVirtualSettings charSettings;
@@ -235,17 +395,68 @@ void PhysicsWorld::shutdown() {
     m_impl->character = nullptr;
     m_impl->standingShape = nullptr;
     m_impl->crouchingShape = nullptr;
+    m_impl->botCapsuleShape = nullptr;
 
-    if (m_impl->physicsSystem && !m_impl->mapBodyId.IsInvalid()) {
+    if (m_impl->physicsSystem) {
         JPH::BodyInterface& bi = m_impl->physicsSystem->GetBodyInterface();
-        bi.RemoveBody(m_impl->mapBodyId);
-        bi.DestroyBody(m_impl->mapBodyId);
+        for (JPH::BodyID& bid : m_impl->botBodyIds) {
+            if (!bid.IsInvalid()) {
+                bi.RemoveBody(bid);
+                bi.DestroyBody(bid);
+                bid = JPH::BodyID();
+            }
+        }
+        if (!m_impl->mapBodyId.IsInvalid()) {
+            bi.RemoveBody(m_impl->mapBodyId);
+            bi.DestroyBody(m_impl->mapBodyId);
+            m_impl->mapBodyId = JPH::BodyID();
+        }
+    }
+
+    for (auto& m : m_impl->surfaceMaterials) {
+        m = nullptr;
     }
 
     m_impl->physicsSystem.reset();
     m_impl->jobSystem.reset();
     m_impl->tempAllocator.reset();
     m_impl->initialized = false;
+}
+
+void PhysicsWorld::teleportCharacter(glm::vec3 pos) noexcept {
+    if (!m_impl || !m_impl->initialized || !m_impl->character) {
+        return;
+    }
+    m_impl->character->SetPosition(JPH::RVec3(pos.x, pos.y, pos.z));
+    m_impl->character->SetLinearVelocity(JPH::Vec3::sZero());
+    m_prevCharPos = pos;
+    m_currCharPos = pos;
+    m_accumulator = 0.0f;
+    m_pendingJump = false;
+}
+
+void PhysicsWorld::syncBotCapsule(u32 slot, glm::vec3 feetPos, bool active) noexcept {
+    if (!m_impl || !m_impl->initialized || !m_impl->physicsSystem || slot >= kMaxBotSlots) {
+        return;
+    }
+    const JPH::BodyID bid = m_impl->botBodyIds[slot];
+    if (bid.IsInvalid()) {
+        return;
+    }
+    JPH::BodyInterface& bi = m_impl->physicsSystem->GetBodyInterface();
+    if (active) {
+        bi.SetPosition(bid, JPH::RVec3(feetPos.x, feetPos.y, feetPos.z), JPH::EActivation::DontActivate);
+    } else {
+        bi.SetPosition(bid, JPH::RVec3(0.0, -120.0 - static_cast<double>(slot) * 4.0, 0.0),
+                       JPH::EActivation::DontActivate);
+    }
+}
+
+void PhysicsWorld::setBotHitVolume(u32 slot, const BotHitVolume& vol) noexcept {
+    if (slot >= kMaxBotSlots) {
+        return;
+    }
+    m_botHitVolumes[slot] = vol;
 }
 
 void PhysicsWorld::updateCharacter(f32 frameDt,
@@ -306,7 +517,6 @@ void PhysicsWorld::updateCharacter(f32 frameDt,
             }
         } else {
             m_pendingJump = false;
-            // Preserve gravity and air momentum with subtle air control
             const f32 airAlpha = 1.0f - std::exp(-4.5f * kFixedDt);
             const f32 vx = glm::mix(currentVel.GetX(), desiredHorizVel.x, airAlpha);
             const f32 vz = glm::mix(currentVel.GetZ(), desiredHorizVel.z, airAlpha);
@@ -316,7 +526,6 @@ void PhysicsWorld::updateCharacter(f32 frameDt,
 
         m_impl->character->SetLinearVelocity(newVel);
 
-        // Tuned ExtendedUpdate settings for smooth stair-stepping and slope sliding without snagging
         JPH::CharacterVirtual::ExtendedUpdateSettings extSettings;
         extSettings.mStickToFloorStepDown = jumpedThisStep
             ? JPH::Vec3::sZero()
@@ -342,19 +551,25 @@ void PhysicsWorld::updateCharacter(f32 frameDt,
         m_currCharPos = {static_cast<f32>(p.GetX()), static_cast<f32>(p.GetY()), static_cast<f32>(p.GetZ())};
     }
 
-    // Clamp excess accumulator after max substeps to prevent lag spirals after a frame hitch
     if (subSteps >= 3 && m_accumulator > kFixedDt) {
         m_accumulator = kFixedDt * 0.5f;
     }
 }
 
-bool PhysicsWorld::castBulletRay(glm::vec3 origin, glm::vec3 dir, f32 maxDist, RayHitResult& outHit) const {
+bool PhysicsWorld::castBulletRay(glm::vec3 origin,
+                                 glm::vec3 dir,
+                                 f32 maxDist,
+                                 RayHitResult& outHit,
+                                 bool checkBots) const noexcept {
     outHit = RayHitResult{};
     if (!m_impl->initialized || !m_impl->physicsSystem) {
         return false;
     }
 
     const glm::vec3 ndir = glm::normalize(dir);
+    f32 bestDist = maxDist;
+
+    // 1. Static world geometry raycast with per-triangle SurfaceMaterial query
     const JPH::RRayCast ray(
         JPH::RVec3(origin.x, origin.y, origin.z),
         JPH::Vec3(ndir.x * maxDist, ndir.y * maxDist, ndir.z * maxDist));
@@ -367,6 +582,7 @@ bool PhysicsWorld::castBulletRay(glm::vec3 origin, glm::vec3 dir, f32 maxDist, R
         const f32 dist = hit.mFraction * maxDist;
         const glm::vec3 pt = origin + ndir * dist;
         glm::vec3 nrm = -ndir;
+        SurfaceMaterial surf = SurfaceMaterial::Concrete;
 
         JPH::BodyLockRead lock(m_impl->physicsSystem->GetBodyLockInterface(), hit.mBodyID);
         if (lock.Succeeded()) {
@@ -374,55 +590,184 @@ bool PhysicsWorld::castBulletRay(glm::vec3 origin, glm::vec3 dir, f32 maxDist, R
             const JPH::Vec3 jn = body.GetWorldSpaceSurfaceNormal(
                 hit.mSubShapeID2, JPH::RVec3(pt.x, pt.y, pt.z));
             nrm = glm::normalize(glm::vec3(jn.GetX(), jn.GetY(), jn.GetZ()));
+
+            const JPH::PhysicsMaterial* pm = body.GetShape()->GetMaterial(hit.mSubShapeID2);
+            for (u32 m = 0; m < static_cast<u32>(SurfaceMaterial::Count); ++m) {
+                if (pm == m_impl->surfaceMaterials[m].GetPtr()) {
+                    surf = static_cast<SurfaceMaterial>(m);
+                    break;
+                }
+            }
         }
 
+        bestDist = dist;
         outHit.hit = true;
         outHit.distance = dist;
         outHit.point = pt;
         outHit.normal = nrm;
-        m_lastHitDistance = dist;
-        return true;
+        outHit.surfaceMaterial = surf;
+        outHit.hitZone = HitZone::None;
+        outHit.botId = -1;
     }
 
-    m_lastHitDistance = maxDist;
-    return false;
+    // 2. Bone-attached Head / Torso / Limb hitboxes for active bots (takes precedence if closer than world)
+    if (checkBots) {
+        for (const BotHitVolume& bv : m_botHitVolumes) {
+            if (!bv.active || bv.botId < 0) {
+                continue;
+            }
+            if (!rayIntersectsAabb(origin, ndir, bestDist, bv.broadBounds)) {
+                continue;
+            }
+
+            f32 t = 0.0f;
+            glm::vec3 nrm{0.0f};
+
+            auto recordBotHit = [&](f32 hitT, glm::vec3 hitN, HitZone zone) noexcept {
+                if (hitT < bestDist) {
+                    bestDist = hitT;
+                    outHit.hit = true;
+                    outHit.distance = hitT;
+                    outHit.point = origin + ndir * hitT;
+                    outHit.normal = hitN;
+                    outHit.hitZone = zone;
+                    outHit.botId = bv.botId;
+                }
+            };
+
+            // Head (highest priority sphere)
+            if (raySphereIntersect(origin, ndir, bv.headCenter, bv.headRadius, bestDist, t, nrm)) {
+                recordBotHit(t, nrm, HitZone::Head);
+            }
+            // Torso capsule
+            if (rayCapsuleIntersect(origin, ndir, bv.torsoA, bv.torsoB, bv.torsoRadius, bestDist, t, nrm)) {
+                recordBotHit(t, nrm, HitZone::Body);
+            }
+            // Arms & Legs capsules
+            if (rayCapsuleIntersect(origin, ndir, bv.leftArmA, bv.leftArmB, bv.limbRadius, bestDist, t, nrm)) {
+                recordBotHit(t, nrm, HitZone::Limb);
+            }
+            if (rayCapsuleIntersect(origin, ndir, bv.rightArmA, bv.rightArmB, bv.limbRadius, bestDist, t, nrm)) {
+                recordBotHit(t, nrm, HitZone::Limb);
+            }
+            if (rayCapsuleIntersect(origin, ndir, bv.leftLegA, bv.leftLegB, bv.limbRadius, bestDist, t, nrm)) {
+                recordBotHit(t, nrm, HitZone::Limb);
+            }
+            if (rayCapsuleIntersect(origin, ndir, bv.rightLegA, bv.rightLegB, bv.limbRadius, bestDist, t, nrm)) {
+                recordBotHit(t, nrm, HitZone::Limb);
+            }
+        }
+    }
+
+    m_lastHitDistance = outHit.hit ? outHit.distance : maxDist;
+    return outHit.hit;
 }
 
-void PhysicsWorld::spawnTracer(glm::vec3 start, glm::vec3 end) noexcept {
+bool PhysicsWorld::castLineOfSight(glm::vec3 from, glm::vec3 to) const noexcept {
+    if (!m_impl->initialized || !m_impl->physicsSystem) {
+        return true;
+    }
+    const glm::vec3 delta = to - from;
+    const f32 len = glm::length(delta);
+    if (len < 0.05f) {
+        return true;
+    }
+    const JPH::RRayCast ray(
+        JPH::RVec3(from.x, from.y, from.z),
+        JPH::Vec3(delta.x, delta.y, delta.z));
+    JPH::RayCastResult hit;
+    const JPH::SpecifiedBroadPhaseLayerFilter bpFilter(BroadPhaseLayers::NON_MOVING);
+    const JPH::SpecifiedObjectLayerFilter objFilter(Layers::NON_MOVING);
+    return !m_impl->physicsSystem->GetNarrowPhaseQuery().CastRay(ray, hit, bpFilter, objFilter);
+}
+
+void PhysicsWorld::spawnTracer(glm::vec3 start, glm::vec3 end, glm::vec4 color) noexcept {
+    const TracerEffect eff{start, end, color, 0.09f, 0.09f};
     if (m_tracers.size() >= kMaxTracers) {
-        // Overwrite oldest slot
         for (size_t i = 1; i < m_tracers.size(); ++i) {
             m_tracers[i - 1] = m_tracers[i];
         }
-        m_tracers[m_tracers.size() - 1] = {start, end, 0.09f, 0.09f};
+        m_tracers[m_tracers.size() - 1] = eff;
     } else {
-        m_tracers.push_back({start, end, 0.09f, 0.09f});
+        m_tracers.push_back(eff);
     }
 }
 
-void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal) noexcept {
+void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceMaterial surface) noexcept {
     const glm::vec3 up = (std::abs(normal.y) < 0.99f) ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
     const glm::vec3 t1 = glm::normalize(glm::cross(up, normal));
     const glm::vec3 t2 = glm::cross(normal, t1);
 
-    for (int s = 0; s < 6; ++s) {
+    glm::vec3 sparkCol{1.0f, 0.62f, 0.22f};
+    int count = 6;
+    f32 speedScale = 3.6f;
+    switch (surface) {
+        case SurfaceMaterial::Metal:
+            sparkCol = {1.0f, 0.90f, 0.42f}; // Bright hot yellow-white ricochet sparks
+            count = 9;
+            speedScale = 5.4f;
+            break;
+        case SurfaceMaterial::Wood:
+            sparkCol = {0.78f, 0.56f, 0.30f}; // Warm wood splinter chips
+            count = 6;
+            speedScale = 3.1f;
+            break;
+        case SurfaceMaterial::Dirt:
+            sparkCol = {0.54f, 0.42f, 0.28f}; // Earthy dust & gravel puff
+            count = 5;
+            speedScale = 2.6f;
+            break;
+        case SurfaceMaterial::Concrete:
+        default:
+            sparkCol = {0.92f, 0.74f, 0.46f}; // Concrete chip + amber spark
+            count = 6;
+            speedScale = 3.8f;
+            break;
+    }
+
+    for (int s = 0; s < count; ++s) {
         const f32 r1 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
         const f32 r2 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
         const f32 r3 = 0.5f + nextRandFloat(m_rngState) * 1.4f;
-        const glm::vec3 vel = (normal * r3 + t1 * r1 + t2 * r2) * 3.8f;
+        const glm::vec3 vel = (normal * r3 + t1 * r1 + t2 * r2) * speedScale;
+        const ImpactSpark sp{point + normal * 0.02f, vel, sparkCol, 0.22f, 0.22f};
 
         if (m_sparks.size() >= kMaxSparks) {
             for (size_t i = 1; i < m_sparks.size(); ++i) {
                 m_sparks[i - 1] = m_sparks[i];
             }
-            m_sparks[m_sparks.size() - 1] = {point + normal * 0.02f, vel, 0.22f, 0.22f};
+            m_sparks[m_sparks.size() - 1] = sp;
         } else {
-            m_sparks.push_back({point + normal * 0.02f, vel, 0.22f, 0.22f});
+            m_sparks.push_back(sp);
         }
     }
 }
 
-void PhysicsWorld::spawnImpactDecal(glm::vec3 point, glm::vec3 normal) noexcept {
+void PhysicsWorld::spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool headshot) noexcept {
+    const glm::vec3 up = (std::abs(normal.y) < 0.99f) ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
+    const glm::vec3 t1 = glm::normalize(glm::cross(up, normal));
+    const glm::vec3 t2 = glm::cross(normal, t1);
+    const glm::vec3 col = headshot ? glm::vec3(1.0f, 0.26f, 0.16f) : glm::vec3(0.85f, 0.14f, 0.12f);
+    const int count = headshot ? 9 : 6;
+
+    for (int s = 0; s < count; ++s) {
+        const f32 r1 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
+        const f32 r2 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
+        const f32 r3 = 0.4f + nextRandFloat(m_rngState) * 1.2f;
+        const glm::vec3 vel = (normal * r3 + t1 * r1 + t2 * r2) * (headshot ? 4.6f : 3.2f);
+        const ImpactSpark sp{point + normal * 0.02f, vel, col, 0.20f, 0.20f};
+        if (m_sparks.size() >= kMaxSparks) {
+            for (size_t i = 1; i < m_sparks.size(); ++i) {
+                m_sparks[i - 1] = m_sparks[i];
+            }
+            m_sparks[m_sparks.size() - 1] = sp;
+        } else {
+            m_sparks.push_back(sp);
+        }
+    }
+}
+
+void PhysicsWorld::spawnImpactDecal(glm::vec3 point, glm::vec3 normal, SurfaceMaterial surface) noexcept {
     const glm::vec3 n = glm::normalize(normal);
     const glm::vec3 up = (std::abs(n.y) < 0.99f) ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
     const glm::vec3 tBase = glm::normalize(glm::cross(up, n));
@@ -431,7 +776,16 @@ void PhysicsWorld::spawnImpactDecal(glm::vec3 point, glm::vec3 normal) noexcept 
     const glm::vec3 tang = tBase * std::cos(ang) + bBase * std::sin(ang);
     const f32 sz = 0.055f + nextRandFloat(m_rngState) * 0.025f;
 
-    BulletDecal d{point + n * 0.008f, n, tang, sz, 14.0f, 14.0f};
+    glm::vec3 tint{0.10f, 0.10f, 0.10f};
+    switch (surface) {
+        case SurfaceMaterial::Metal:    tint = {0.06f, 0.07f, 0.09f}; break;
+        case SurfaceMaterial::Wood:     tint = {0.22f, 0.14f, 0.07f}; break;
+        case SurfaceMaterial::Dirt:     tint = {0.16f, 0.11f, 0.06f}; break;
+        case SurfaceMaterial::Concrete:
+        default:                        tint = {0.12f, 0.12f, 0.11f}; break;
+    }
+
+    BulletDecal d{point + n * 0.008f, n, tang, tint, sz, 14.0f, 14.0f};
     if (m_decals.size() >= kMaxDecals) {
         for (size_t i = 1; i < m_decals.size(); ++i) {
             m_decals[i - 1] = m_decals[i];
@@ -483,11 +837,10 @@ void PhysicsWorld::spawnEjectedShell(glm::vec3 portPos, glm::vec3 forward, glm::
         (nextRandFloat(m_rngState) - 0.5f) * 48.0f,
         (nextRandFloat(m_rngState) - 0.5f) * 52.0f);
 
-    // Find true local floor height (handles elevated catwalks/ramps/crates without overwriting bullet HUD hit distance)
     f32 floorY = 0.015f;
     const f32 savedHitDist = m_lastHitDistance;
     RayHitResult floorHit;
-    if (castBulletRay(portPos + right * 0.35f, glm::vec3(0.0f, -1.0f, 0.0f), 14.0f, floorHit)) {
+    if (castBulletRay(portPos + right * 0.35f, glm::vec3(0.0f, -1.0f, 0.0f), 14.0f, floorHit, false)) {
         floorY = floorHit.point.y + 0.015f;
     }
     m_lastHitDistance = savedHitDist;
@@ -552,13 +905,14 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         t.life -= dt;
         if (t.life > 0.0f) {
             const f32 alpha = std::clamp(t.life / t.maxLife, 0.0f, 1.0f);
-            emitQuad(t.start, t.end, 0.012f * (0.4f + 0.6f * alpha), {1.0f, 0.85f, 0.35f, alpha * 0.9f});
+            emitQuad(t.start, t.end, 0.012f * (0.4f + 0.6f * alpha),
+                     {t.color.r, t.color.g, t.color.b, t.color.a * alpha});
             m_tracers[tWrite++] = t;
         }
     }
     m_tracers.truncate(tWrite);
 
-    // Update sparks
+    // Update surface-tinted sparks
     size_t sWrite = 0;
     for (size_t i = 0; i < m_sparks.size(); ++i) {
         ImpactSpark& sp = m_sparks[i];
@@ -568,13 +922,14 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             sp.vel.y -= 14.0f * dt;
             sp.pos += sp.vel * dt;
             const f32 alpha = std::clamp(sp.life / sp.maxLife, 0.0f, 1.0f);
-            emitQuad(prevPos, sp.pos + sp.vel * 0.012f, 0.018f * alpha, {1.0f, 0.58f, 0.16f, alpha});
+            emitQuad(prevPos, sp.pos + sp.vel * 0.012f, 0.018f * alpha,
+                     {sp.color.r, sp.color.g, sp.color.b, alpha});
             m_sparks[sWrite++] = sp;
         }
     }
     m_sparks.truncate(sWrite);
 
-    // Update layered crossed-quad muzzle flashes (3 additive petal quads per shot, ~38ms)
+    // Update layered crossed-quad muzzle flashes
     size_t fWrite = 0;
     for (size_t i = 0; i < m_flashes.size(); ++i) {
         MuzzleFlashBurst& fl = m_flashes[i];
@@ -595,7 +950,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
     }
     m_flashes.truncate(fWrite);
 
-    // Update 3D brass shell casings (gravity + bounce + delayed clink audio event)
+    // Update 3D brass shell casings
     size_t shWrite = 0;
     for (size_t i = 0; i < m_shells.size(); ++i) {
         EjectedShell& sh = m_shells[i];
@@ -637,7 +992,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         m_particleVertices.push_back({v3, {0.0f, 1.0f}, col, mode});
     };
 
-    // Bullet-hole impact decals first (mode = 1)
+    // Bullet-hole impact decals (surface-tinted, mode = 1)
     size_t dWrite = 0;
     for (size_t i = 0; i < m_decals.size(); ++i) {
         BulletDecal& d = m_decals[i];
@@ -647,7 +1002,8 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             const glm::vec3 bitan = glm::cross(d.normal, d.tangent);
             const glm::vec3 u = d.tangent * d.size;
             const glm::vec3 v = bitan * d.size;
-            emitParticleQuad(d.pos - u - v, d.pos + u - v, d.pos + u + v, d.pos - u + v, {0.1f, 0.1f, 0.1f, alpha}, 1.0f);
+            emitParticleQuad(d.pos - u - v, d.pos + u - v, d.pos + u + v, d.pos - u + v,
+                             {d.tint.r, d.tint.g, d.tint.b, alpha}, 1.0f);
             m_decals[dWrite++] = d;
         }
     }

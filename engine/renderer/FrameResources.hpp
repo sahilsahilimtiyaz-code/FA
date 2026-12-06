@@ -8,7 +8,7 @@
 namespace g68 {
 
 static constexpr u32 kFramesInFlight = 2;
-static constexpr u32 kMaxVisibleInstances = 1024;
+static constexpr u32 kMaxVisibleInstances = 2048;
 static constexpr u32 kMaxHudVertices = 8192;
 static constexpr u32 kMaxHudIndices = 12288;
 

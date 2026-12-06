@@ -116,6 +116,35 @@ std::string toLowerAscii(std::string s) {
     return s;
 }
 
+SurfaceMaterial inferSurfaceMaterial(const std::string& nameLower) {
+    if (nameLower.find("metal") != std::string::npos ||
+        nameLower.find("steel") != std::string::npos ||
+        nameLower.find("iron") != std::string::npos ||
+        nameLower.find("crate") != std::string::npos ||
+        nameLower.find("container") != std::string::npos ||
+        nameLower.find("catwalk") != std::string::npos ||
+        nameLower.find("pipe") != std::string::npos ||
+        nameLower.find("fence") != std::string::npos) {
+        return SurfaceMaterial::Metal;
+    }
+    if (nameLower.find("wood") != std::string::npos ||
+        nameLower.find("plank") != std::string::npos ||
+        nameLower.find("pallet") != std::string::npos ||
+        nameLower.find("timber") != std::string::npos ||
+        nameLower.find("board") != std::string::npos) {
+        return SurfaceMaterial::Wood;
+    }
+    if (nameLower.find("dirt") != std::string::npos ||
+        nameLower.find("earth") != std::string::npos ||
+        nameLower.find("sand") != std::string::npos ||
+        nameLower.find("soil") != std::string::npos ||
+        nameLower.find("mud") != std::string::npos ||
+        nameLower.find("grass") != std::string::npos) {
+        return SurfaceMaterial::Dirt;
+    }
+    return SurfaceMaterial::Concrete;
+}
+
 } // namespace
 
 bool GltfLoader::loadFromAsset(const PlatformServices& platform,
@@ -123,7 +152,12 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                                bool astcSupported,
                                bool asViewmodel,
                                i32 defaultLightmapTexIdx,
-                               LoadedSceneData& outScene) {
+                               LoadedSceneData& outScene,
+                               u32 weaponSlotIndex,
+                               f32 targetWeaponLength) {
+    if (weaponSlotIndex >= LoadedSceneData::kMaxWeaponSlots) {
+        weaponSlotIndex = 0;
+    }
     std::vector<u8> rawBytes;
     if (!platform.readBinaryAsset(relativePath, rawBytes) || rawBytes.empty()) {
         return false;
@@ -311,15 +345,27 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     md.grainScale = 230.0f;
                 }
             } else {
-                // Textured PBR viewmodel (e.g. high-detail Sketchfab rifle with 2K albedo/normal/MR):
-                // preserve authored PBR textures and apply subtle high-frequency micro-grain + edge wear.
+                // Textured PBR viewmodel (verified baseColor + normal + metallicRoughness maps):
+                // preserve authored PBR textures and apply only subtle high-frequency micro-grain.
                 md.surfaceClass = (md.metallicFactor >= 0.35f || md.mrTexIndex >= 0) ? 1u : 2u;
-                md.detailStrength = (md.normalTexIndex >= 0) ? 0.24f : 0.55f;
-                md.edgeWear = 0.22f;
+                md.detailStrength = (md.normalTexIndex >= 0) ? 0.14f : 0.28f;
+                md.edgeWear = 0.08f;
                 md.grainScale = 260.0f;
             }
         }
         outScene.materials.push_back(md);
+    }
+
+    if (asViewmodel) {
+        bool anyTextured = false;
+        for (size_t mi = matBase; mi < outScene.materials.size(); ++mi) {
+            if (outScene.materials[mi].albedoTexIndex >= 0 &&
+                (outScene.materials[mi].normalTexIndex >= 0 || outScene.materials[mi].mrTexIndex >= 0)) {
+                anyTextured = true;
+                break;
+            }
+        }
+        outScene.weaponSlots[weaponSlotIndex].hasTexturedPbr = anyTextured;
     }
 
     auto classifyJointName = [](const std::string& name) -> WeaponPartRole {
@@ -536,7 +582,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         glm::vec3 chargingHandlePos{0.0f};
     } rawAnchors{};
 
-    const size_t vmStartIdx = outScene.viewmodelParts.size();
+    WeaponModelData& slot = outScene.weaponSlots[weaponSlotIndex];
+    const size_t vmStartIdx = slot.parts.size();
     const size_t sceneIdx = asset.defaultScene.value_or(0);
     if (sceneIdx < asset.scenes.size()) {
         fastgltf::iterateSceneNodes(asset, sceneIdx, fastgltf::math::fmat4x4(1.0f),
@@ -548,8 +595,11 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     }
                 }
 
-                if (asViewmodel && !node.name.empty()) {
-                    const std::string lname = toLowerAscii(std::string(node.name.begin(), node.name.end()));
+                const std::string lname = !node.name.empty()
+                    ? toLowerAscii(std::string(node.name.begin(), node.name.end()))
+                    : std::string{};
+
+                if (asViewmodel && !lname.empty()) {
                     const glm::vec3 nodePos(glmMat[3]);
                     if (lname.find("attach_scope") != std::string::npos || lname.find("optic") != std::string::npos) {
                         rawAnchors.hasScope = true;
@@ -575,6 +625,10 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 if (!node.meshIndex.has_value()) {
                     return;
                 }
+
+                const bool isCollisionOnlyNode = (!asViewmodel) && (lname.rfind("col_", 0) == 0);
+                const SurfaceMaterial nodeSurface = inferSurfaceMaterial(lname);
+
                 for (const PrimMeta& pm : meshToSubmeshes[*node.meshIndex]) {
                     const MeshSubmesh& sub = outScene.submeshes[pm.submeshIdx];
                     SceneInstance inst;
@@ -588,10 +642,22 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     inst.partRole = pm.role;
 
                     if (asViewmodel) {
-                        outScene.viewmodelParts.push_back(inst);
+                        slot.parts.push_back(inst);
                     } else {
-                        outScene.instances.push_back(inst);
-                        // Extract world-space static collision triangles for Jolt MeshShape
+                        if (!isCollisionOnlyNode) {
+                            outScene.instances.push_back(inst);
+                        }
+                        SurfaceMaterial surf = nodeSurface;
+                        if (surf == SurfaceMaterial::Concrete && sub.materialIndex >= matBase) {
+                            const size_t localMat = sub.materialIndex - matBase;
+                            if (localMat < asset.materials.size()) {
+                                const std::string mlower = toLowerAscii(std::string(
+                                    asset.materials[localMat].name.begin(),
+                                    asset.materials[localMat].name.end()));
+                                surf = inferSurfaceMaterial(mlower);
+                            }
+                        }
+                        // Extract world-space static collision triangles with per-triangle SurfaceMaterial
                         for (u32 i = 0; i + 2 < sub.indexCount; i += 3) {
                             const u32 ia = static_cast<u32>(sub.vertexOffset) + outScene.indices[sub.firstIndex + i + 0];
                             const u32 ib = static_cast<u32>(sub.vertexOffset) + outScene.indices[sub.firstIndex + i + 1];
@@ -600,6 +666,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                                 glm::vec3(glmMat * glm::vec4(outScene.vertices[ia].pos, 1.0f)),
                                 glm::vec3(glmMat * glm::vec4(outScene.vertices[ib].pos, 1.0f)),
                                 glm::vec3(glmMat * glm::vec4(outScene.vertices[ic].pos, 1.0f)),
+                                surf,
                             });
                         }
                     }
@@ -607,13 +674,13 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             });
     }
 
-    // Auto-fit & align imported .glb weapon viewmodel (~0.78m longest axis, barrel -> -Z, grip/receiver pivot)
-    if (asViewmodel && outScene.viewmodelParts.size() > vmStartIdx) {
+    // Auto-fit & align imported .glb weapon viewmodel (barrel -> -Z, grip/receiver pivot)
+    if (asViewmodel && slot.parts.size() > vmStartIdx) {
         AABB combined{};
         combined.min[0] = combined.min[1] = combined.min[2] = std::numeric_limits<f32>::max();
         combined.max[0] = combined.max[1] = combined.max[2] = std::numeric_limits<f32>::lowest();
-        for (size_t i = vmStartIdx; i < outScene.viewmodelParts.size(); ++i) {
-            const AABB& b = outScene.viewmodelParts[i].worldBounds;
+        for (size_t i = vmStartIdx; i < slot.parts.size(); ++i) {
+            const AABB& b = slot.parts[i].worldBounds;
             for (int a = 0; a < 3; ++a) {
                 combined.min[a] = std::min(combined.min[a], b.min[a]);
                 combined.max[a] = std::max(combined.max[a], b.max[a]);
@@ -626,7 +693,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             combined.max[1] - combined.min[1],
             combined.max[2] - combined.min[2]);
         const f32 longestAxis = std::max({ext.x, ext.y, ext.z, 1e-4f});
-        const f32 normScale = cfg.targetLongestAxisMeters / longestAxis;
+        const f32 targetLen = (targetWeaponLength > 0.1f) ? targetWeaponLength : cfg.targetLongestAxisMeters;
+        const f32 normScale = targetLen / longestAxis;
 
         // Rotate longest axis to forward -Z in view space
         glm::mat4 axisAlign(1.0f);
@@ -660,8 +728,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         boltBounds.min[0] = boltBounds.min[1] = boltBounds.min[2] = std::numeric_limits<f32>::max();
         boltBounds.max[0] = boltBounds.max[1] = boltBounds.max[2] = std::numeric_limits<f32>::lowest();
 
-        for (size_t i = vmStartIdx; i < outScene.viewmodelParts.size(); ++i) {
-            SceneInstance& part = outScene.viewmodelParts[i];
+        for (size_t i = vmStartIdx; i < slot.parts.size(); ++i) {
+            SceneInstance& part = slot.parts[i];
             part.model = fitTransform * part.model;
             part.worldBounds = transformAABB(outScene.submeshes[part.submeshIndex].localBounds, part.model);
             for (int a = 0; a < 3; ++a) {
@@ -684,94 +752,104 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
 
         if (rawAnchors.hasMuzzle) {
             const glm::vec3 mp = xformPoint(rawAnchors.muzzlePos);
-            outScene.weaponMuzzleLocalPos = {mp.x, mp.y, std::min(mp.z, finalBounds.min[2])};
+            slot.muzzleLocalPos = {mp.x, mp.y, std::min(mp.z, finalBounds.min[2])};
         } else {
-            outScene.weaponMuzzleLocalPos = {
+            slot.muzzleLocalPos = {
                 centerX,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.72f),
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.68f),
                 finalBounds.min[2]
             };
         }
 
         if (hasBoltBounds) {
-            outScene.weaponEjectionPortLocalPos = {
+            slot.ejectionPortLocalPos = {
                 boltBounds.max[0] + 0.010f,
                 (boltBounds.min[1] + boltBounds.max[1]) * 0.5f,
                 (boltBounds.min[2] + boltBounds.max[2]) * 0.5f
             };
         } else {
-            outScene.weaponEjectionPortLocalPos = {
+            slot.ejectionPortLocalPos = {
                 finalBounds.max[0] + 0.006f,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.72f),
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.68f),
                 glm::mix(finalBounds.max[2], finalBounds.min[2], 0.44f)
             };
         }
 
-        // Exact top Picatinny rail mount for holographic optic
+        // Top rail mount for holographic optic
         if (rawAnchors.hasScope) {
-            outScene.weaponOpticMountLocalPos = xformPoint(rawAnchors.scopePos);
-            outScene.hasWeaponOpticMount = true;
+            slot.opticMountLocalPos = xformPoint(rawAnchors.scopePos);
+            slot.hasOpticMount = true;
         } else {
-            outScene.weaponOpticMountLocalPos = {
+            slot.opticMountLocalPos = {
                 centerX,
                 finalBounds.max[1] - 0.004f,
                 glm::mix(finalBounds.max[2], finalBounds.min[2], 0.48f)
             };
-            outScene.hasWeaponOpticMount = true;
+            slot.hasOpticMount = true;
         }
 
-        // Right-hand pistol grip anchor (just behind/below trigger)
+        // Right-hand pistol grip anchor
         if (rawAnchors.hasTrigger) {
             const glm::vec3 tp = xformPoint(rawAnchors.triggerPos);
-            outScene.weaponRightHandAnchor = tp + glm::vec3(0.0f, -0.028f, 0.044f);
+            slot.rightHandAnchor = tp + glm::vec3(0.0f, -0.028f, 0.044f);
         } else {
-            outScene.weaponRightHandAnchor = {
+            slot.rightHandAnchor = {
                 centerX,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.45f),
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.34f)
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.36f),
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.36f)
             };
         }
 
         // Left-hand C-clamp handguard support anchor
         if (rawAnchors.hasBottomRail) {
-            outScene.weaponLeftHandAnchor = xformPoint(rawAnchors.bottomRailPos);
+            slot.leftHandAnchor = xformPoint(rawAnchors.bottomRailPos);
         } else {
-            outScene.weaponLeftHandAnchor = {
+            slot.leftHandAnchor = {
                 centerX,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.66f),
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.72f)
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.58f),
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.70f)
             };
         }
 
         // Magazine & charging handle anchors for animated left-hand reload IK
         if (rawAnchors.hasMag) {
-            outScene.weaponMagAnchor = xformPoint(rawAnchors.magPos) + glm::vec3(0.0f, -0.055f, 0.0f);
+            slot.magAnchor = xformPoint(rawAnchors.magPos) + glm::vec3(0.0f, -0.055f, 0.0f);
         } else {
-            outScene.weaponMagAnchor = {
+            slot.magAnchor = {
                 centerX,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.35f),
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.50f)
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.30f),
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.52f)
             };
         }
 
         if (rawAnchors.hasChargingHandle) {
-            outScene.weaponChargingHandleAnchor = xformPoint(rawAnchors.chargingHandlePos);
+            slot.chargingHandleAnchor = xformPoint(rawAnchors.chargingHandlePos);
         } else {
-            outScene.weaponChargingHandleAnchor = {
+            slot.chargingHandleAnchor = {
                 centerX,
-                outScene.weaponOpticMountLocalPos.y - 0.004f,
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.32f)
+                slot.opticMountLocalPos.y - 0.006f,
+                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.34f)
             };
         }
     }
 
     const size_t slash = relativePath.find_last_of('/');
     std::string shortName = (slash == std::string::npos) ? relativePath : relativePath.substr(slash + 1);
+    const size_t dot = shortName.find_last_of('.');
+    if (dot != std::string::npos) {
+        shortName = shortName.substr(0, dot);
+    }
     for (char& ch : shortName) {
         ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
     }
     if (asViewmodel) {
-        outScene.loadedWeaponName = shortName;
+        if (shortName == "RIFLE") {
+            slot.displayName = "M4A1";
+        } else if (shortName == "SMG") {
+            slot.displayName = "MP5-9MM";
+        } else {
+            slot.displayName = shortName;
+        }
     } else {
         outScene.loadedMapName = shortName;
     }

@@ -16,40 +16,38 @@ struct MaterialUniform {
     glm::vec4 detailParams;   // x = surfaceClass, y = detailStrength, z = edgeWear, w = grainScale
 };
 
-struct FrustumPlane {
-    glm::vec4 eq;
-};
-
-void extractFrustumPlanes(const glm::mat4& vp, FrustumPlane out[6]) noexcept {
+std::array<glm::vec4, 6> extractFrustumPlanes(const glm::mat4& vp) noexcept {
     const glm::vec4 r0(vp[0][0], vp[1][0], vp[2][0], vp[3][0]);
     const glm::vec4 r1(vp[0][1], vp[1][1], vp[2][1], vp[3][1]);
     const glm::vec4 r2(vp[0][2], vp[1][2], vp[2][2], vp[3][2]);
     const glm::vec4 r3(vp[0][3], vp[1][3], vp[2][3], vp[3][3]);
 
-    out[0].eq = r3 + r0;
-    out[1].eq = r3 - r0;
-    out[2].eq = r3 + r1;
-    out[3].eq = r3 - r1;
-    out[4].eq = r2;
-    out[5].eq = r3 - r2;
+    std::array<glm::vec4, 6> out{};
+    out[0] = r3 + r0;
+    out[1] = r3 - r0;
+    out[2] = r3 + r1;
+    out[3] = r3 - r1;
+    out[4] = r2;
+    out[5] = r3 - r2;
 
-    for (int i = 0; i < 6; ++i) {
-        const f32 len = glm::length(glm::vec3(out[i].eq));
+    for (glm::vec4& eq : out) {
+        const f32 len = glm::length(glm::vec3(eq));
         if (len > 1e-6f) {
-            out[i].eq /= len;
+            eq /= len;
         }
     }
+    return out;
 }
 
-bool aabbInFrustum(const AABB& box, const FrustumPlane planes[6]) noexcept {
-    for (int i = 0; i < 6; ++i) {
-        const glm::vec3 n(planes[i].eq);
+bool aabbInFrustum(const AABB& box, const std::array<glm::vec4, 6>& planes) noexcept {
+    for (const glm::vec4& eq : planes) {
+        const glm::vec3 n(eq);
         const glm::vec3 pVertex(
             n.x >= 0.0f ? box.max[0] : box.min[0],
             n.y >= 0.0f ? box.max[1] : box.min[1],
             n.z >= 0.0f ? box.max[2] : box.min[2]
         );
-        if (glm::dot(n, pVertex) + planes[i].eq.w < 0.0f) {
+        if (glm::dot(n, pVertex) + eq.w < 0.0f) {
             return false;
         }
     }
@@ -104,14 +102,17 @@ bool ForwardRenderer::initDevice(const PlatformServices& platform, bool preferDi
 bool ForwardRenderer::initScene(const PlatformServices& platform,
                                 bool preferFifo,
                                 const LoadedSceneData& sceneData,
+                                const MapManifest& manifest,
                                 const TelemetryHud& hud) {
     m_platform = &platform;
     m_preferFifo = preferFifo;
     m_submeshes = sceneData.submeshes;
     m_worldInstances = sceneData.instances;
-    m_viewmodelParts = sceneData.viewmodelParts;
+    m_hlodProxies = sceneData.hlodProxies;
+    for (u32 s = 0; s < LoadedSceneData::kMaxWeaponSlots; ++s) {
+        m_weaponSlotParts[s] = sceneData.weaponSlots[s].parts;
+    }
     m_loadedMapName = sceneData.loadedMapName;
-    m_loadedWeaponName = sceneData.loadedWeaponName;
     m_shellSubmeshIndex = sceneData.shellSubmeshIndex;
     m_shellMaterialIndex = sceneData.shellMaterialIndex;
     m_hasShellMesh = sceneData.hasShellMesh;
@@ -125,6 +126,12 @@ bool ForwardRenderer::initScene(const PlatformServices& platform,
                   return a.submeshIndex < b.submeshIndex;
               });
 
+    // Build pre-allocated static 8m x 8m spatial grid & HLOD clusters once at map load time
+    m_culler.build(m_worldInstances, m_hlodProxies, manifest.hlodClusters);
+
+    m_visibleWorldIndices.init(std::max<size_t>(kMaxVisibleInstances, m_worldInstances.size()));
+    m_visibleProxyIndices.init(std::max<size_t>(64, m_hlodProxies.size()));
+    m_visibleShadowIndices.init(std::max<size_t>(kMaxVisibleInstances, m_worldInstances.size()));
     m_drawBatches.init(kMaxVisibleInstances);
     m_viewmodelBatches.init(kMaxVisibleInstances);
     m_shadowBatches.init(kMaxVisibleInstances);
@@ -1647,14 +1654,13 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
 void ForwardRenderer::renderFrame(const FpsController& fps,
                                   const WeaponViewmodel& viewmodel,
                                   const PhysicsWorld& physics,
+                                  const BotSystem& bots,
                                   TelemetryHud& hud,
                                   const InputState& input,
+                                  const CombatRenderState& combat,
                                   f32 timeSec,
                                   f32 fpsValue,
                                   f32 frameTimeMs,
-                                  f32 fireFlash,
-                                  f32 reloadFlash,
-                                  f32 qualityFlash,
                                   const char* audioStatus,
                                   bool isAndroid) {
     if (m_framebufferResized) {
@@ -1688,7 +1694,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     // Texel-snapped directional shadow camera eliminates shadow edge swimming during movement
     const glm::vec3 sunDir = glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f));
     const glm::vec3 rawFocus = fps.eyePosition() + fps.forwardDir() * 14.0f;
-    constexpr f32 kShadowHalfExtent = 24.0f;
+    constexpr f32 kShadowHalfExtent = 28.0f;
     const f32 shadowTexelWorld = (kShadowHalfExtent * 2.0f) / static_cast<f32>(std::max(1u, m_quality.shadowMapResolution));
 
     const glm::mat4 baseLightView = glm::lookAt(sunDir * 44.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
@@ -1698,14 +1704,12 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     const glm::vec3 snappedFocus = glm::vec3(glm::inverse(baseLightView) * focusLS);
 
     const glm::mat4 lightView = glm::lookAt(snappedFocus + sunDir * 44.0f, snappedFocus, glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::mat4 lightProj = glm::ortho(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent, 1.0f, 92.0f);
+    glm::mat4 lightProj = glm::ortho(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent, 1.0f, 96.0f);
     lightProj[1][1] *= -1.0f;
     const glm::mat4 lightViewProj = lightProj * lightView;
 
-    FrustumPlane frustum[6];
-    extractFrustumPlanes(viewProj, frustum);
-    FrustumPlane shadowFrustum[6];
-    extractFrustumPlanes(lightViewProj, shadowFrustum);
+    const std::array<glm::vec4, 6> frustum = extractFrustumPlanes(viewProj);
+    const std::array<glm::vec4, 6> shadowFrustum = extractFrustumPlanes(lightViewProj);
 
     m_drawBatches.clear();
     m_viewmodelBatches.clear();
@@ -1714,64 +1718,104 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     GPUInstanceData* gpuInstances = static_cast<GPUInstanceData*>(frame.instanceSsboMapped);
     u32 gpuInstCount = 0;
     u32 culledCount = 0;
+    u32 hlodSwapped = 0;
 
-    for (u32 i = 0; i < static_cast<u32>(m_worldInstances.size()); ++i) {
-        const SceneInstance& inst = m_worldInstances[i];
-        if (!aabbInFrustum(inst.worldBounds, frustum)) {
-            ++culledCount;
-            continue;
-        }
-        if (gpuInstCount >= kMaxVisibleInstances) {
-            break;
-        }
+    // 1. Static 8m x 8m Spatial Grid camera frustum culling + >65m HLOD cluster proxy swap (zero alloc)
+    m_culler.cullCamera(frustum, fps.eyePosition(), SpatialCuller::kDefaultHlodDistanceMeters,
+                        m_visibleWorldIndices, m_visibleProxyIndices, culledCount, hlodSwapped);
 
+    if (m_visibleWorldIndices.size() > 1) {
+        std::sort(m_visibleWorldIndices.data(),
+                  m_visibleWorldIndices.data() + m_visibleWorldIndices.size());
+    }
+
+    auto appendMainBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx, bool useLm) noexcept {
+        if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
+            return;
+        }
         const u32 slotIdx = gpuInstCount++;
-        std::memcpy(gpuInstances[slotIdx].model, &inst.model[0][0], sizeof(f32) * 16);
-        gpuInstances[slotIdx].materialAndFlags[0] = inst.materialIndex;
-        gpuInstances[slotIdx].materialAndFlags[1] = inst.useLightmap ? 1u : 0u;
+        std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
+        gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
+        gpuInstances[slotIdx].materialAndFlags[1] = useLm ? 1u : 0u;
         gpuInstances[slotIdx].materialAndFlags[2] = 0;
         gpuInstances[slotIdx].materialAndFlags[3] = 0;
 
-        const MeshSubmesh& sub = m_submeshes[inst.submeshIndex];
+        const MeshSubmesh& sub = m_submeshes[subIdx];
         if (!m_drawBatches.empty() &&
             m_drawBatches[m_drawBatches.size() - 1].firstIndex == sub.firstIndex &&
             m_drawBatches[m_drawBatches.size() - 1].vertexOffset == sub.vertexOffset &&
-            m_drawBatches[m_drawBatches.size() - 1].materialIndex == inst.materialIndex &&
+            m_drawBatches[m_drawBatches.size() - 1].materialIndex == matIdx &&
             m_drawBatches[m_drawBatches.size() - 1].firstInstance + m_drawBatches[m_drawBatches.size() - 1].instanceCount == slotIdx) {
             m_drawBatches[m_drawBatches.size() - 1].instanceCount += 1;
         } else {
-            m_drawBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, inst.materialIndex, slotIdx, 1});
+            m_drawBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, slotIdx, 1});
         }
-    }
+    };
 
-    // Frustum-culled directional shadow caster batches
-    for (u32 i = 0; i < static_cast<u32>(m_worldInstances.size()); ++i) {
-        const SceneInstance& inst = m_worldInstances[i];
-        if (!inst.castsShadow || gpuInstCount >= kMaxVisibleInstances) {
-            continue;
-        }
-        if (!aabbInFrustum(inst.worldBounds, shadowFrustum)) {
-            continue;
+    auto appendShadowBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx) noexcept {
+        if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
+            return;
         }
         const u32 slotIdx = gpuInstCount++;
-        std::memcpy(gpuInstances[slotIdx].model, &inst.model[0][0], sizeof(f32) * 16);
-        gpuInstances[slotIdx].materialAndFlags[0] = inst.materialIndex;
+        std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
+        gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
         gpuInstances[slotIdx].materialAndFlags[1] = 0;
         gpuInstances[slotIdx].materialAndFlags[2] = 0;
         gpuInstances[slotIdx].materialAndFlags[3] = 0;
 
-        const MeshSubmesh& sub = m_submeshes[inst.submeshIndex];
+        const MeshSubmesh& sub = m_submeshes[subIdx];
         if (!m_shadowBatches.empty() &&
             m_shadowBatches[m_shadowBatches.size() - 1].firstIndex == sub.firstIndex &&
             m_shadowBatches[m_shadowBatches.size() - 1].vertexOffset == sub.vertexOffset &&
             m_shadowBatches[m_shadowBatches.size() - 1].firstInstance + m_shadowBatches[m_shadowBatches.size() - 1].instanceCount == slotIdx) {
             m_shadowBatches[m_shadowBatches.size() - 1].instanceCount += 1;
         } else {
-            m_shadowBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, inst.materialIndex, slotIdx, 1});
+            m_shadowBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, slotIdx, 1});
+        }
+    };
+
+    for (size_t k = 0; k < m_visibleWorldIndices.size(); ++k) {
+        const SceneInstance& inst = m_worldInstances[m_visibleWorldIndices[k]];
+        appendMainBatch(inst.model, inst.submeshIndex, inst.materialIndex, inst.useLightmap);
+    }
+
+    // Swapped >65m HLOD building proxy draws
+    for (size_t k = 0; k < m_visibleProxyIndices.size(); ++k) {
+        const u32 pIdx = m_visibleProxyIndices[k];
+        if (pIdx < m_hlodProxies.size()) {
+            const SceneInstance& proxy = m_hlodProxies[pIdx];
+            appendMainBatch(proxy.model, proxy.submeshIndex, proxy.materialIndex, proxy.useLightmap);
         }
     }
 
-    // Instanced 3D ejecting brass shell casings
+    // 2. Dynamic hierarchical AI tactical operators (frustum-culled per part, zero alloc)
+    const u32 botPartCount = bots.renderPartCount();
+    const BotRenderPart* botParts = bots.renderParts();
+    for (u32 p = 0; p < botPartCount; ++p) {
+        const BotRenderPart& bp = botParts[p];
+        if (aabbInFrustum(bp.worldBounds, frustum)) {
+            appendMainBatch(bp.model, bp.submeshIndex, bp.materialIndex, false);
+        }
+    }
+
+    // 3. Spatial-grid directional shadow caster batches + bot shadows
+    m_culler.cullShadow(shadowFrustum, m_visibleShadowIndices);
+    if (m_visibleShadowIndices.size() > 1) {
+        std::sort(m_visibleShadowIndices.data(),
+                  m_visibleShadowIndices.data() + m_visibleShadowIndices.size());
+    }
+    for (size_t k = 0; k < m_visibleShadowIndices.size(); ++k) {
+        const SceneInstance& inst = m_worldInstances[m_visibleShadowIndices[k]];
+        appendShadowBatch(inst.model, inst.submeshIndex, inst.materialIndex);
+    }
+    for (u32 p = 0; p < botPartCount; ++p) {
+        const BotRenderPart& bp = botParts[p];
+        if (aabbInFrustum(bp.worldBounds, shadowFrustum)) {
+            appendShadowBatch(bp.model, bp.submeshIndex, bp.materialIndex);
+        }
+    }
+
+    // 4. Instanced 3D ejecting brass shell casings
     if (m_hasShellMesh && physics.shellCount() > 0 && gpuInstCount < kMaxVisibleInstances) {
         const u32 shCnt = physics.shellCount();
         const EjectedShell* shells = physics.shells();
@@ -1797,10 +1841,12 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         }
     }
 
-    // Dedicated 1P weapon viewmodel batches (uses weaponViewProjMatrix & [0.0, 0.08] depth range)
-    if (!m_viewmodelParts.empty()) {
+    // 5. Dedicated 1P weapon viewmodel batches for active weapon slot (M4A1 / MP5-9MM)
+    const u32 activeSlot = std::min(viewmodel.activeSlot(), LoadedSceneData::kMaxWeaponSlots - 1u);
+    const auto& activeParts = m_weaponSlotParts[activeSlot];
+    if (!activeParts.empty()) {
         const glm::mat4 weaponRoot = viewmodel.weaponRootMatrix(fps);
-        for (const SceneInstance& part : m_viewmodelParts) {
+        for (const SceneInstance& part : activeParts) {
             if (gpuInstCount >= kMaxVisibleInstances) {
                 break;
             }
@@ -1840,7 +1886,6 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     ubo.shCoeffs[2][0] = 0.44f; ubo.shCoeffs[2][1] = 0.48f; ubo.shCoeffs[2][2] = 0.54f; ubo.shCoeffs[2][3] = 1.0f;
     ubo.shCoeffs[3][0] = 0.36f; ubo.shCoeffs[3][1] = 0.42f; ubo.shCoeffs[3][2] = 0.50f; ubo.shCoeffs[3][3] = 1.0f;
 
-    // Keep offscreen linear (hardware sRGB-encodes when m_offscreenIsSrgb == true; resolve pass handles swapchain sRGB)
     ubo.shadowParams[0] = 1.0f / static_cast<f32>(m_quality.shadowMapResolution);
     ubo.shadowParams[1] = 0.0012f;
     ubo.shadowParams[2] = 0.018f;
@@ -1867,11 +1912,14 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         std::memcpy(frame.particleVertexMapped, physics.particleVertices(), particleVertCount * sizeof(ParticleVertex));
     }
 
+    const HitConfirmEvent& hc = bots.hitConfirm();
+
     TelemetrySnapshot snap;
     snap.fps = fpsValue;
     snap.frameTimeMs = frameTimeMs;
     snap.drawCalls = m_lastDrawCalls;
     snap.culledObjects = m_lastCulledCount;
+    snap.hlodSwappedClusters = m_lastHlodSwapped;
     snap.totalObjects = static_cast<u32>(m_worldInstances.size());
     snap.resolutionScale = m_quality.resolutionScale;
     snap.qualityName = m_quality.name;
@@ -1880,17 +1928,35 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.lastHitDist = physics.lastHitDistance();
     snap.audioStatus = audioStatus;
     snap.mapName = m_loadedMapName.c_str();
-    snap.weaponName = m_loadedWeaponName.c_str();
+    snap.weaponName = viewmodel.activeWeaponName();
+    snap.weaponSlot = viewmodel.activeSlot();
     snap.magAmmo = viewmodel.magAmmo();
+    snap.magCapacity = viewmodel.magCapacity();
     snap.reserveAmmo = viewmodel.reserveAmmo();
     snap.reloadProgress = viewmodel.reloadProgress();
     snap.reloading = viewmodel.isReloading();
-    snap.fireFlash = fireFlash;
-    snap.reloadFlash = reloadFlash;
-    snap.qualityFlash = qualityFlash;
+    snap.fireFlash = combat.fireFlash;
+    snap.reloadFlash = combat.reloadFlash;
+    snap.swapFlash = combat.swapFlash;
+    snap.qualityFlash = combat.qualityFlash;
     snap.adsBlend = viewmodel.adsBlend();
+    snap.moveSpeedNorm = fps.speedNormalized();
+    snap.recoilBloom = viewmodel.recoilBloom();
+    snap.isCrouchingOrSliding = fps.isCrouching() || fps.isSliding();
     snap.astcActive = m_ctx.supportsAstcLdr();
     snap.isAndroid = isAndroid;
+    snap.telemetryExpanded = combat.telemetryExpanded;
+    snap.playerHealth = combat.playerHealth;
+    snap.playerMaxHealth = combat.playerMaxHealth;
+    snap.playerKills = bots.playerKills();
+    snap.aliveBots = bots.aliveBotCount();
+    snap.totalBots = bots.activeBotSlotCount();
+    snap.hitMarkerAlpha = (hc.active && hc.duration > 1e-4f) ? std::clamp(hc.timer / hc.duration, 0.0f, 1.0f) : 0.0f;
+    snap.hitMarkerCritical = hc.active && (hc.zone == HitZone::Head || hc.lethal);
+    snap.hitMarkerLethal = hc.active && hc.lethal;
+    snap.killFeed = bots.killFeed();
+    snap.killFeedCount = bots.killFeedCapacity();
+    snap.timeSec = timeSec;
     hud.buildFrame(snap, input);
 
     const u32 hudVertCount = std::min(hud.vertexCount(), kMaxHudVertices);
@@ -2041,7 +2107,15 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         struct {
             glm::mat4 preTransform;
             glm::vec4 params;
-        } resPc{m_swapchain.preRotationMatrix(), {m_swapchain.isSrgb() ? 0.0f : 1.0f, viewmodel.shootBlurIntensity(), 0.0f, 0.0f}};
+        } resPc{
+            m_swapchain.preRotationMatrix(),
+            {
+                m_swapchain.isSrgb() ? 0.0f : 1.0f,
+                viewmodel.shootBlurIntensity(),
+                combat.damageVignetteIntensity,
+                combat.damageVignetteAngleRad
+            }
+        };
         vkCmdPushConstants(cmd, m_resolvePipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                            0, sizeof(resPc), &resPc);
         vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -2072,6 +2146,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
 
     m_lastDrawCalls = drawCallsThisFrame;
     m_lastCulledCount = culledCount;
+    m_lastHlodSwapped = hlodSwapped;
 
     const VkSemaphore renderDoneSem = m_renderFinishedSemaphores[imageIndex];
     const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;

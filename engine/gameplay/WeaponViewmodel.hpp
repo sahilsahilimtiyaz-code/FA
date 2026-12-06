@@ -5,6 +5,7 @@
 #include "engine/assets/GltfLoader.hpp"
 #include "engine/gameplay/FpsController.hpp"
 #include <glm/glm.hpp>
+#include <array>
 
 namespace g68 {
 
@@ -13,6 +14,8 @@ enum class WeaponState : u8 {
     Firing = 1,
     ReloadTactical = 2,
     ReloadEmpty = 3,
+    SwappingOut = 4,
+    SwappingIn = 5,
 };
 
 struct SpringVec3 {
@@ -39,24 +42,46 @@ struct ViewmodelAlignmentConfig {
     glm::vec3 adsPose{0.0f, -0.165f, -0.10f};
 };
 
+struct WeaponSpec {
+    const char* displayName = "M4A1";
+    u32 magCapacity = 30;
+    u32 startingReserve = 120;
+    f32 fireIntervalSec = 0.080f;      // 750 RPM
+    f32 reloadTacticalSec = 1.95f;
+    f32 reloadEmptySec = 2.45f;
+    f32 recoilPosScale = 1.0f;
+    f32 recoilRotScale = 1.0f;
+    f32 cameraKickScale = 1.0f;
+    f32 springStiffness = 240.0f;
+    f32 springDamping = 28.0f;
+    f32 bloomPerShot = 0.19f;
+    f32 headDamage = 85.0f;
+    f32 bodyDamage = 32.0f;
+    f32 limbDamage = 22.0f;
+    f32 falloffStartDist = 35.0f;
+    f32 falloffEndDist = 85.0f;
+    glm::vec3 hipPose{0.19f, -0.175f, -0.33f};
+    glm::vec3 adsPose{0.0f, -0.165f, -0.10f};
+    glm::vec3 muzzleLocalPos{0.0f, 0.012f, -0.45f};
+    glm::vec3 ejectionPortLocalPos{0.025f, 0.015f, -0.02f};
+    glm::vec3 leftHandAnchor{0.0f, 0.085f, -0.32f};
+    glm::vec3 magAnchor{0.0f, 0.040f, -0.155f};
+    glm::vec3 chargingHandleAnchor{0.0f, 0.135f, 0.0f};
+};
+
 class WeaponViewmodel {
 public:
-    static constexpr u32 kMagCapacity = 30;
-    static constexpr u32 kStartingReserve = 120;
-    static constexpr f32 kFireIntervalSec = 0.08f; // 750 RPM
-    static constexpr f32 kReloadTacticalSec = 2.0f;
-    static constexpr f32 kReloadEmptySec = 2.5f;
+    static constexpr u32 kSlotCount = LoadedSceneData::kMaxWeaponSlots;
+    static constexpr f32 kSwapHalfDurationSec = 0.18f; // 0.36s total drop/raise
 
+    WeaponViewmodel() noexcept;
+
+    void configureSlot(u32 slotIdx, const WeaponModelData& modelData) noexcept;
     void setConfig(const ViewmodelAlignmentConfig& cfg) noexcept { m_config = cfg; }
     const ViewmodelAlignmentConfig& config() const noexcept { return m_config; }
-    void setAdsPose(glm::vec3 adsPose) noexcept { m_config.adsPose = adsPose; }
-    void setMuzzleLocalPos(glm::vec3 localPos) noexcept { m_muzzleLocalPos = localPos; }
-    void setEjectionPortLocalPos(glm::vec3 localPos) noexcept { m_ejectionPortLocalPos = localPos; }
-    void setReloadAnchors(glm::vec3 leftHand, glm::vec3 mag, glm::vec3 chargingHandle) noexcept {
-        m_leftHandAnchor = leftHand;
-        m_magAnchor = mag;
-        m_chargingHandleAnchor = chargingHandle;
-    }
+
+    void refillAllAmmo() noexcept;
+    void requestSwap(u32 targetSlot) noexcept;
 
     void update(f32 dt, const InputState& input, FpsController& fps) noexcept;
 
@@ -66,39 +91,51 @@ public:
     glm::vec3 muzzleWorldPos(const FpsController& fps) const noexcept;
     glm::vec3 ejectionPortWorldPos(const FpsController& fps) const noexcept;
 
+    u32 activeSlot() const noexcept { return m_activeSlot; }
+    const WeaponSpec& activeSpec() const noexcept { return m_slots[m_activeSlot].spec; }
+    const char* activeWeaponName() const noexcept { return m_slots[m_activeSlot].nameBuf; }
+
     f32 fovDegrees() const noexcept { return m_config.viewmodelFovDeg; }
     f32 adsBlend() const noexcept { return m_adsBlend; }
     f32 muzzleFlashIntensity() const noexcept { return m_muzzleFlash; }
     f32 shootBlurIntensity() const noexcept { return m_shootBlur; }
+    f32 recoilBloom() const noexcept { return m_recoilBloom; }
 
     WeaponState state() const noexcept { return m_state; }
     bool isReloading() const noexcept {
         return m_state == WeaponState::ReloadTactical || m_state == WeaponState::ReloadEmpty;
     }
+    bool isSwapping() const noexcept {
+        return m_state == WeaponState::SwappingOut || m_state == WeaponState::SwappingIn;
+    }
     f32 reloadProgress() const noexcept;
-    u32 magAmmo() const noexcept { return m_magAmmo; }
-    u32 reserveAmmo() const noexcept { return m_reserveAmmo; }
+    u32 magAmmo() const noexcept { return m_slots[m_activeSlot].magAmmo; }
+    u32 magCapacity() const noexcept { return m_slots[m_activeSlot].spec.magCapacity; }
+    u32 reserveAmmo() const noexcept { return m_slots[m_activeSlot].reserveAmmo; }
 
     bool firedThisFrame() const noexcept { return m_firedThisFrame; }
     bool dryFireJustTriggered() const noexcept { return m_dryFireTriggered; }
     bool reloadMagOutJustTriggered() const noexcept { return m_reloadMagOutTriggered; }
     bool reloadMagInJustTriggered() const noexcept { return m_reloadMagInTriggered; }
     bool reloadBoltJustTriggered() const noexcept { return m_reloadBoltTriggered; }
+    bool weaponSwapJustTriggered() const noexcept { return m_weaponSwapTriggered; }
 
 private:
+    struct SlotRuntime {
+        WeaponSpec spec{};
+        char nameBuf[24] = "M4A1";
+        u32 magAmmo = 30;
+        u32 reserveAmmo = 120;
+    };
+
     void beginReload(bool emptyReload) noexcept;
 
     ViewmodelAlignmentConfig m_config{};
-    glm::vec3 m_muzzleLocalPos{0.0f, 0.012f, -0.45f};
-    glm::vec3 m_ejectionPortLocalPos{0.025f, 0.015f, -0.02f};
-    glm::vec3 m_leftHandAnchor{0.0f, 0.085f, -0.32f};
-    glm::vec3 m_magAnchor{0.0f, 0.040f, -0.155f};
-    glm::vec3 m_chargingHandleAnchor{0.0f, 0.135f, 0.0f};
+    std::array<SlotRuntime, kSlotCount> m_slots{};
+    u32 m_activeSlot = 0;
+    u32 m_pendingSlot = 0;
 
     WeaponState m_state = WeaponState::Ready;
-    u32 m_magAmmo = kMagCapacity;
-    u32 m_reserveAmmo = kStartingReserve;
-
     SpringVec3 m_posSpring{};
     SpringVec3 m_rotSpring{}; // x = pitch, y = yaw, z = roll (radians)
 
@@ -106,10 +143,12 @@ private:
     f32 m_sprintBlend = 0.0f;
     f32 m_slideBlend = 0.0f;
     f32 m_reloadTimer = 0.0f;
-    f32 m_reloadDuration = kReloadTacticalSec;
+    f32 m_reloadDuration = 1.95f;
+    f32 m_swapTimer = 0.0f;
     f32 m_fireCooldown = 0.0f;
     f32 m_muzzleFlash = 0.0f;
     f32 m_shootBlur = 0.0f;
+    f32 m_recoilBloom = 0.0f;
     f32 m_boltCycle = 0.0f;
     f32 m_triggerPull = 0.0f;
     f32 m_swayX = 0.0f;
@@ -123,6 +162,7 @@ private:
     bool m_reloadMagOutTriggered = false;
     bool m_reloadMagInTriggered = false;
     bool m_reloadBoltTriggered = false;
+    bool m_weaponSwapTriggered = false;
     bool m_cueOutPlayed = false;
     bool m_cueInPlayed = false;
     bool m_cueBoltPlayed = false;

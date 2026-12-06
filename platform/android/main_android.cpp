@@ -44,7 +44,9 @@ struct TouchState {
     int32_t adsPointerId = -1;
     int32_t slidePointerId = -1;
     int32_t reloadPointerId = -1;
+    int32_t swapPointerId = -1;
     int32_t qualityPointerId = -1;
+    int32_t telemetryPointerId = -1;
 
     g68::f32 moveOriginX = 0.0f;
     g68::f32 moveOriginY = 0.0f;
@@ -87,7 +89,11 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             const g68::f32 y = GameActivityPointerAxes_getY(&ptr) * scaleY;
 
             // Always test button hitboxes FIRST before joystick or right-side camera-look zone
-            if (layout.qualityBtn.contains(x, y)) {
+            if (layout.telemetryPill.contains(x, y)) {
+                rt.touch.telemetryPointerId = ptr.id;
+                rt.input.telemetryPillHeld = true;
+                rt.input.toggleTelemetryPressed = true;
+            } else if (layout.qualityBtn.contains(x, y)) {
                 rt.touch.qualityPointerId = ptr.id;
                 rt.input.qualityHeld = true;
                 rt.input.cycleQualityPressed = true;
@@ -105,6 +111,10 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.touch.reloadPointerId = ptr.id;
                 rt.input.reloadHeld = true;
                 rt.input.reloadPressed = true;
+            } else if (layout.swapBtn.contains(x, y)) {
+                rt.touch.swapPointerId = ptr.id;
+                rt.input.swapWeaponHeld = true;
+                rt.input.swapWeaponPressed = true;
             } else if (x < W * 0.45f && rt.touch.movePointerId == -1) {
                 rt.touch.movePointerId = ptr.id;
                 rt.touch.moveOriginX = x;
@@ -180,9 +190,17 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.touch.reloadPointerId = -1;
                 rt.input.reloadHeld = false;
             }
+            if (id == rt.touch.swapPointerId) {
+                rt.touch.swapPointerId = -1;
+                rt.input.swapWeaponHeld = false;
+            }
             if (id == rt.touch.qualityPointerId) {
                 rt.touch.qualityPointerId = -1;
                 rt.input.qualityHeld = false;
+            }
+            if (id == rt.touch.telemetryPointerId) {
+                rt.touch.telemetryPointerId = -1;
+                rt.input.telemetryPillHeld = false;
             }
         };
 
@@ -193,7 +211,9 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             releaseId(rt.touch.adsPointerId);
             releaseId(rt.touch.slidePointerId);
             releaseId(rt.touch.reloadPointerId);
+            releaseId(rt.touch.swapPointerId);
             releaseId(rt.touch.qualityPointerId);
+            releaseId(rt.touch.telemetryPointerId);
         } else if (actionIndex >= 0 && actionIndex < static_cast<int32_t>(ev.pointerCount)) {
             releaseId(ev.pointers[actionIndex].id);
         }

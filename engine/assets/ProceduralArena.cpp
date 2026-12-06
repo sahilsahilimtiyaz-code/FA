@@ -165,7 +165,7 @@ void appendTaperedLimbVerts(LoadedSceneData& scene, u32 baseVertex,
     }
 }
 
-void addViewmodelBox(LoadedSceneData& scene, glm::vec3 center, glm::vec3 halfExtents,
+void addViewmodelBox(LoadedSceneData& scene, u32 slotIdx, glm::vec3 center, glm::vec3 halfExtents,
                      u32 materialIndex, WeaponPartRole role, glm::mat4 extraRot = glm::mat4(1.0f)) {
     const u32 subIdx = appendBoxSubmesh(scene, halfExtents, 1.0f, materialIndex);
     const glm::mat4 model = glm::translate(glm::mat4(1.0f), center) * extraRot;
@@ -178,25 +178,26 @@ void addViewmodelBox(LoadedSceneData& scene, glm::vec3 center, glm::vec3 halfExt
     inst.useLightmap = false;
     inst.isViewmodel = true;
     inst.partRole = role;
-    scene.viewmodelParts.push_back(inst);
+    scene.weaponSlots[slotIdx].parts.push_back(inst);
 }
 
-// Builds a ground/floor slab with world-mapped UV1 lightmap coords [0, 1] across [-30, 30]
+// Builds a ground/floor slab with world-mapped UV1 lightmap coords [0, 1] across [-48, 48]
 u32 appendGroundSubmesh(LoadedSceneData& scene, glm::vec3 halfExtents, f32 uvScale, u32 materialIndex) {
     const u32 subIdx = appendBoxSubmesh(scene, halfExtents, uvScale, materialIndex);
     const MeshSubmesh& sub = scene.submeshes[subIdx];
     for (u32 v = 0; v < 24; ++v) {
         Vertex& vert = scene.vertices[static_cast<u32>(sub.vertexOffset) + v];
         vert.uv1 = {
-            std::clamp(vert.pos.x / 60.0f + 0.5f, 0.0f, 1.0f),
-            std::clamp(vert.pos.z / 60.0f + 0.5f, 0.0f, 1.0f),
+            std::clamp(vert.pos.x / 96.0f + 0.5f, 0.0f, 1.0f),
+            std::clamp(vert.pos.z / 96.0f + 0.5f, 0.0f, 1.0f),
         };
     }
     return subIdx;
 }
 
 void addWorldInstance(LoadedSceneData& scene, u32 submeshIdx, const glm::mat4& model,
-                      bool castsShadow = true, bool useLightmap = true, bool addCollision = true) {
+                      bool castsShadow = true, bool useLightmap = true, bool addCollision = true,
+                      SurfaceMaterial surface = SurfaceMaterial::Concrete) {
     const MeshSubmesh& sub = scene.submeshes[submeshIdx];
     SceneInstance inst;
     inst.model = model;
@@ -217,6 +218,7 @@ void addWorldInstance(LoadedSceneData& scene, u32 submeshIdx, const glm::mat4& m
                 glm::vec3(model * glm::vec4(scene.vertices[ia].pos, 1.0f)),
                 glm::vec3(model * glm::vec4(scene.vertices[ib].pos, 1.0f)),
                 glm::vec3(model * glm::vec4(scene.vertices[ic].pos, 1.0f)),
+                surface,
             });
         }
     }
@@ -405,43 +407,7 @@ void ProceduralArena::buildEnvironment(bool buildFallbackMap,
     }
 
     if (buildFallbackWeapon) {
-        const u32 matGun = makeMat({1.0f, 1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, 0.0f, {0, 0, 0},
-                                   gunAlbedo, flatNormalTex, gunMR, -1, 1u, 0.90f, 0.68f, 230.0f);
-        const u32 matHandguard = makeMat({0.08f, 0.085f, 0.092f, 1.0f}, 0.08f, 0.66f, 0.0f, {0, 0, 0},
-                                         whiteTex, flatNormalTex, whiteTex, -1, 2u, 0.85f, 0.28f, 290.0f);
-
-        struct PartDef {
-            glm::vec3 halfExtents;
-            glm::mat4 local;
-            u32 mat;
-            WeaponPartRole role;
-        };
-        const PartDef parts[3] = {
-            {{0.028f, 0.040f, 0.19f}, glm::mat4(1.0f), matGun, WeaponPartRole::Body},
-            {{0.022f, 0.024f, 0.16f}, glm::translate(glm::mat4(1.0f), {0.0f, 0.010f, -0.27f}), matHandguard, WeaponPartRole::Body},
-            {{0.015f, 0.075f, 0.032f}, glm::rotate(glm::translate(glm::mat4(1.0f), {0.0f, -0.095f, -0.04f}), glm::radians(8.0f), {1.0f, 0.0f, 0.0f}), matHandguard, WeaponPartRole::Magazine},
-        };
-
-        for (const PartDef& p : parts) {
-            const u32 subIdx = appendBoxSubmesh(outScene, p.halfExtents, 1.0f, p.mat);
-            SceneInstance inst;
-            inst.model = p.local;
-            inst.submeshIndex = subIdx;
-            inst.materialIndex = p.mat;
-            inst.worldBounds = transformAABB(outScene.submeshes[subIdx].localBounds, p.local);
-            inst.castsShadow = false;
-            inst.useLightmap = false;
-            inst.isViewmodel = true;
-            inst.partRole = p.role;
-            outScene.viewmodelParts.push_back(inst);
-        }
-
-        outScene.weaponOpticMountLocalPos = {0.0f, 0.040f, -0.02f};
-        outScene.weaponRightHandAnchor = {0.0f, -0.055f, 0.06f};
-        outScene.weaponLeftHandAnchor = {0.0f, -0.014f, -0.26f};
-        outScene.weaponMagAnchor = {0.0f, -0.095f, -0.04f};
-        outScene.weaponChargingHandleAnchor = {0.0f, 0.036f, 0.12f};
-        outScene.hasWeaponOpticMount = true;
+        buildFallbackWeaponSlot(0, outScene);
     }
 
     // Build shared 3D brass shell casing cylinder submesh once for shell ejection FX
@@ -484,8 +450,65 @@ void ProceduralArena::buildEnvironment(bool buildFallbackMap,
     }
 }
 
-void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene) {
-    if (outScene.viewmodelParts.empty() || outScene.textures.size() < 3) {
+void ProceduralArena::buildFallbackWeaponSlot(u32 slotIdx, LoadedSceneData& outScene) {
+    if (slotIdx >= LoadedSceneData::kMaxWeaponSlots || outScene.textures.size() < 13) {
+        return;
+    }
+    constexpr i32 whiteTex = 0;
+    constexpr i32 flatNormalTex = 1;
+    constexpr i32 blackTex = 2;
+    constexpr i32 gunAlbedo = 11;
+    constexpr i32 gunMR = 12;
+
+    auto makeSlotMat = [&](glm::vec4 color, f32 metal, f32 rough, i32 albedo, i32 mr,
+                           u32 surfaceClass, f32 detailStr, f32 edgeWear, f32 grainScale) -> u32 {
+        MaterialDesc md;
+        md.baseColorFactor = color;
+        md.metallicFactor = metal;
+        md.roughnessFactor = rough;
+        md.alphaCutoff = 0.5f;
+        md.albedoTexIndex = albedo;
+        md.normalTexIndex = flatNormalTex;
+        md.mrTexIndex = mr;
+        md.occlusionTexIndex = whiteTex;
+        md.emissiveTexIndex = blackTex;
+        md.lightmapTexIndex = -1;
+        md.surfaceClass = surfaceClass;
+        md.detailStrength = detailStr;
+        md.edgeWear = edgeWear;
+        md.grainScale = grainScale;
+        outScene.materials.push_back(md);
+        return static_cast<u32>(outScene.materials.size() - 1);
+    };
+
+    const u32 matGun = makeSlotMat({1.0f, 1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, gunAlbedo, gunMR, 1u, 0.90f, 0.68f, 230.0f);
+    const u32 matPolymer = makeSlotMat({0.08f, 0.085f, 0.092f, 1.0f}, 0.08f, 0.66f, whiteTex, whiteTex, 2u, 0.85f, 0.28f, 290.0f);
+
+    WeaponModelData& slot = outScene.weaponSlots[slotIdx];
+    const f32 lenScale = (slotIdx == 0) ? 1.0f : 0.78f;
+
+    addViewmodelBox(outScene, slotIdx, {0.0f, 0.0f, 0.0f}, {0.026f, 0.038f, 0.18f * lenScale}, matGun, WeaponPartRole::Body);
+    addViewmodelBox(outScene, slotIdx, {0.0f, 0.010f, -0.25f * lenScale}, {0.020f, 0.022f, 0.15f * lenScale}, matPolymer, WeaponPartRole::Body);
+    addViewmodelBox(outScene, slotIdx, {0.0f, -0.092f, -0.04f * lenScale}, {0.014f, 0.072f, 0.028f},
+                    matPolymer, WeaponPartRole::Magazine, glm::rotate(glm::mat4(1.0f), glm::radians(8.0f), {1.0f, 0.0f, 0.0f}));
+
+    slot.displayName = (slotIdx == 0) ? "M4A1" : "MP5-9MM";
+    slot.muzzleLocalPos = {0.0f, 0.012f, -0.42f * lenScale};
+    slot.ejectionPortLocalPos = {0.024f, 0.014f, -0.02f};
+    slot.opticMountLocalPos = {0.0f, 0.038f, -0.02f};
+    slot.rightHandAnchor = {0.0f, -0.055f, 0.06f};
+    slot.leftHandAnchor = {0.0f, -0.014f, -0.24f * lenScale};
+    slot.magAnchor = {0.0f, -0.092f, -0.04f * lenScale};
+    slot.chargingHandleAnchor = {0.0f, 0.036f, 0.10f * lenScale};
+    slot.hasOpticMount = true;
+}
+
+void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slotIdx) {
+    if (slotIdx >= LoadedSceneData::kMaxWeaponSlots) {
+        return;
+    }
+    WeaponModelData& slot = outScene.weaponSlots[slotIdx];
+    if (slot.parts.empty() || outScene.textures.size() < 3) {
         return;
     }
 
@@ -531,60 +554,45 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene) {
     const u32 matWatchDial = makeAttachMat({0.20f, 0.95f, 0.55f, 1.0f}, 0.0f, 0.2f, 1.8f, {0.22f, 0.95f, 0.52f},
                                            4u, 0.0f, 0.0f, 1.0f);
 
-    // -------------------------------------------------------------------------
     // 1. Tactical Holographic / EOTech-Style Red-Dot Optic Housing + Reticle
-    // -------------------------------------------------------------------------
-    if (outScene.hasWeaponOpticMount) {
-        const glm::vec3 M = outScene.weaponOpticMountLocalPos;
+    if (slot.hasOpticMount) {
+        const glm::vec3 M = slot.opticMountLocalPos;
 
-        // Quick-detach Picatinny rail clamp base
-        addViewmodelBox(outScene, M + glm::vec3(0.0f, 0.0055f, -0.004f), {0.0145f, 0.0055f, 0.036f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3(0.0f, 0.0055f, -0.004f), {0.0145f, 0.0055f, 0.036f},
                         matOpticMetal, WeaponPartRole::Body);
-        // Side QD lever block on left
-        addViewmodelBox(outScene, M + glm::vec3(-0.0165f, 0.0055f, -0.002f), {0.0030f, 0.0040f, 0.015f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3(-0.0165f, 0.0055f, -0.002f), {0.0030f, 0.0040f, 0.015f},
                         matOpticPolymer, WeaponPartRole::Body);
-        // Forward CR123 battery/laser emitter compartment
-        addViewmodelBox(outScene, M + glm::vec3(0.0f, 0.0145f, -0.028f), {0.0165f, 0.0075f, 0.016f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3(0.0f, 0.0145f, -0.028f), {0.0165f, 0.0075f, 0.016f},
                         matOpticPolymer, WeaponPartRole::Body);
-        // Lower optical deck bezel
-        addViewmodelBox(outScene, M + glm::vec3(0.0f, 0.0125f, 0.004f), {0.0175f, 0.0028f, 0.022f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3(0.0f, 0.0125f, 0.004f), {0.0175f, 0.0028f, 0.022f},
                         matOpticMetal, WeaponPartRole::Body);
-        // Left & right open-window protective hood walls (wide unobstructed 31mm x 28mm sight window)
-        addViewmodelBox(outScene, M + glm::vec3(-0.0175f, 0.0295f, 0.004f), {0.0022f, 0.0160f, 0.021f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3(-0.0175f, 0.0295f, 0.004f), {0.0022f, 0.0160f, 0.021f},
                         matOpticMetal, WeaponPartRole::Body);
-        addViewmodelBox(outScene, M + glm::vec3( 0.0175f, 0.0295f, 0.004f), {0.0022f, 0.0160f, 0.021f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3( 0.0175f, 0.0295f, 0.004f), {0.0022f, 0.0160f, 0.021f},
                         matOpticMetal, WeaponPartRole::Body);
-        // Top protective hood canopy
-        addViewmodelBox(outScene, M + glm::vec3(0.0f, 0.0468f, 0.004f), {0.0196f, 0.0022f, 0.021f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3(0.0f, 0.0468f, 0.004f), {0.0196f, 0.0022f, 0.021f},
                         matOpticMetal, WeaponPartRole::Body);
-        // Right-side windage & elevation adjustment drums
-        addViewmodelBox(outScene, M + glm::vec3(0.0195f, 0.0185f, -0.008f), {0.0028f, 0.0038f, 0.0038f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3(0.0195f, 0.0185f, -0.008f), {0.0028f, 0.0038f, 0.0038f},
                         matOpticPolymer, WeaponPartRole::Body);
-        addViewmodelBox(outScene, M + glm::vec3(0.0195f, 0.0185f,  0.006f), {0.0028f, 0.0038f, 0.0038f},
+        addViewmodelBox(outScene, slotIdx, M + glm::vec3(0.0195f, 0.0185f,  0.006f), {0.0028f, 0.0038f, 0.0038f},
                         matOpticPolymer, WeaponPartRole::Body);
 
-        // Unlit glowing holographic red-dot reticle suspended dead-center inside the open window
         const glm::vec3 R = M + glm::vec3(0.0f, 0.0295f, 0.004f);
-        // Crisp 1-MOA center red dot
-        addViewmodelBox(outScene, R, {0.00062f, 0.00062f, 0.00045f}, matReticleRed, WeaponPartRole::Body);
-        // 4 subtle EOTech cardinal reticle ticks framing the dot
+        addViewmodelBox(outScene, slotIdx, R, {0.00062f, 0.00062f, 0.00045f}, matReticleRed, WeaponPartRole::Body);
         constexpr f32 kTickOff = 0.0054f;
         constexpr f32 kTickHalfLen = 0.0014f;
         constexpr f32 kTickThick = 0.00038f;
-        addViewmodelBox(outScene, R + glm::vec3(-kTickOff, 0.0f, 0.0f), {kTickHalfLen, kTickThick, 0.0004f}, matReticleRed, WeaponPartRole::Body);
-        addViewmodelBox(outScene, R + glm::vec3( kTickOff, 0.0f, 0.0f), {kTickHalfLen, kTickThick, 0.0004f}, matReticleRed, WeaponPartRole::Body);
-        addViewmodelBox(outScene, R + glm::vec3(0.0f,  kTickOff, 0.0f), {kTickThick, kTickHalfLen, 0.0004f}, matReticleRed, WeaponPartRole::Body);
-        addViewmodelBox(outScene, R + glm::vec3(0.0f, -kTickOff, 0.0f), {kTickThick, kTickHalfLen, 0.0004f}, matReticleRed, WeaponPartRole::Body);
+        addViewmodelBox(outScene, slotIdx, R + glm::vec3(-kTickOff, 0.0f, 0.0f), {kTickHalfLen, kTickThick, 0.0004f}, matReticleRed, WeaponPartRole::Body);
+        addViewmodelBox(outScene, slotIdx, R + glm::vec3( kTickOff, 0.0f, 0.0f), {kTickHalfLen, kTickThick, 0.0004f}, matReticleRed, WeaponPartRole::Body);
+        addViewmodelBox(outScene, slotIdx, R + glm::vec3(0.0f,  kTickOff, 0.0f), {kTickThick, kTickHalfLen, 0.0004f}, matReticleRed, WeaponPartRole::Body);
+        addViewmodelBox(outScene, slotIdx, R + glm::vec3(0.0f, -kTickOff, 0.0f), {kTickThick, kTickHalfLen, 0.0004f}, matReticleRed, WeaponPartRole::Body);
 
-        // Align ADS pose mathematically so R projects onto exact screen center (0, 0) at 23.5cm eye relief
         constexpr f32 kTargetOpticCamZ = -0.235f;
-        outScene.weaponAdsPose = {-R.x, -R.y, kTargetOpticCamZ - R.z};
-        outScene.hasCustomAdsPose = true;
+        slot.adsPose = {-R.x, -R.y, kTargetOpticCamZ - R.z};
+        slot.hasCustomAdsPose = true;
     }
 
-    // -------------------------------------------------------------------------
     // 2. Sculpted First-Person Tactical Gloved Hands & Combat Forearms
-    // -------------------------------------------------------------------------
     auto buildLimbBatch = [&](u32 materialIndex, WeaponPartRole role, auto&& emitter) {
         const u32 baseVertex = static_cast<u32>(outScene.vertices.size());
         const u32 firstIndex = static_cast<u32>(outScene.indices.size());
@@ -612,21 +620,18 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene) {
         inst.useLightmap = false;
         inst.isViewmodel = true;
         inst.partRole = role;
-        outScene.viewmodelParts.push_back(inst);
+        slot.parts.push_back(inst);
     };
 
-    // Right hand & forearm (anchored to pistol grip behind trigger)
+    // Right hand & forearm
     {
-        const glm::vec3 RG = outScene.weaponRightHandAnchor;
+        const glm::vec3 RG = slot.rightHandAnchor;
         const glm::vec3 rWrist = RG + glm::vec3(0.032f, -0.022f, 0.068f);
         const glm::vec3 rElbow = RG + glm::vec3(0.145f, -0.145f, 0.340f);
 
         buildLimbBatch(matGloveLeather, WeaponPartRole::RightHand, [&](u32 bv) {
-            // Palm wrapping pistol grip backstrap
             appendTaperedLimbVerts(outScene, bv, rWrist, RG + glm::vec3(0.018f, 0.008f, -0.012f), {0.028f, 0.024f}, {0.024f, 0.028f}, 10);
-            // Trigger finger extending cleanly along trigger guard
             appendTaperedLimbVerts(outScene, bv, RG + glm::vec3(0.024f, 0.018f, -0.006f), RG + glm::vec3(0.014f, 0.022f, -0.044f), {0.009f, 0.009f}, {0.0075f, 0.0075f}, 8);
-            // 3 curled fingers gripping pistol grip
             for (int f = 0; f < 3; ++f) {
                 const f32 dy = -0.002f - static_cast<f32>(f) * 0.017f;
                 const f32 dz = -0.008f + static_cast<f32>(f) * 0.006f;
@@ -636,32 +641,27 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene) {
                 appendTaperedLimbVerts(outScene, bv, knuckle, mid, {0.0085f, 0.0080f}, {0.0078f, 0.0075f}, 8);
                 appendTaperedLimbVerts(outScene, bv, mid, tip, {0.0078f, 0.0075f}, {0.0070f, 0.0068f}, 8);
             }
-            // Thumb anchored high along left/rear receiver tang
             appendTaperedLimbVerts(outScene, bv, RG + glm::vec3(0.004f, 0.016f, 0.022f), RG + glm::vec3(-0.022f, 0.024f, -0.014f), {0.011f, 0.010f}, {0.0085f, 0.0085f}, 8);
         });
 
-        // Molded knuckle armor + wrist velcro strap
         buildLimbBatch(matGloveArmor, WeaponPartRole::RightHand, [&](u32 bv) {
             appendTaperedLimbVerts(outScene, bv, RG + glm::vec3(0.029f, 0.016f, 0.002f), RG + glm::vec3(0.027f, -0.032f, 0.014f), {0.009f, 0.012f}, {0.008f, 0.011f}, 8);
             appendTaperedLimbVerts(outScene, bv, rWrist + glm::vec3(0.002f, -0.002f, 0.005f), rWrist + glm::vec3(0.012f, -0.010f, 0.032f), {0.031f, 0.027f}, {0.032f, 0.028f}, 10);
         });
 
-        // Combat jacket sleeve forearm
         buildLimbBatch(matSleeve, WeaponPartRole::RightHand, [&](u32 bv) {
             appendTaperedLimbVerts(outScene, bv, rWrist + glm::vec3(0.010f, -0.008f, 0.026f), rElbow, {0.035f, 0.032f}, {0.046f, 0.044f}, 10);
         });
     }
 
-    // Left support hand & forearm (C-clamp grip under/around handguard; animates cleanly during reload)
+    // Left support hand & forearm
     {
-        const glm::vec3 LG = outScene.weaponLeftHandAnchor;
+        const glm::vec3 LG = slot.leftHandAnchor;
         const glm::vec3 lWrist = LG + glm::vec3(-0.042f, -0.036f, 0.072f);
         const glm::vec3 lElbow = LG + glm::vec3(-0.185f, -0.195f, 0.415f);
 
         buildLimbBatch(matGloveLeather, WeaponPartRole::LeftHand, [&](u32 bv) {
-            // Palm cradling lower-left handguard rail
             appendTaperedLimbVerts(outScene, bv, lWrist, LG + glm::vec3(-0.016f, -0.010f, -0.016f), {0.028f, 0.024f}, {0.027f, 0.021f}, 10);
-            // 4 fingers curling cleanly up the right side of the handguard
             for (int f = 0; f < 4; ++f) {
                 const f32 dz = -0.036f + static_cast<f32>(f) * 0.017f;
                 const glm::vec3 palmBase = LG + glm::vec3(-0.010f, -0.020f, dz);
@@ -670,26 +670,84 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene) {
                 appendTaperedLimbVerts(outScene, bv, palmBase, underRail, {0.0082f, 0.0078f}, {0.0080f, 0.0075f}, 8);
                 appendTaperedLimbVerts(outScene, bv, underRail, sideTip, {0.0078f, 0.0075f}, {0.0068f, 0.0068f}, 8);
             }
-            // Tactical thumb along left side of handguard (kept well below optic sightline!)
             appendTaperedLimbVerts(outScene, bv, LG + glm::vec3(-0.028f, -0.008f, 0.020f), LG + glm::vec3(-0.024f, 0.018f, -0.024f), {0.011f, 0.010f}, {0.0085f, 0.0085f}, 8);
         });
 
-        // Carbon knuckle pad + cuff + tactical wristwatch housing on left wrist
         buildLimbBatch(matGloveArmor, WeaponPartRole::LeftHand, [&](u32 bv) {
             appendTaperedLimbVerts(outScene, bv, LG + glm::vec3(-0.024f, -0.022f, -0.034f), LG + glm::vec3(-0.026f, -0.022f, 0.016f), {0.009f, 0.010f}, {0.009f, 0.010f}, 8);
             appendTaperedLimbVerts(outScene, bv, lWrist + glm::vec3(-0.003f, -0.002f, 0.004f), lWrist + glm::vec3(-0.014f, -0.012f, 0.032f), {0.031f, 0.027f}, {0.032f, 0.028f}, 10);
         });
-        // Subtle tactical wristwatch bezel & tritium pip on top-outer left wrist
-        addViewmodelBox(outScene, lWrist + glm::vec3(-0.012f, 0.021f, 0.024f), {0.013f, 0.005f, 0.013f},
+        addViewmodelBox(outScene, slotIdx, lWrist + glm::vec3(-0.012f, 0.021f, 0.024f), {0.013f, 0.005f, 0.013f},
                         matOpticMetal, WeaponPartRole::LeftHand);
-        addViewmodelBox(outScene, lWrist + glm::vec3(-0.012f, 0.0265f, 0.024f), {0.003f, 0.001f, 0.003f},
+        addViewmodelBox(outScene, slotIdx, lWrist + glm::vec3(-0.012f, 0.0265f, 0.024f), {0.003f, 0.001f, 0.003f},
                         matWatchDial, WeaponPartRole::LeftHand);
 
-        // Combat jacket sleeve forearm
         buildLimbBatch(matSleeve, WeaponPartRole::LeftHand, [&](u32 bv) {
             appendTaperedLimbVerts(outScene, bv, lWrist + glm::vec3(-0.012f, -0.010f, 0.026f), lElbow, {0.035f, 0.032f}, {0.047f, 0.044f}, 10);
         });
     }
+}
+
+void ProceduralArena::buildBotOperatorMeshes(LoadedSceneData& outScene) {
+    if (outScene.botMeshes.valid || outScene.textures.size() < 3) {
+        return;
+    }
+
+    constexpr i32 whiteTex = 0;
+    constexpr i32 flatNormalTex = 1;
+    constexpr i32 blackTex = 2;
+
+    auto makeBotMat = [&](glm::vec4 color, f32 metal, f32 rough, f32 emissiveStr, glm::vec3 emissiveCol,
+                          u32 surfaceClass, f32 detailStr) -> u32 {
+        MaterialDesc md;
+        md.baseColorFactor = color;
+        md.metallicFactor = metal;
+        md.roughnessFactor = rough;
+        md.emissiveStrength = emissiveStr;
+        md.emissiveFactor = emissiveCol;
+        md.alphaCutoff = 0.5f;
+        md.albedoTexIndex = whiteTex;
+        md.normalTexIndex = flatNormalTex;
+        md.mrTexIndex = whiteTex;
+        md.occlusionTexIndex = whiteTex;
+        md.emissiveTexIndex = (emissiveStr > 0.0f) ? whiteTex : blackTex;
+        md.lightmapTexIndex = -1;
+        md.surfaceClass = surfaceClass;
+        md.detailStrength = detailStr;
+        md.edgeWear = 0.18f;
+        md.grainScale = 140.0f;
+        outScene.materials.push_back(md);
+        return static_cast<u32>(outScene.materials.size() - 1);
+    };
+
+    // High-contrast hostile tactical operator palette (dark slate BDU, coyote tan plate carrier,
+    // matte ballistic helmet, subtle amber-red tactical visor glow for clear silhouette read)
+    const u32 matHelmet = makeBotMat({0.14f, 0.16f, 0.15f, 1.0f}, 0.18f, 0.52f, 0.0f, {0, 0, 0}, 2u, 0.65f);
+    const u32 matVisor  = makeBotMat({0.85f, 0.24f, 0.12f, 1.0f}, 0.35f, 0.16f, 1.6f, {0.95f, 0.28f, 0.10f}, 0u, 0.0f);
+    const u32 matBdu    = makeBotMat({0.16f, 0.18f, 0.21f, 1.0f}, 0.02f, 0.84f, 0.0f, {0, 0, 0}, 3u, 0.80f);
+    const u32 matVest   = makeBotMat({0.34f, 0.29f, 0.21f, 1.0f}, 0.06f, 0.74f, 0.0f, {0, 0, 0}, 3u, 0.72f);
+    const u32 matPants  = makeBotMat({0.13f, 0.14f, 0.16f, 1.0f}, 0.02f, 0.86f, 0.0f, {0, 0, 0}, 3u, 0.78f);
+    const u32 matRifle  = makeBotMat({0.11f, 0.12f, 0.14f, 1.0f}, 0.82f, 0.42f, 0.0f, {0, 0, 0}, 1u, 0.75f);
+
+    BotMeshIndices bm{};
+    bm.helmetMat = matHelmet;
+    bm.visorMat  = matVisor;
+    bm.torsoMat  = matBdu;
+    bm.vestMat   = matVest;
+    bm.armMat    = matBdu;
+    bm.legMat    = matPants;
+    bm.rifleMat  = matRifle;
+
+    bm.helmetSub = appendBoxSubmesh(outScene, {0.135f, 0.145f, 0.155f}, 1.0f, matHelmet);
+    bm.visorSub  = appendBoxSubmesh(outScene, {0.110f, 0.045f, 0.032f}, 1.0f, matVisor);
+    bm.torsoSub  = appendBoxSubmesh(outScene, {0.205f, 0.275f, 0.125f}, 1.0f, matBdu);
+    bm.vestSub   = appendBoxSubmesh(outScene, {0.220f, 0.225f, 0.148f}, 1.0f, matVest);
+    bm.armSub    = appendBoxSubmesh(outScene, {0.068f, 0.255f, 0.068f}, 1.0f, matBdu);
+    bm.legSub    = appendBoxSubmesh(outScene, {0.088f, 0.390f, 0.092f}, 1.0f, matPants);
+    bm.rifleSub  = appendBoxSubmesh(outScene, {0.032f, 0.055f, 0.360f}, 1.0f, matRifle);
+    bm.valid = true;
+
+    outScene.botMeshes = bm;
 }
 
 } // namespace g68

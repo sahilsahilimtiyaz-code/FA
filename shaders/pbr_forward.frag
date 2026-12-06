@@ -250,24 +250,36 @@ void main() {
 
         // Roughness & subtle albedo micro-variation
         float grainDelta = (grain - 0.5);
+        bool isAuthoredPbrTextured = (detailStrength < 0.32);
         if (surfaceClass < 1.5) {
-            // Matte anodized aluminum / parkerized gunmetal: keep roughness in realistic 0.38..0.64 band
-            roughness = clamp(roughness + grainDelta * 0.18 * detailStrength, 0.32, 0.68);
-            baseColor.rgb *= (1.0 + grainDelta * 0.14 * detailStrength);
+            if (isAuthoredPbrTextured) {
+                // Preserve authored PBR metallicRoughness/baseColor maps with subtle micro-grain only
+                roughness = clamp(roughness + grainDelta * 0.08 * detailStrength, 0.06, 0.96);
+                baseColor.rgb *= (1.0 + grainDelta * 0.06 * detailStrength);
+            } else {
+                // Matte anodized aluminum / parkerized gunmetal fallback
+                roughness = clamp(roughness + grainDelta * 0.18 * detailStrength, 0.32, 0.68);
+                baseColor.rgb *= (1.0 + grainDelta * 0.14 * detailStrength);
+            }
 
             // Screen-space curvature edge wear: subtle brushed steel catchlights on receiver bevels & rails
             float edgeWearAmt = material.detailParams.z;
             if (edgeWearAmt > 0.01) {
                 float curv = clamp(length(fwidth(geomN)) * 2.6, 0.0, 1.0);
                 float wearMask = smoothstep(0.16, 0.72, curv) * edgeWearAmt * (0.65 + 0.35 * grain);
-                baseColor.rgb = mix(baseColor.rgb, vec3(0.48, 0.50, 0.54), wearMask * 0.45);
-                roughness = mix(roughness, 0.24, wearMask * 0.55);
-                metallic = mix(metallic, 0.95, wearMask * 0.5);
+                baseColor.rgb = mix(baseColor.rgb, vec3(0.48, 0.50, 0.54), wearMask * 0.35);
+                roughness = mix(roughness, 0.24, wearMask * 0.45);
+                metallic = mix(metallic, 0.95, wearMask * 0.40);
             }
         } else if (surfaceClass < 2.5) {
-            // Matte stippled tactical polymer
-            roughness = clamp(roughness + grainDelta * 0.16 * detailStrength, 0.56, 0.86);
-            baseColor.rgb *= (1.0 + grainDelta * 0.10 * detailStrength);
+            if (isAuthoredPbrTextured) {
+                roughness = clamp(roughness + grainDelta * 0.08 * detailStrength, 0.08, 0.96);
+                baseColor.rgb *= (1.0 + grainDelta * 0.05 * detailStrength);
+            } else {
+                // Matte stippled tactical polymer
+                roughness = clamp(roughness + grainDelta * 0.16 * detailStrength, 0.56, 0.86);
+                baseColor.rgb *= (1.0 + grainDelta * 0.10 * detailStrength);
+            }
         } else if (surfaceClass < 3.5) {
             // Tactical gloved hand leather & ripstop fabric
             roughness = clamp(roughness + grainDelta * 0.14 * detailStrength, 0.68, 0.92);

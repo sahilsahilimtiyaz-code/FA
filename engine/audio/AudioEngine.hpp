@@ -11,23 +11,32 @@ namespace g68 {
 
 enum class SoundId : u32 {
     RifleShot = 0,
-    AdsClick = 1,
-    SlideWhoosh = 2,
-    Footstep = 3,
-    ImpactConcrete = 4,
-    ImpactMetal = 5,
-    ReloadMagOut = 6,
-    ReloadMagIn = 7,
-    ReloadBolt = 8,
-    ShellClink = 9,
-    EmptyClick = 10,
-    Count = 11,
+    SmgShot = 1,
+    AdsClick = 2,
+    SlideWhoosh = 3,
+    Footstep = 4,
+    ImpactConcrete = 5,
+    ImpactMetal = 6,
+    ImpactWood = 7,
+    ImpactDirt = 8,
+    ReloadMagOut = 9,
+    ReloadMagIn = 10,
+    ReloadBolt = 11,
+    ShellClink = 12,
+    EmptyClick = 13,
+    WeaponSwap = 14,
+    HitBody = 15,
+    HitHeadshot = 16,
+    KillConfirm = 17,
+    BotShot = 18,
+    PlayerHurt = 19,
+    Count = 20,
 };
 
 class AudioEngine {
 public:
     static constexpr u32 kSampleRate = 48000;
-    static constexpr size_t kMaxVoices = 24;
+    static constexpr size_t kMaxVoices = 32;
 
     AudioEngine();
     ~AudioEngine();

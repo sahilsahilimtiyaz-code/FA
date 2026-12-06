@@ -3,6 +3,7 @@
 #include "engine/core/Types.hpp"
 #include "engine/core/InputState.hpp"
 #include "engine/core/LinearArena.hpp"
+#include "engine/gameplay/BotSystem.hpp"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -30,12 +31,14 @@ struct HudLayout {
     f32 screenHeight = 720.0f;
     f32 uiScale = 1.0f;
     f32 textScale = 1.6f;
-    f32 margin = 24.0f;
+    f32 margin = 20.0f;
+    HudRect telemetryPill{};
     HudRect telemetryPanel{};
     HudRect fireBtn{};
     HudRect adsBtn{};
     HudRect slideBtn{};
     HudRect reloadBtn{};
+    HudRect swapBtn{};
     HudRect qualityBtn{};
 };
 
@@ -44,6 +47,7 @@ struct TelemetrySnapshot {
     f32 frameTimeMs = 0.0f;
     u32 drawCalls = 0;
     u32 culledObjects = 0;
+    u32 hlodSwappedClusters = 0;
     u32 totalObjects = 0;
     f32 resolutionScale = 1.0f;
     const char* qualityName = "Ultra_Flagship_120FPS";
@@ -51,18 +55,38 @@ struct TelemetrySnapshot {
     u32 physicsBodies = 0;
     f32 lastHitDist = 0.0f;
     const char* audioStatus = "OFF";
-    const char* mapName = "PROCEDURAL_URBAN";
-    const char* weaponName = "PROCEDURAL_CARBINE";
+    const char* mapName = "URBAN_DISTRICT_3LANE";
+    const char* weaponName = "M4A1";
+    u32 weaponSlot = 0;
     u32 magAmmo = 30;
+    u32 magCapacity = 30;
     u32 reserveAmmo = 120;
     f32 reloadProgress = 0.0f;
     bool reloading = false;
     f32 fireFlash = 0.0f;
     f32 reloadFlash = 0.0f;
+    f32 swapFlash = 0.0f;
     f32 qualityFlash = 0.0f;
     f32 adsBlend = 0.0f;
+    f32 moveSpeedNorm = 0.0f;
+    f32 recoilBloom = 0.0f;
+    bool isCrouchingOrSliding = false;
     bool astcActive = false;
     bool isAndroid = false;
+    bool telemetryExpanded = false;
+
+    // Phase 3 Combat HUD state
+    f32 playerHealth = 100.0f;
+    f32 playerMaxHealth = 100.0f;
+    u32 playerKills = 0;
+    u32 aliveBots = 0;
+    u32 totalBots = 0;
+    f32 hitMarkerAlpha = 0.0f;
+    bool hitMarkerCritical = false; // Headshot or lethal kill -> crimson double-tick
+    bool hitMarkerLethal = false;
+    const KillFeedEntry* killFeed = nullptr;
+    u32 killFeedCount = 0;
+    f32 timeSec = 0.0f;
 };
 
 class TelemetryHud {
@@ -71,12 +95,12 @@ public:
     static constexpr u32 kAtlasHeight = 64;
     static constexpr size_t kMaxQuads = 2048;
 
-    // Single source of truth for HUD panel and virtual touch button rects in logical coordinates
+    // Single source of truth for HUD panels and virtual touch button rects in logical coordinates
     static HudLayout computeLayout(f32 width, f32 height) noexcept;
 
     void init();
 
-    // Generates a 128x64 R8_UNORM bitmap font atlas (ASCII 32..126, 8x8 cells).
+    // Generates a 128x64 R8_UNORM bitmap font atlas (ASCII 32..95, 8x8 cells).
     std::vector<u8> buildFontAtlasPixels() const;
 
     // Builds quads & indices for the current frame with zero heap allocations.
@@ -89,6 +113,7 @@ public:
 
 private:
     void pushSolidRect(f32 x, f32 y, f32 w, f32 h, glm::vec4 color) noexcept;
+    void pushRotatedRect(f32 cx, f32 cy, f32 length, f32 thickness, f32 angleRad, glm::vec4 color) noexcept;
     void pushRectOutline(f32 x, f32 y, f32 w, f32 h, f32 thickness, glm::vec4 color) noexcept;
     void pushText(f32 x, f32 y, f32 scale, glm::vec4 color, const char* text) noexcept;
 

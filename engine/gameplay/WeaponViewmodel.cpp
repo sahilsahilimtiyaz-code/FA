@@ -2,6 +2,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace g68 {
 
@@ -39,13 +40,115 @@ void SpringVec3::step(f32 dt, f32 stiffness, f32 damping) noexcept {
     }
 }
 
+WeaponViewmodel::WeaponViewmodel() noexcept {
+    // Slot 0: Primary Tactical Rifle (M4A1 — 750 RPM, 30/120, crisp mid-range punch)
+    {
+        auto& s = m_slots[0];
+        s.spec.displayName = "M4A1";
+        s.spec.magCapacity = 30;
+        s.spec.startingReserve = 120;
+        s.spec.fireIntervalSec = 0.080f;
+        s.spec.reloadTacticalSec = 1.95f;
+        s.spec.reloadEmptySec = 2.45f;
+        s.spec.recoilPosScale = 1.00f;
+        s.spec.recoilRotScale = 1.00f;
+        s.spec.cameraKickScale = 1.00f;
+        s.spec.springStiffness = 240.0f;
+        s.spec.springDamping = 28.0f;
+        s.spec.bloomPerShot = 0.19f;
+        s.spec.headDamage = 85.0f;
+        s.spec.bodyDamage = 32.0f;
+        s.spec.limbDamage = 22.0f;
+        s.spec.falloffStartDist = 35.0f;
+        s.spec.falloffEndDist = 85.0f;
+        s.spec.hipPose = {0.19f, -0.175f, -0.33f};
+        s.spec.adsPose = {0.0f, -0.165f, -0.10f};
+        std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%s", s.spec.displayName);
+        s.magAmmo = s.spec.magCapacity;
+        s.reserveAmmo = s.spec.startingReserve;
+    }
+
+    // Slot 1: Secondary Compact Tactical SMG (MP5-9MM — 923 RPM, 25/125, agile CQB handling)
+    {
+        auto& s = m_slots[1];
+        s.spec.displayName = "MP5-9MM";
+        s.spec.magCapacity = 25;
+        s.spec.startingReserve = 125;
+        s.spec.fireIntervalSec = 0.065f;
+        s.spec.reloadTacticalSec = 1.55f;
+        s.spec.reloadEmptySec = 2.00f;
+        s.spec.recoilPosScale = 0.72f;
+        s.spec.recoilRotScale = 0.78f;
+        s.spec.cameraKickScale = 0.74f;
+        s.spec.springStiffness = 290.0f;
+        s.spec.springDamping = 31.0f;
+        s.spec.bloomPerShot = 0.14f;
+        s.spec.headDamage = 68.0f;
+        s.spec.bodyDamage = 25.0f;
+        s.spec.limbDamage = 18.0f;
+        s.spec.falloffStartDist = 25.0f;
+        s.spec.falloffEndDist = 65.0f;
+        s.spec.hipPose = {0.17f, -0.165f, -0.30f};
+        s.spec.adsPose = {0.0f, -0.155f, -0.09f};
+        std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%s", s.spec.displayName);
+        s.magAmmo = s.spec.magCapacity;
+        s.reserveAmmo = s.spec.startingReserve;
+    }
+}
+
+void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelData) noexcept {
+    if (slotIdx >= kSlotCount) {
+        return;
+    }
+    auto& s = m_slots[slotIdx];
+    s.spec.muzzleLocalPos = modelData.muzzleLocalPos;
+    s.spec.ejectionPortLocalPos = modelData.ejectionPortLocalPos;
+    s.spec.leftHandAnchor = modelData.leftHandAnchor;
+    s.spec.magAnchor = modelData.magAnchor;
+    s.spec.chargingHandleAnchor = modelData.chargingHandleAnchor;
+    if (modelData.hasCustomAdsPose) {
+        s.spec.adsPose = modelData.adsPose;
+    }
+    if (!modelData.displayName.empty()) {
+        std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%.20s", modelData.displayName.c_str());
+    }
+}
+
+void WeaponViewmodel::refillAllAmmo() noexcept {
+    for (auto& s : m_slots) {
+        s.magAmmo = s.spec.magCapacity;
+        s.reserveAmmo = s.spec.startingReserve;
+    }
+    m_state = WeaponState::Ready;
+    m_reloadTimer = 0.0f;
+    m_swapTimer = 0.0f;
+}
+
+void WeaponViewmodel::requestSwap(u32 targetSlot) noexcept {
+    if (targetSlot >= kSlotCount) {
+        return;
+    }
+    if (targetSlot == m_activeSlot && !isSwapping()) {
+        return;
+    }
+    if (isSwapping() && targetSlot == m_pendingSlot) {
+        return;
+    }
+    m_pendingSlot = targetSlot;
+    m_state = WeaponState::SwappingOut;
+    m_swapTimer = 0.0f;
+    m_reloadTimer = 0.0f;
+    m_weaponSwapTriggered = true;
+}
+
 void WeaponViewmodel::beginReload(bool emptyReload) noexcept {
-    if (m_reserveAmmo == 0 || m_magAmmo >= kMagCapacity || isReloading()) {
+    auto& cur = m_slots[m_activeSlot];
+    if (cur.reserveAmmo == 0 || cur.magAmmo >= cur.spec.magCapacity || isReloading() || isSwapping()) {
         return;
     }
     m_state = emptyReload ? WeaponState::ReloadEmpty : WeaponState::ReloadTactical;
     m_reloadTimer = 0.0f;
-    m_reloadDuration = emptyReload ? kReloadEmptySec : kReloadTacticalSec;
+    m_reloadDuration = emptyReload ? cur.spec.reloadEmptySec : cur.spec.reloadTacticalSec;
     m_cueOutPlayed = false;
     m_cueInPlayed = false;
     m_cueBoltPlayed = false;
@@ -58,9 +161,11 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_reloadMagOutTriggered = false;
     m_reloadMagInTriggered = false;
     m_reloadBoltTriggered = false;
+    m_weaponSwapTriggered = false;
 
     m_shootBlur = std::max(0.0f, m_shootBlur - dt * 11.0f);
     m_muzzleFlash = std::max(0.0f, m_muzzleFlash - dt * 24.0f);
+    m_recoilBloom = std::max(0.0f, m_recoilBloom - dt * 2.6f);
     m_boltCycle = std::max(0.0f, m_boltCycle - dt * 16.0f);
     m_triggerPull = std::max(0.0f, m_triggerPull - dt * 12.0f);
 
@@ -69,29 +174,59 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         m_rotSpring.impulse({-0.55f, 0.0f, 0.25f});
     }
 
+    // Handle weapon swap request (SWAP button or 1/2 keys)
+    if (input.selectWeaponSlot >= 0 && input.selectWeaponSlot < static_cast<i32>(kSlotCount)) {
+        requestSwap(static_cast<u32>(input.selectWeaponSlot));
+    } else if (input.swapWeaponPressed) {
+        requestSwap((m_activeSlot + 1u) % kSlotCount);
+    }
+
+    // Smooth drop / raise weapon swap transition
+    if (m_state == WeaponState::SwappingOut) {
+        m_swapTimer += dt;
+        if (m_swapTimer >= kSwapHalfDurationSec) {
+            m_activeSlot = m_pendingSlot;
+            m_state = WeaponState::SwappingIn;
+            m_swapTimer = 0.0f;
+            m_fireCooldown = 0.08f;
+            m_posSpring.impulse({0.0f, 0.24f, -0.05f});
+            m_rotSpring.impulse({-0.25f, 0.0f, 0.14f});
+        }
+    } else if (m_state == WeaponState::SwappingIn) {
+        m_swapTimer += dt;
+        if (m_swapTimer >= kSwapHalfDurationSec) {
+            m_state = WeaponState::Ready;
+            m_swapTimer = 0.0f;
+        }
+    }
+
+    auto& cur = m_slots[m_activeSlot];
+    const WeaponSpec& spec = cur.spec;
+
     // Manual reload request
-    if (input.reloadPressed && !isReloading() && m_magAmmo < kMagCapacity && m_reserveAmmo > 0) {
-        beginReload(m_magAmmo == 0);
+    if (input.reloadPressed && !isReloading() && !isSwapping() &&
+        cur.magAmmo < spec.magCapacity && cur.reserveAmmo > 0) {
+        beginReload(cur.magAmmo == 0);
     }
 
     // Reload state machine progression + synchronized mechanical audio cues
     if (isReloading()) {
         m_reloadTimer += dt;
-        const f32 t = m_reloadTimer;
+        const f32 p = reloadProgress();
 
-        if (!m_cueOutPlayed && t >= 0.24f) {
+        if (!m_cueOutPlayed && p >= 0.12f) {
             m_cueOutPlayed = true;
             m_reloadMagOutTriggered = true;
             m_posSpring.impulse({-0.06f, -0.18f, 0.04f});
             m_rotSpring.impulse({-0.25f, 0.15f, -0.20f});
         }
-        if (!m_cueInPlayed && t >= 1.28f) {
+        if (!m_cueInPlayed && p >= 0.62f) {
             m_cueInPlayed = true;
             m_reloadMagInTriggered = true;
             m_posSpring.impulse({0.04f, 0.34f, -0.05f});
             m_rotSpring.impulse({0.42f, -0.12f, 0.18f});
         }
-        if (m_state == WeaponState::ReloadEmpty && !m_cueBoltPlayed && t >= 1.88f) {
+        if (m_state == WeaponState::ReloadEmpty && !m_cueBoltPlayed && p >= 0.78f) {
             m_cueBoltPlayed = true;
             m_reloadBoltTriggered = true;
             m_posSpring.impulse({-0.05f, -0.10f, 0.28f});
@@ -99,23 +234,23 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         }
 
         if (m_reloadTimer >= m_reloadDuration) {
-            const u32 needed = kMagCapacity - m_magAmmo;
-            const u32 take = std::min(needed, m_reserveAmmo);
-            m_magAmmo += take;
-            m_reserveAmmo -= take;
+            const u32 needed = spec.magCapacity - cur.magAmmo;
+            const u32 take = std::min(needed, cur.reserveAmmo);
+            cur.magAmmo += take;
+            cur.reserveAmmo -= take;
             m_state = WeaponState::Ready;
             m_reloadTimer = 0.0f;
         }
     }
 
     // ADS, tactical sprint, and slide pose blends
-    const f32 targetAds = (input.adsHeld && !isReloading() && !fps.isSprinting()) ? 1.0f : 0.0f;
+    const f32 targetAds = (input.adsHeld && !isReloading() && !isSwapping() && !fps.isSprinting()) ? 1.0f : 0.0f;
     m_adsBlend = glm::mix(m_adsBlend, targetAds, 1.0f - std::exp(-16.0f * dt));
 
-    const f32 targetSprint = (fps.isSprinting() && !isReloading()) ? 1.0f : 0.0f;
+    const f32 targetSprint = (fps.isSprinting() && !isReloading() && !isSwapping()) ? 1.0f : 0.0f;
     m_sprintBlend = glm::mix(m_sprintBlend, targetSprint, 1.0f - std::exp(-12.0f * dt));
 
-    const f32 targetSlide = (fps.isSliding() && !input.adsHeld && !isReloading()) ? 1.0f : 0.0f;
+    const f32 targetSlide = (fps.isSliding() && !input.adsHeld && !isReloading() && !isSwapping()) ? 1.0f : 0.0f;
     m_slideBlend = glm::mix(m_slideBlend, targetSlide, 1.0f - std::exp(-12.0f * dt));
 
     // Look inertia sway + Figure-8 movement bob
@@ -130,16 +265,17 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_bobX = glm::mix(m_bobX, targetBobX, 1.0f - std::exp(-16.0f * dt));
     m_bobY = glm::mix(m_bobY, targetBobY, 1.0f - std::exp(-16.0f * dt));
 
-    // Full-auto 750 RPM firing + spring impulses
+    // Full-auto firing + weapon-specific spring recoil & bloom
     m_fireCooldown = std::max(0.0f, m_fireCooldown - dt);
-    if (!isReloading()) {
+    if (!isReloading() && !isSwapping()) {
         if ((input.fireHeld || input.fireJustPressed) && m_fireCooldown <= 0.0f) {
-            if (m_magAmmo > 0) {
-                --m_magAmmo;
+            if (cur.magAmmo > 0) {
+                --cur.magAmmo;
                 m_state = WeaponState::Firing;
-                m_fireCooldown = kFireIntervalSec;
+                m_fireCooldown = spec.fireIntervalSec;
                 m_muzzleFlash = 1.0f;
-                m_shootBlur = 1.0f;
+                m_shootBlur = 0.85f * spec.recoilPosScale;
+                m_recoilBloom = std::min(1.0f, m_recoilBloom + spec.bloomPerShot);
                 m_boltCycle = 1.0f;
                 m_triggerPull = 1.0f;
                 m_firedThisFrame = true;
@@ -149,17 +285,18 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
                 const f32 rYaw = nextSignedRand(m_rngState);
                 const f32 rRoll = nextSignedRand(m_rngState);
 
-                // Rearward shoulder kick + pitch climb + randomized yaw/roll
-                m_posSpring.impulse(glm::vec3(rSide * 0.10f, 0.14f, 0.96f) * adsMult);
-                m_rotSpring.impulse(glm::vec3(0.92f, rYaw * 0.45f, rRoll * 0.65f) * adsMult);
+                m_posSpring.impulse(glm::vec3(rSide * 0.10f, 0.14f, 0.96f) * (adsMult * spec.recoilPosScale));
+                m_rotSpring.impulse(glm::vec3(0.92f, rYaw * 0.45f, rRoll * 0.65f) * (adsMult * spec.recoilRotScale));
 
-                fps.addCameraKick(0.11f * adsMult, rYaw * 0.045f * adsMult, rRoll * 0.12f * adsMult);
+                fps.addCameraKick(0.11f * adsMult * spec.cameraKickScale,
+                                  rYaw * 0.045f * adsMult * spec.cameraKickScale,
+                                  rRoll * 0.12f * adsMult * spec.cameraKickScale);
                 fps.notifyWeaponFired();
             } else if (input.fireJustPressed) {
                 m_dryFireTriggered = true;
                 m_fireCooldown = 0.25f;
                 m_posSpring.impulse({0.0f, -0.06f, 0.08f});
-                if (m_reserveAmmo > 0) {
+                if (cur.reserveAmmo > 0) {
                     beginReload(true);
                 }
             } else {
@@ -170,9 +307,8 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         }
     }
 
-    // Step critically damped springs (pos & rot)
-    m_posSpring.step(dt, 240.0f, 28.0f);
-    m_rotSpring.step(dt, 220.0f, 25.0f);
+    m_posSpring.step(dt, spec.springStiffness, spec.springDamping);
+    m_rotSpring.step(dt, spec.springStiffness * 0.92f, spec.springDamping * 0.90f);
 }
 
 f32 WeaponViewmodel::reloadProgress() const noexcept {
@@ -183,8 +319,9 @@ f32 WeaponViewmodel::reloadProgress() const noexcept {
 }
 
 glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noexcept {
+    const WeaponSpec& spec = m_slots[m_activeSlot].spec;
     const glm::mat4 camWorld = glm::inverse(fps.viewMatrix());
-    glm::vec3 localPos = glm::mix(m_config.hipPose, m_config.adsPose, m_adsBlend);
+    glm::vec3 localPos = glm::mix(spec.hipPose, spec.adsPose, m_adsBlend);
     localPos.x += m_swayX * 0.35f + m_bobX + m_posSpring.value.x;
     localPos.y += m_swayY * 0.35f + m_bobY + m_posSpring.value.y;
     localPos.z += m_posSpring.value.z;
@@ -195,6 +332,15 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
     f32 yawRad = m_rotSpring.value.y - m_swayX * 0.45f + glm::radians(30.0f) * m_sprintBlend;
     f32 pitchRad = m_rotSpring.value.x + m_swayY * 0.45f + glm::radians(-14.0f) * m_sprintBlend;
     f32 rollRad = m_rotSpring.value.z + glm::radians(-14.0f) * m_sprintBlend + glm::radians(-18.0f) * m_slideBlend;
+
+    // Smooth weapon drop / raise swap curve
+    if (isSwapping()) {
+        const f32 t = std::clamp(m_swapTimer / kSwapHalfDurationSec, 0.0f, 1.0f);
+        const f32 drop = (m_state == WeaponState::SwappingOut) ? smoothStep01(t) : (1.0f - smoothStep01(t));
+        localPos += glm::vec3(0.05f * drop, -0.26f * drop, 0.08f * drop);
+        pitchRad += glm::radians(-38.0f) * drop;
+        rollRad += glm::radians(16.0f) * drop;
+    }
 
     // Smooth tactical / empty reload keyframe pose
     if (isReloading()) {
@@ -218,17 +364,17 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
 }
 
 glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcept {
+    const WeaponSpec& spec = m_slots[m_activeSlot].spec;
     glm::mat4 m(1.0f);
     if (role == WeaponPartRole::Magazine && isReloading()) {
-        const f32 t = m_reloadTimer;
-        // Drop mag down smoothly between [0.22s .. 1.32s] then snap into magwell
+        const f32 p = reloadProgress();
         f32 drop = 0.0f;
-        if (t >= 0.22f && t < 0.72f) {
-            drop = (t - 0.22f) / 0.50f;
-        } else if (t >= 0.72f && t < 0.92f) {
+        if (p >= 0.11f && p < 0.36f) {
+            drop = (p - 0.11f) / 0.25f;
+        } else if (p >= 0.36f && p < 0.46f) {
             drop = 1.0f;
-        } else if (t >= 0.92f && t < 1.32f) {
-            drop = 1.0f - (t - 0.92f) / 0.40f;
+        } else if (p >= 0.46f && p < 0.66f) {
+            drop = 1.0f - (p - 0.46f) / 0.20f;
         }
         drop = smoothStep01(drop);
         m = glm::translate(m, {0.0f, -0.26f * drop, 0.02f * drop});
@@ -236,45 +382,45 @@ glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcep
     } else if (role == WeaponPartRole::Bolt || role == WeaponPartRole::ChargingHandle) {
         f32 pullZ = m_boltCycle * 0.068f;
         if (m_state == WeaponState::ReloadEmpty) {
-            if (m_reloadTimer < 1.92f) {
-                pullZ = std::max(pullZ, 0.055f); // Bolt locked back while empty
-            } else if (m_reloadTimer < 2.24f && role == WeaponPartRole::ChargingHandle) {
-                pullZ = std::max(pullZ, smoothBell(m_reloadTimer, 1.90f, 2.24f) * 0.082f);
+            const f32 p = reloadProgress();
+            if (p < 0.77f) {
+                pullZ = std::max(pullZ, 0.055f);
+            } else if (p < 0.90f && role == WeaponPartRole::ChargingHandle) {
+                pullZ = std::max(pullZ, smoothBell(p, 0.76f, 0.90f) * 0.082f);
             }
         }
         m = glm::translate(m, {0.0f, 0.0f, pullZ});
     } else if (role == WeaponPartRole::Trigger) {
         m = glm::translate(m, {0.0f, 0.0f, m_triggerPull * 0.008f});
     } else if (role == WeaponPartRole::LeftHand && isReloading()) {
-        // Animate support hand off handguard -> pull/insert magazine -> rack charging handle on empty reload
-        const f32 t = m_reloadTimer;
-        const glm::vec3 toMag = m_magAnchor - m_leftHandAnchor;
-        const glm::vec3 toBolt = (m_chargingHandleAnchor + glm::vec3(-0.025f, 0.008f, 0.015f)) - m_leftHandAnchor;
+        const f32 p = reloadProgress();
+        const glm::vec3 toMag = spec.magAnchor - spec.leftHandAnchor;
+        const glm::vec3 toBolt = (spec.chargingHandleAnchor + glm::vec3(-0.025f, 0.008f, 0.015f)) - spec.leftHandAnchor;
 
         glm::vec3 offset(0.0f);
-        if (t < 0.22f) {
-            offset = toMag * smoothStep01(t / 0.22f);
-        } else if (t < 0.72f) {
-            const f32 drop = smoothStep01((t - 0.22f) / 0.50f);
+        if (p < 0.11f) {
+            offset = toMag * smoothStep01(p / 0.11f);
+        } else if (p < 0.36f) {
+            const f32 drop = smoothStep01((p - 0.11f) / 0.25f);
             offset = toMag + glm::vec3(-0.02f * drop, -0.26f * drop, 0.02f * drop);
-        } else if (t < 0.92f) {
+        } else if (p < 0.46f) {
             offset = toMag + glm::vec3(-0.02f, -0.26f, 0.02f);
-        } else if (t < 1.32f) {
-            const f32 drop = 1.0f - smoothStep01((t - 0.92f) / 0.40f);
+        } else if (p < 0.66f) {
+            const f32 drop = 1.0f - smoothStep01((p - 0.46f) / 0.20f);
             offset = toMag + glm::vec3(-0.02f * drop, -0.26f * drop, 0.02f * drop);
         } else if (m_state == WeaponState::ReloadEmpty) {
-            if (t < 1.88f) {
-                const f32 u = smoothStep01((t - 1.32f) / 0.56f);
+            if (p < 0.77f) {
+                const f32 u = smoothStep01((p - 0.66f) / 0.11f);
                 offset = glm::mix(toMag, toBolt, u);
-            } else if (t < 2.24f) {
-                const f32 rack = smoothBell(t, 1.90f, 2.24f);
+            } else if (p < 0.90f) {
+                const f32 rack = smoothBell(p, 0.76f, 0.90f);
                 offset = toBolt + glm::vec3(0.0f, 0.0f, rack * 0.082f);
             } else {
-                const f32 u = smoothStep01((t - 2.24f) / 0.26f);
+                const f32 u = smoothStep01((p - 0.90f) / 0.10f);
                 offset = glm::mix(toBolt, glm::vec3(0.0f), u);
             }
         } else {
-            const f32 u = smoothStep01((t - 1.32f) / 0.58f);
+            const f32 u = smoothStep01((p - 0.66f) / 0.34f);
             offset = glm::mix(toMag, glm::vec3(0.0f), u);
         }
         m = glm::translate(m, offset);
@@ -290,11 +436,11 @@ glm::mat4 WeaponViewmodel::weaponViewProjMatrix(const FpsController& fps, f32 as
 }
 
 glm::vec3 WeaponViewmodel::muzzleWorldPos(const FpsController& fps) const noexcept {
-    return glm::vec3(weaponRootMatrix(fps) * glm::vec4(m_muzzleLocalPos, 1.0f));
+    return glm::vec3(weaponRootMatrix(fps) * glm::vec4(m_slots[m_activeSlot].spec.muzzleLocalPos, 1.0f));
 }
 
 glm::vec3 WeaponViewmodel::ejectionPortWorldPos(const FpsController& fps) const noexcept {
-    return glm::vec3(weaponRootMatrix(fps) * glm::vec4(m_ejectionPortLocalPos, 1.0f));
+    return glm::vec3(weaponRootMatrix(fps) * glm::vec4(m_slots[m_activeSlot].spec.ejectionPortLocalPos, 1.0f));
 }
 
 } // namespace g68

@@ -22,6 +22,11 @@ struct InputState {
     bool reloadPressed = false;
     bool reloadHeld = false;
     bool qualityHeld = false;
+    bool swapWeaponPressed = false;
+    bool swapWeaponHeld = false;
+    i32 selectWeaponSlot = -1; // -1 = none, 0 = primary, 1 = secondary
+    bool toggleTelemetryPressed = false;
+    bool telemetryPillHeld = false;
 
     // Cycle quality profile debug trigger
     bool cycleQualityPressed = false;

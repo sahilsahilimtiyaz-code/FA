@@ -60,6 +60,14 @@ enum class WeaponPartRole : u8 {
     LeftHand = 7,
 };
 
+enum class SurfaceMaterial : u8 {
+    Concrete = 0,
+    Metal = 1,
+    Wood = 2,
+    Dirt = 3,
+    Count = 4,
+};
+
 struct SceneInstance {
     glm::mat4 model{1.0f};
     u32 submeshIndex = 0;
@@ -69,36 +77,67 @@ struct SceneInstance {
     bool useLightmap = false;
     bool isViewmodel = false;
     WeaponPartRole partRole = WeaponPartRole::Body;
+    u32 hlodClusterId = UINT32_MAX;
+    bool isHlodProxy = false;
 };
 
 struct CollisionTriangle {
     glm::vec3 a;
     glm::vec3 b;
     glm::vec3 c;
+    SurfaceMaterial surface = SurfaceMaterial::Concrete;
+};
+
+struct WeaponModelData {
+    std::vector<SceneInstance> parts;
+    std::string displayName = "M4A1";
+    glm::vec3 muzzleLocalPos{0.0f, 0.012f, -0.45f};
+    glm::vec3 ejectionPortLocalPos{0.024f, 0.014f, -0.02f};
+    glm::vec3 opticMountLocalPos{0.0f, 0.044f, -0.02f};
+    glm::vec3 rightHandAnchor{0.0f, -0.045f, 0.04f};
+    glm::vec3 leftHandAnchor{0.0f, -0.015f, -0.24f};
+    glm::vec3 magAnchor{0.0f, -0.06f, -0.04f};
+    glm::vec3 chargingHandleAnchor{0.0f, 0.040f, 0.10f};
+    glm::vec3 adsPose{0.0f, -0.125f, -0.25f};
+    bool hasOpticMount = false;
+    bool hasCustomAdsPose = false;
+    bool hasTexturedPbr = false;
+};
+
+struct BotMeshIndices {
+    u32 helmetSub = 0;
+    u32 helmetMat = 0;
+    u32 visorSub = 0;
+    u32 visorMat = 0;
+    u32 torsoSub = 0;
+    u32 torsoMat = 0;
+    u32 vestSub = 0;
+    u32 vestMat = 0;
+    u32 armSub = 0;
+    u32 armMat = 0;
+    u32 legSub = 0;
+    u32 legMat = 0;
+    u32 rifleSub = 0;
+    u32 rifleMat = 0;
+    bool valid = false;
 };
 
 struct LoadedSceneData {
+    static constexpr u32 kMaxWeaponSlots = 2;
+
     std::vector<Vertex> vertices;
     std::vector<u32> indices;
     std::vector<ImageData> textures;
     std::vector<MaterialDesc> materials;
     std::vector<MeshSubmesh> submeshes;
     std::vector<SceneInstance> instances;
-    std::vector<SceneInstance> viewmodelParts;
+    std::vector<SceneInstance> hlodProxies;
     std::vector<CollisionTriangle> collisionTriangles;
 
-    std::string loadedMapName = "PROCEDURAL_URBAN";
-    std::string loadedWeaponName = "PROCEDURAL_CARBINE";
-    glm::vec3 weaponMuzzleLocalPos{0.0f, 0.012f, -0.45f};
-    glm::vec3 weaponEjectionPortLocalPos{0.024f, 0.014f, -0.02f};
-    glm::vec3 weaponOpticMountLocalPos{0.0f, 0.044f, -0.02f};
-    glm::vec3 weaponRightHandAnchor{0.0f, -0.045f, 0.04f};
-    glm::vec3 weaponLeftHandAnchor{0.0f, -0.015f, -0.24f};
-    glm::vec3 weaponMagAnchor{0.0f, -0.06f, -0.04f};
-    glm::vec3 weaponChargingHandleAnchor{0.0f, 0.040f, 0.10f};
-    glm::vec3 weaponAdsPose{0.0f, -0.125f, -0.25f};
-    bool hasWeaponOpticMount = false;
-    bool hasCustomAdsPose = false;
+    WeaponModelData weaponSlots[kMaxWeaponSlots];
+    BotMeshIndices botMeshes{};
+
+    std::string loadedMapName = "URBAN_DISTRICT";
     u32 shellSubmeshIndex = 0;
     u32 shellMaterialIndex = 0;
     bool hasShellMesh = false;
@@ -107,13 +146,15 @@ struct LoadedSceneData {
 class GltfLoader {
 public:
     // Loads a glTF 2.0 / GLB asset from PlatformServices.
-    // When asViewmodel == true, instances are appended to outScene.viewmodelParts instead of world instances.
+    // When asViewmodel == true, parts are appended to outScene.weaponSlots[weaponSlotIndex].
     static bool loadFromAsset(const PlatformServices& platform,
                               const std::string& relativePath,
                               bool astcSupported,
                               bool asViewmodel,
                               i32 defaultLightmapTexIdx,
-                              LoadedSceneData& outScene);
+                              LoadedSceneData& outScene,
+                              u32 weaponSlotIndex = 0,
+                              f32 targetWeaponLength = 0.78f);
 };
 
 } // namespace g68

@@ -17,6 +17,10 @@ struct DesktopInputContext {
     g68::f64 lastMouseY = 0.0;
     bool prevQ = false;
     bool prevR = false;
+    bool prevE = false;
+    bool prev1 = false;
+    bool prev2 = false;
+    bool prevF3 = false;
     bool prevSpace = false;
     bool prevLmb = false;
 };
@@ -136,6 +140,31 @@ int main(int argc, char** argv) {
         input.reloadHeld = rNow;
         input.reloadPressed = rNow && !ctx.prevR;
         ctx.prevR = rNow;
+
+        const bool k1Now = glfwGetKey(window, GLFW_KEY_1) == GLFW_PRESS;
+        if (k1Now && !ctx.prev1) {
+            input.selectWeaponSlot = 0;
+        }
+        ctx.prev1 = k1Now;
+
+        const bool k2Now = glfwGetKey(window, GLFW_KEY_2) == GLFW_PRESS;
+        if (k2Now && !ctx.prev2) {
+            input.selectWeaponSlot = 1;
+        }
+        ctx.prev2 = k2Now;
+
+        const bool eNow = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
+        input.swapWeaponHeld = eNow;
+        input.swapWeaponPressed = eNow && !ctx.prevE;
+        ctx.prevE = eNow;
+
+        const bool f3Now = glfwGetKey(window, GLFW_KEY_F3) == GLFW_PRESS ||
+                           glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS;
+        input.telemetryPillHeld = f3Now;
+        if (f3Now && !ctx.prevF3) {
+            input.toggleTelemetryPressed = true;
+        }
+        ctx.prevF3 = f3Now;
 
         input.adsHeld = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
         const bool lmbNow = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;

@@ -6,7 +6,9 @@ layout(set = 0, binding = 0) uniform sampler2D sceneColorTex;
 
 layout(push_constant) uniform ResolvePush {
     mat4 preTransform;
-    vec4 params; // x = encodeSrgb, y = shootBlurIntensity [0..1]
+    // x = encodeSrgb, y = shootBlurIntensity [0..1],
+    // z = damageVignetteIntensity [0..1], w = damageAngleRad (0 = front/top, +PI/2 = right, PI = behind)
+    vec4 params;
 } pc;
 
 layout(location = 0) out vec4 outColor;
@@ -37,6 +39,22 @@ void main() {
         col *= vig;
     } else {
         col = texture(sceneColorTex, inUv).rgb;
+    }
+
+    // Directional red damage vignette (incoming fire indicator + critical low-HP edge pulse)
+    float dmg = clamp(pc.params.z, 0.0, 1.0);
+    if (dmg > 0.002) {
+        // Screen-space vector from center (+X right, +Y top/front)
+        vec2 centered = (inUv - vec2(0.5)) * vec2(1.0, -1.0);
+        float cLen = length(centered);
+        vec2 edgeDir = centered / max(cLen, 1e-4);
+        vec2 threatDir = vec2(sin(pc.params.w), cos(pc.params.w));
+        float dirWeight = smoothstep(-0.20, 0.90, dot(edgeDir, threatDir));
+        float edgeDist = length(centered * vec2(1.38, 1.52));
+        float edgeMask = smoothstep(0.34, 0.96, edgeDist);
+        float tintAmt = clamp(edgeMask * (0.26 + 0.74 * dirWeight) * dmg * 0.88, 0.0, 0.82);
+        vec3 crimson = vec3(0.76, 0.04, 0.03);
+        col = mix(col, crimson, tintAmt);
     }
 
     if (pc.params.x > 0.5) {

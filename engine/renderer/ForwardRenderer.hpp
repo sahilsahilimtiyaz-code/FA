@@ -4,16 +4,20 @@
 #include "engine/core/LinearArena.hpp"
 #include "engine/core/PlatformServices.hpp"
 #include "engine/assets/GltfLoader.hpp"
+#include "engine/assets/MapLoader.hpp"
 #include "engine/gameplay/FpsController.hpp"
 #include "engine/gameplay/WeaponViewmodel.hpp"
+#include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/renderer/QualityProfile.hpp"
+#include "engine/renderer/SpatialCuller.hpp"
 #include "engine/renderer/VulkanContext.hpp"
 #include "engine/renderer/VulkanSwapchain.hpp"
 #include "engine/renderer/PipelineCache.hpp"
 #include "engine/renderer/FrameResources.hpp"
 #include <glm/glm.hpp>
+#include <array>
 #include <vector>
 
 namespace g68 {
@@ -39,6 +43,18 @@ struct BatchCmd {
     u32 instanceCount = 0;
 };
 
+struct CombatRenderState {
+    f32 playerHealth = 100.0f;
+    f32 playerMaxHealth = 100.0f;
+    f32 damageVignetteIntensity = 0.0f;
+    f32 damageVignetteAngleRad = 0.0f;
+    f32 fireFlash = 0.0f;
+    f32 reloadFlash = 0.0f;
+    f32 swapFlash = 0.0f;
+    f32 qualityFlash = 0.0f;
+    bool telemetryExpanded = false;
+};
+
 class ForwardRenderer {
 public:
     bool initDevice(const PlatformServices& platform, bool preferDiscreteGpu);
@@ -46,6 +62,7 @@ public:
     bool initScene(const PlatformServices& platform,
                    bool preferFifo,
                    const LoadedSceneData& sceneData,
+                   const MapManifest& manifest,
                    const TelemetryHud& hud);
 
     void shutdown(const PlatformServices& platform);
@@ -59,14 +76,13 @@ public:
     void renderFrame(const FpsController& fps,
                      const WeaponViewmodel& viewmodel,
                      const PhysicsWorld& physics,
+                     const BotSystem& bots,
                      TelemetryHud& hud,
                      const InputState& input,
+                     const CombatRenderState& combat,
                      f32 timeSec,
                      f32 fpsValue,
                      f32 frameTimeMs,
-                     f32 fireFlash,
-                     f32 reloadFlash,
-                     f32 qualityFlash,
                      const char* audioStatus,
                      bool isAndroid);
 
@@ -106,6 +122,7 @@ private:
     VulkanSwapchain m_swapchain;
     PipelineCache m_pipelineCache;
     FrameResources m_frames;
+    SpatialCuller m_culler;
     u32 m_frameIndex = 0;
     bool m_framebufferResized = false;
 
@@ -116,9 +133,9 @@ private:
 
     std::vector<MeshSubmesh> m_submeshes;
     std::vector<SceneInstance> m_worldInstances;
-    std::vector<SceneInstance> m_viewmodelParts;
+    std::vector<SceneInstance> m_hlodProxies;
+    std::array<std::vector<SceneInstance>, LoadedSceneData::kMaxWeaponSlots> m_weaponSlotParts;
     std::string m_loadedMapName;
-    std::string m_loadedWeaponName;
     u32 m_shellSubmeshIndex = 0;
     u32 m_shellMaterialIndex = 0;
     bool m_hasShellMesh = false;
@@ -174,11 +191,16 @@ private:
     VkPipeline m_resolvePipeline = VK_NULL_HANDLE;
     VkPipeline m_hudResolvePipeline = VK_NULL_HANDLE;
 
+    // Zero-alloc per-frame culling & batch scratch buffers
+    FixedFrameBuffer<u32> m_visibleWorldIndices;
+    FixedFrameBuffer<u32> m_visibleProxyIndices;
+    FixedFrameBuffer<u32> m_visibleShadowIndices;
     FixedFrameBuffer<BatchCmd> m_drawBatches;
     FixedFrameBuffer<BatchCmd> m_viewmodelBatches;
     FixedFrameBuffer<BatchCmd> m_shadowBatches;
     u32 m_lastDrawCalls = 0;
     u32 m_lastCulledCount = 0;
+    u32 m_lastHlodSwapped = 0;
 };
 
 } // namespace g68

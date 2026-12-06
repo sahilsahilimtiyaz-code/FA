@@ -2,10 +2,12 @@
 
 #include "engine/core/InputState.hpp"
 #include "engine/core/PlatformServices.hpp"
+#include "engine/assets/MapLoader.hpp"
 #include "engine/audio/AudioEngine.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/gameplay/FpsController.hpp"
 #include "engine/gameplay/WeaponViewmodel.hpp"
+#include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/renderer/ForwardRenderer.hpp"
 
@@ -24,14 +26,27 @@ public:
     u32 targetFrameRate() const noexcept { return m_renderer.qualityProfile().targetFrameRate; }
 
 private:
+    MapManifest m_manifest{};
     FpsController m_fps;
     WeaponViewmodel m_viewmodel;
     PhysicsWorld m_physics;
+    BotSystem m_bots;
     AudioEngine m_audio;
     TelemetryHud m_hud;
     ForwardRenderer m_renderer;
+
     bool m_isAndroid = false;
     bool m_initialized = false;
+    bool m_telemetryExpanded = false;
+
+    // Player combat survival state (100 HP, 4.5s regen delay, smooth auto-respawn)
+    static constexpr f32 kPlayerMaxHp = 100.0f;
+    static constexpr f32 kRegenDelaySec = 4.5f;
+    f32 m_playerHealth = kPlayerMaxHp;
+    f32 m_timeSinceLastHit = 10.0f;
+    f32 m_playerRespawnTimer = 0.0f;
+    f32 m_damageVignettePulse = 0.0f;
+    f32 m_damageVignetteAngle = 0.0f;
 
     f32 m_totalTime = 0.0f;
     f32 m_fpsAccumTime = 0.0f;
@@ -40,6 +55,7 @@ private:
     f32 m_smoothedFrameMs = 16.6f;
     f32 m_fireFlash = 0.0f;
     f32 m_reloadFlash = 0.0f;
+    f32 m_swapFlash = 0.0f;
     f32 m_qualityFlash = 0.0f;
     u32 m_audioRng = 0x9E3779B9u;
 };

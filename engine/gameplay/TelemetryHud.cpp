@@ -1,5 +1,6 @@
 #include "engine/gameplay/TelemetryHud.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -89,6 +90,12 @@ u32 mapCharIndex(char c) noexcept {
     return static_cast<u32>(c - 32);
 }
 
+f32 measureTextWidth(const char* text, f32 scale) noexcept {
+    if (!text || text[0] == '\0') return 0.0f;
+    const size_t len = std::strlen(text);
+    return (static_cast<f32>(len) * 6.0f - 1.0f) * scale;
+}
+
 } // namespace
 
 void TelemetryHud::init() {
@@ -98,7 +105,6 @@ void TelemetryHud::init() {
 
 std::vector<u8> TelemetryHud::buildFontAtlasPixels() const {
     std::vector<u8> pixels(kAtlasWidth * kAtlasHeight, 0);
-    // 16 columns x 4 rows of 8x8 cells = 64 glyphs
     for (u32 glyphIdx = 0; glyphIdx < 64; ++glyphIdx) {
         const u32 cellX = (glyphIdx % 16) * 8;
         const u32 cellY = (glyphIdx / 16) * 8;
@@ -124,6 +130,31 @@ void TelemetryHud::pushSolidRect(f32 x, f32 y, f32 w, f32 h, glm::vec4 color) no
     m_vertices.push_back({{x + w, y}, noTex, color});
     m_vertices.push_back({{x + w, y + h}, noTex, color});
     m_vertices.push_back({{x, y + h}, noTex, color});
+
+    m_indices.push_back(base + 0);
+    m_indices.push_back(base + 1);
+    m_indices.push_back(base + 2);
+    m_indices.push_back(base + 0);
+    m_indices.push_back(base + 2);
+    m_indices.push_back(base + 3);
+}
+
+void TelemetryHud::pushRotatedRect(f32 cx, f32 cy, f32 length, f32 thickness, f32 angleRad, glm::vec4 color) noexcept {
+    if (m_vertices.size() + 4 > m_vertices.capacity() || m_indices.size() + 6 > m_indices.capacity()) {
+        return;
+    }
+    const f32 c = std::cos(angleRad);
+    const f32 s = std::sin(angleRad);
+    const glm::vec2 ux(c * length * 0.5f, s * length * 0.5f);
+    const glm::vec2 uy(-s * thickness * 0.5f, c * thickness * 0.5f);
+    const glm::vec2 center(cx, cy);
+    const glm::vec2 noTex(-1.0f, -1.0f);
+
+    const u16 base = static_cast<u16>(m_vertices.size());
+    m_vertices.push_back({center - ux - uy, noTex, color});
+    m_vertices.push_back({center + ux - uy, noTex, color});
+    m_vertices.push_back({center + ux + uy, noTex, color});
+    m_vertices.push_back({center - ux + uy, noTex, color});
 
     m_indices.push_back(base + 0);
     m_indices.push_back(base + 1);
@@ -187,28 +218,36 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
     L.screenWidth = std::max(width, 1.0f);
     L.screenHeight = std::max(height, 1.0f);
     L.uiScale = std::clamp(L.screenHeight / 720.0f, 0.85f, 2.0f);
-    L.textScale = 1.65f * L.uiScale;
-    L.margin = 20.0f * L.uiScale;
+    L.textScale = 1.60f * L.uiScale;
+    L.margin = 18.0f * L.uiScale;
 
-    // Top-right QUALITY button positioned cleanly outside telemetry panel
-    const f32 qW = 152.0f * L.uiScale;
-    const f32 qH = 48.0f * L.uiScale;
+    // Top-left compact tappable FPS pill
+    const f32 pillW = 128.0f * L.uiScale;
+    const f32 pillH = 34.0f * L.uiScale;
+    L.telemetryPill = {L.margin, L.margin, pillW, pillH};
+
+    // Top-right QUALITY button
+    const f32 qW = 136.0f * L.uiScale;
+    const f32 qH = 40.0f * L.uiScale;
     L.qualityBtn = {L.screenWidth - L.margin - qW, L.margin, qW, qH};
 
-    // Telemetry backdrop panel capped below 70% width and strictly left of QUALITY button
-    const f32 pad = 14.0f * L.uiScale;
-    const f32 maxPanelRight = std::min(L.screenWidth * 0.68f, L.qualityBtn.x - L.margin * 1.25f);
-    const f32 boxW = std::clamp(510.0f * L.uiScale, 220.0f * L.uiScale, std::max(220.0f * L.uiScale, maxPanelRight - pad));
-    const f32 boxH = 148.0f * L.uiScale;
-    L.telemetryPanel = {pad, pad, boxW, boxH};
+    // Expanded telemetry diagnostic card directly beneath the FPS pill
+    const f32 maxPanelRight = std::min(L.screenWidth * 0.62f, L.qualityBtn.x - L.margin);
+    const f32 boxW = std::clamp(460.0f * L.uiScale, 240.0f * L.uiScale,
+                                std::max(240.0f * L.uiScale, maxPanelRight - L.margin));
+    const f32 boxH = 142.0f * L.uiScale;
+    L.telemetryPanel = {L.margin, L.telemetryPill.y + L.telemetryPill.h + 8.0f * L.uiScale, boxW, boxH};
 
-    // Bottom-right 2x2 combat buttons
-    const f32 btnSize = 94.0f * L.uiScale;
-    const f32 btnGap = 18.0f * L.uiScale;
-    L.fireBtn = {L.screenWidth - L.margin - btnSize, L.screenHeight - L.margin - btnSize, btnSize, btnSize};
-    L.adsBtn = {L.fireBtn.x - btnSize - btnGap, L.fireBtn.y, btnSize, btnSize};
-    L.slideBtn = {L.fireBtn.x, L.fireBtn.y - btnSize - btnGap, btnSize, btnSize};
+    // Bottom-right Android tactical combat touch cluster (FIRE, ADS, SLIDE, RELOAD, SWAP)
+    const f32 btnSize = 86.0f * L.uiScale;
+    const f32 btnGap = 14.0f * L.uiScale;
+    L.fireBtn   = {L.screenWidth - L.margin - btnSize, L.screenHeight - L.margin - btnSize, btnSize, btnSize};
+    L.adsBtn    = {L.fireBtn.x - btnSize - btnGap, L.fireBtn.y, btnSize, btnSize};
+    L.slideBtn  = {L.fireBtn.x, L.fireBtn.y - btnSize - btnGap, btnSize, btnSize};
     L.reloadBtn = {L.adsBtn.x, L.slideBtn.y, btnSize, btnSize};
+    const f32 swapW = 78.0f * L.uiScale;
+    const f32 swapH = 66.0f * L.uiScale;
+    L.swapBtn   = {L.reloadBtn.x - swapW - btnGap, L.reloadBtn.y + (btnSize - swapH) * 0.5f, swapW, swapH};
 
     return L;
 }
@@ -222,133 +261,331 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     const f32 H = L.screenHeight;
     const f32 uiScale = L.uiScale;
     const f32 textScale = L.textScale;
-
-    // Telemetry backdrop panel (top-left)
-    const HudRect& box = L.telemetryPanel;
-    pushSolidRect(box.x, box.y, box.w, box.h, {0.03f, 0.05f, 0.08f, 0.72f});
-    pushRectOutline(box.x, box.y, box.w, box.h, 1.5f * uiScale, {0.25f, 0.72f, 0.92f, 0.65f});
-
-    // Shrink text proportionally only if box was clamped on a very narrow window
-    const f32 fitScale = std::min(1.0f, (box.w - 20.0f * uiScale) / (46.0f * 6.0f * textScale));
-    const f32 tScale = textScale * fitScale;
-    const f32 tx = box.x + 12.0f * uiScale;
-    const f32 rowStep = 20.0f * uiScale;
-
-    char lineBuf[128];
-    std::snprintf(lineBuf, sizeof(lineBuf), "FPS: %.1f  (%.2f MS)", stats.fps, stats.frameTimeMs);
-    pushText(tx, box.y + 9.0f * uiScale, tScale, {0.35f, 0.96f, 0.55f, 1.0f}, lineBuf);
-
-    std::snprintf(lineBuf, sizeof(lineBuf), "DRAWS: %u  CULLED: %u/%u  ASTC: %s",
-                  stats.drawCalls, stats.culledObjects, stats.totalObjects, stats.astcActive ? "ON" : "FALLBACK");
-    pushText(tx, box.y + 9.0f * uiScale + rowStep * 1.0f, tScale, {0.92f, 0.94f, 0.98f, 1.0f}, lineBuf);
-
-    std::snprintf(lineBuf, sizeof(lineBuf), "SCALE: %d%%  [%s]",
-                  static_cast<int>(stats.resolutionScale * 100.0f + 0.5f), stats.qualityName);
-    pushText(tx, box.y + 9.0f * uiScale + rowStep * 2.0f, tScale, {0.96f, 0.80f, 0.35f, 1.0f}, lineBuf);
-
-    std::snprintf(lineBuf, sizeof(lineBuf), "JOLT BODIES: %u  HIT: %.1FM  AUDIO: %s",
-                  stats.physicsBodies, stats.lastHitDist, stats.audioStatus ? stats.audioStatus : "OFF");
-    pushText(tx, box.y + 9.0f * uiScale + rowStep * 3.0f, tScale * 0.92f, {0.65f, 0.95f, 0.88f, 1.0f}, lineBuf);
-
-    std::snprintf(lineBuf, sizeof(lineBuf), "MAP: %.18s  WPN: %.18s",
-                  stats.mapName ? stats.mapName : "?", stats.weaponName ? stats.weaponName : "?");
-    pushText(tx, box.y + 9.0f * uiScale + rowStep * 4.0f, tScale * 0.90f, {0.90f, 0.92f, 0.98f, 1.0f}, lineBuf);
-
-    std::snprintf(lineBuf, sizeof(lineBuf), "GPU: %.38s", stats.gpuName ? stats.gpuName : "UNKNOWN");
-    pushText(tx, box.y + 9.0f * uiScale + rowStep * 5.0f, tScale * 0.88f, {0.72f, 0.84f, 0.96f, 1.0f}, lineBuf);
-
-    pushText(tx, box.y + 9.0f * uiScale + rowStep * 6.0f, tScale * 0.82f, {0.62f, 0.68f, 0.76f, 1.0f},
-             stats.isAndroid ? "TAP QUALITY/RELOAD | HOLD FIRE FULL AUTO" : "WASD/MOUSE | SHIFT/CTRL/LMB/RMB | R=RELOAD | Q=QUAL");
-
-    // Center tactical hip-fire crosshair (fades smoothly into the 3D holographic red dot in ADS)
     const f32 cx = W * 0.5f;
     const f32 cy = H * 0.5f;
-    const f32 hipAlpha = std::clamp(1.0f - stats.adsBlend * 1.45f, 0.0f, 1.0f);
+
+    // -------------------------------------------------------------------------
+    // 1. Top-Left Compact FPS Pill (tap / F3 toggles expanded telemetry panel)
+    // -------------------------------------------------------------------------
+    {
+        const HudRect& p = L.telemetryPill;
+        const bool active = stats.telemetryExpanded || input.telemetryPillHeld;
+        const glm::vec4 bg = active
+            ? glm::vec4(0.06f, 0.11f, 0.16f, 0.84f)
+            : glm::vec4(0.04f, 0.06f, 0.09f, 0.68f);
+        const glm::vec4 border = active
+            ? glm::vec4(0.32f, 0.86f, 0.98f, 0.90f)
+            : glm::vec4(0.42f, 0.50f, 0.58f, 0.55f);
+        pushSolidRect(p.x, p.y, p.w, p.h, bg);
+        pushRectOutline(p.x, p.y, p.w, p.h, 1.5f * uiScale, border);
+
+        const glm::vec4 fpsCol = (stats.fps >= 54.0f)
+            ? glm::vec4(0.32f, 0.96f, 0.56f, 1.0f)
+            : (stats.fps >= 34.0f ? glm::vec4(0.98f, 0.78f, 0.24f, 1.0f) : glm::vec4(0.98f, 0.30f, 0.24f, 1.0f));
+
+        char pillBuf[32];
+        std::snprintf(pillBuf, sizeof(pillBuf), "FPS %3.0f %c", stats.fps, stats.telemetryExpanded ? '-' : '+');
+        const f32 ps = textScale * 0.95f;
+        const f32 tw = measureTextWidth(pillBuf, ps);
+        pushText(p.x + (p.w - tw) * 0.5f, p.y + (p.h - 7.0f * ps) * 0.5f, ps, fpsCol, pillBuf);
+    }
+
+    // Expanded telemetry diagnostic card (hidden by default for clean tactical screen)
+    if (stats.telemetryExpanded) {
+        const HudRect& box = L.telemetryPanel;
+        pushSolidRect(box.x, box.y, box.w, box.h, {0.03f, 0.05f, 0.08f, 0.78f});
+        pushRectOutline(box.x, box.y, box.w, box.h, 1.5f * uiScale, {0.26f, 0.78f, 0.94f, 0.72f});
+
+        const f32 fitScale = std::min(1.0f, (box.w - 20.0f * uiScale) / (46.0f * 6.0f * textScale));
+        const f32 tScale = textScale * fitScale;
+        const f32 tx = box.x + 12.0f * uiScale;
+        const f32 rowStep = 19.0f * uiScale;
+
+        char lineBuf[128];
+        std::snprintf(lineBuf, sizeof(lineBuf), "FRAME: %.2f MS  SCALE: %d%% [%s]",
+                      stats.frameTimeMs, static_cast<int>(stats.resolutionScale * 100.0f + 0.5f), stats.qualityName);
+        pushText(tx, box.y + 9.0f * uiScale, tScale * 0.90f, {0.96f, 0.84f, 0.38f, 1.0f}, lineBuf);
+
+        std::snprintf(lineBuf, sizeof(lineBuf), "DRAWS: %u  CULLED: %u/%u  HLOD: %u",
+                      stats.drawCalls, stats.culledObjects, stats.totalObjects, stats.hlodSwappedClusters);
+        pushText(tx, box.y + 9.0f * uiScale + rowStep * 1.0f, tScale * 0.90f, {0.92f, 0.95f, 0.98f, 1.0f}, lineBuf);
+
+        std::snprintf(lineBuf, sizeof(lineBuf), "JOLT: %u  HIT: %.1FM  ASTC: %s  AUD: %s",
+                      stats.physicsBodies, stats.lastHitDist, stats.astcActive ? "ON" : "OFF",
+                      stats.audioStatus ? stats.audioStatus : "OFF");
+        pushText(tx, box.y + 9.0f * uiScale + rowStep * 2.0f, tScale * 0.88f, {0.62f, 0.95f, 0.88f, 1.0f}, lineBuf);
+
+        std::snprintf(lineBuf, sizeof(lineBuf), "BOTS: %u/%u  KILLS: %u  MAP: %.16s",
+                      stats.aliveBots, stats.totalBots, stats.playerKills, stats.mapName ? stats.mapName : "?");
+        pushText(tx, box.y + 9.0f * uiScale + rowStep * 3.0f, tScale * 0.88f, {0.92f, 0.94f, 0.98f, 1.0f}, lineBuf);
+
+        std::snprintf(lineBuf, sizeof(lineBuf), "GPU: %.38s", stats.gpuName ? stats.gpuName : "UNKNOWN");
+        pushText(tx, box.y + 9.0f * uiScale + rowStep * 4.0f, tScale * 0.86f, {0.72f, 0.84f, 0.96f, 1.0f}, lineBuf);
+
+        pushText(tx, box.y + 9.0f * uiScale + rowStep * 5.0f, tScale * 0.80f, {0.62f, 0.68f, 0.76f, 1.0f},
+                 stats.isAndroid ? "TAP FPS TO HIDE | SWAP/RELOAD/ADS/FIRE" : "1/2=SWAP | R=RELOAD | F3=STATS | Q=QUALITY");
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Center Dynamic Hip-Fire Crosshair (expands with speed/recoil,
+    //    contracts on crouch/slide, fades cleanly to 0 in ADS)
+    // -------------------------------------------------------------------------
+    const f32 hipAlpha = std::clamp(1.0f - stats.adsBlend * 1.55f, 0.0f, 1.0f);
     if (hipAlpha > 0.02f) {
-        const f32 gap = (7.5f + stats.fireFlash * 5.0f) * uiScale;
-        const f32 arm = 9.5f * uiScale;
+        const f32 crouchTighten = stats.isCrouchingOrSliding ? -3.4f : 0.0f;
+        const f32 dynamicSpread = std::max(4.5f,
+            8.0f + crouchTighten + stats.moveSpeedNorm * 11.0f + stats.recoilBloom * 22.0f + stats.fireFlash * 4.0f);
+        const f32 gap = dynamicSpread * uiScale;
+        const f32 arm = 10.5f * uiScale;
         const f32 thick = 2.0f * uiScale;
-        const glm::vec4 crossCol(0.95f, 0.98f, 1.0f, 0.86f * hipAlpha);
+        const glm::vec4 shadowCol(0.02f, 0.03f, 0.05f, 0.52f * hipAlpha);
+        const glm::vec4 crossCol(0.95f, 0.98f, 1.0f, 0.90f * hipAlpha);
+
+        // Subtle dark backing for readability against sunlit sky & bright concrete
+        const f32 pad = 1.0f * uiScale;
+        pushSolidRect(cx - gap - arm - pad, cy - thick * 0.5f - pad, arm + pad * 2.0f, thick + pad * 2.0f, shadowCol);
+        pushSolidRect(cx + gap - pad, cy - thick * 0.5f - pad, arm + pad * 2.0f, thick + pad * 2.0f, shadowCol);
+        pushSolidRect(cx - thick * 0.5f - pad, cy - gap - arm - pad, thick + pad * 2.0f, arm + pad * 2.0f, shadowCol);
+        pushSolidRect(cx - thick * 0.5f - pad, cy + gap - pad, thick + pad * 2.0f, arm + pad * 2.0f, shadowCol);
+
         pushSolidRect(cx - gap - arm, cy - thick * 0.5f, arm, thick, crossCol);
         pushSolidRect(cx + gap, cy - thick * 0.5f, arm, thick, crossCol);
         pushSolidRect(cx - thick * 0.5f, cy - gap - arm, thick, arm, crossCol);
         pushSolidRect(cx - thick * 0.5f, cy + gap, thick, arm, crossCol);
-        pushSolidRect(cx - thick * 0.5f, cy - thick * 0.5f, thick, thick, {0.96f, 0.98f, 1.0f, 0.72f * hipAlpha});
+        pushSolidRect(cx - thick * 0.5f, cy - thick * 0.5f, thick, thick, {0.98f, 0.98f, 1.0f, 0.78f * hipAlpha});
     }
 
-    // Reload progress bar directly beneath crosshair when reloading
+    // -------------------------------------------------------------------------
+    // 3. Crisp 45-Degree Diagonal Hitmarkers (white 140ms body, crimson double-tick 220ms headshot/kill)
+    // -------------------------------------------------------------------------
+    if (stats.hitMarkerAlpha > 0.01f) {
+        const f32 hmA = std::clamp(stats.hitMarkerAlpha, 0.0f, 1.0f);
+        const f32 punch = (1.0f - hmA) * 5.0f * uiScale;
+        const f32 dist = (11.0f + punch) * uiScale;
+        const f32 len = (stats.hitMarkerCritical ? 11.5f : 9.0f) * uiScale;
+        const f32 thick = (stats.hitMarkerCritical ? 2.6f : 2.1f) * uiScale;
+        const glm::vec4 hmCol = stats.hitMarkerCritical
+            ? glm::vec4(1.0f, 0.16f, 0.14f, hmA)
+            : glm::vec4(0.98f, 0.99f, 1.0f, hmA);
+
+        constexpr f32 kDiag = 0.70710678f;
+        constexpr f32 kAng1 = 0.78539816f;  // +45 deg
+        constexpr f32 kAng2 = -0.78539816f; // -45 deg
+
+        pushRotatedRect(cx - dist * kDiag, cy - dist * kDiag, len, thick, kAng1, hmCol);
+        pushRotatedRect(cx + dist * kDiag, cy + dist * kDiag, len, thick, kAng1, hmCol);
+        pushRotatedRect(cx + dist * kDiag, cy - dist * kDiag, len, thick, kAng2, hmCol);
+        pushRotatedRect(cx - dist * kDiag, cy + dist * kDiag, len, thick, kAng2, hmCol);
+
+        // Outer double-tick echo for headshots and lethal eliminations
+        if (stats.hitMarkerCritical) {
+            const f32 outerDist = dist + 7.5f * uiScale;
+            const f32 outerLen = 6.5f * uiScale;
+            const glm::vec4 outerCol(1.0f, 0.28f, 0.18f, hmA * 0.90f);
+            pushRotatedRect(cx - outerDist * kDiag, cy - outerDist * kDiag, outerLen, thick * 0.85f, kAng1, outerCol);
+            pushRotatedRect(cx + outerDist * kDiag, cy + outerDist * kDiag, outerLen, thick * 0.85f, kAng1, outerCol);
+            pushRotatedRect(cx + outerDist * kDiag, cy - outerDist * kDiag, outerLen, thick * 0.85f, kAng2, outerCol);
+            pushRotatedRect(cx - outerDist * kDiag, cy + outerDist * kDiag, outerLen, thick * 0.85f, kAng2, outerCol);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Reload Progress Bar Directly Under Reticle
+    // -------------------------------------------------------------------------
     if (stats.reloading) {
-        const f32 barW = 148.0f * uiScale;
-        const f32 barH = 10.0f * uiScale;
+        const f32 barW = 140.0f * uiScale;
+        const f32 barH = 7.0f * uiScale;
         const f32 bx = cx - barW * 0.5f;
         const f32 by = cy + 36.0f * uiScale;
-        pushSolidRect(bx, by, barW, barH, {0.04f, 0.06f, 0.10f, 0.78f});
-        pushSolidRect(bx + 2.0f * uiScale, by + 2.0f * uiScale,
-                      std::max(0.0f, (barW - 4.0f * uiScale) * std::clamp(stats.reloadProgress, 0.0f, 1.0f)),
-                      barH - 4.0f * uiScale, {0.98f, 0.76f, 0.24f, 0.96f});
-        pushRectOutline(bx, by, barW, barH, 1.5f * uiScale, {0.92f, 0.94f, 0.98f, 0.75f});
-        pushText(cx - 42.0f * uiScale, by + barH + 5.0f * uiScale, tScale * 0.8f, {1.0f, 0.90f, 0.55f, 0.98f}, "RELOADING");
+        pushSolidRect(bx, by, barW, barH, {0.03f, 0.05f, 0.08f, 0.78f});
+        pushSolidRect(bx + 1.5f * uiScale, by + 1.5f * uiScale,
+                      std::max(0.0f, (barW - 3.0f * uiScale) * std::clamp(stats.reloadProgress, 0.0f, 1.0f)),
+                      barH - 3.0f * uiScale, {0.98f, 0.78f, 0.26f, 0.96f});
+        pushRectOutline(bx, by, barW, barH, 1.2f * uiScale, {0.86f, 0.90f, 0.95f, 0.72f});
+
+        const f32 rs = textScale * 0.74f;
+        const char* rTxt = "RELOADING";
+        pushText(cx - measureTextWidth(rTxt, rs) * 0.5f, by + barH + 5.0f * uiScale, rs,
+                 {1.0f, 0.90f, 0.58f, 0.96f}, rTxt);
     }
 
-    // Bottom-center Ammo HUD widget (AMMO: 30 / 120)
+    // -------------------------------------------------------------------------
+    // 5. Bottom-Left Player Health Bar + Tactical Match Status (Kills / Hostiles)
+    // -------------------------------------------------------------------------
     {
-        char ammoBuf[48];
-        std::snprintf(ammoBuf, sizeof(ammoBuf), "AMMO: %02u / %u", stats.magAmmo, stats.reserveAmmo);
-        const f32 aScale = tScale * 1.15f;
-        const f32 aTextW = (static_cast<f32>(std::strlen(ammoBuf)) * 6.0f - 1.0f) * aScale;
-        const f32 abW = aTextW + 28.0f * uiScale;
-        const f32 abH = 34.0f * uiScale;
-        const f32 abX = cx - abW * 0.5f;
-        const f32 abY = H - L.margin - abH;
-        const glm::vec4 ammoCol = (stats.magAmmo <= 6)
-            ? glm::vec4(1.0f, 0.34f, 0.24f, 1.0f)
-            : glm::vec4(0.95f, 0.97f, 1.0f, 1.0f);
-        pushSolidRect(abX, abY, abW, abH, {0.03f, 0.05f, 0.08f, 0.72f});
-        pushRectOutline(abX, abY, abW, abH, 1.5f * uiScale, {0.40f, 0.80f, 0.96f, 0.65f});
-        pushText(abX + 14.0f * uiScale, abY + 10.0f * uiScale, aScale, ammoCol, ammoBuf);
+        const f32 hpRatio = std::clamp(stats.playerHealth / std::max(stats.playerMaxHealth, 1.0f), 0.0f, 1.0f);
+        const f32 hpW = 212.0f * uiScale;
+        const f32 hpH = 44.0f * uiScale;
+        // On Android, place cleanly to the right of the left joystick; on desktop, bottom-left corner
+        const f32 hpX = stats.isAndroid ? (L.margin + 196.0f * uiScale) : L.margin;
+        const f32 hpY = H - L.margin - hpH;
+
+        const bool lowHp = hpRatio <= 0.25f;
+        const f32 pulse = lowHp ? (0.55f + 0.45f * std::sin(stats.timeSec * 12.0f)) : 1.0f;
+        const glm::vec4 barCol = lowHp
+            ? glm::vec4(0.98f, 0.20f, 0.16f, 0.95f * pulse)
+            : (hpRatio <= 0.48f ? glm::vec4(0.98f, 0.74f, 0.22f, 0.95f) : glm::vec4(0.86f, 0.94f, 0.92f, 0.95f));
+
+        // Compact KILLS / HOSTILES header strip above health bar
+        char matchBuf[48];
+        std::snprintf(matchBuf, sizeof(matchBuf), "ELIMS %02u   HOSTILES %u/%u",
+                      stats.playerKills, stats.aliveBots, stats.totalBots);
+        const f32 ms = textScale * 0.74f;
+        pushText(hpX + 2.0f * uiScale, hpY - 14.0f * uiScale, ms, {0.78f, 0.86f, 0.92f, 0.90f}, matchBuf);
+
+        pushSolidRect(hpX, hpY, hpW, hpH, {0.03f, 0.05f, 0.08f, 0.74f});
+        pushRectOutline(hpX, hpY, hpW, hpH, 1.5f * uiScale,
+                        lowHp ? glm::vec4(0.98f, 0.24f, 0.18f, 0.85f * pulse) : glm::vec4(0.38f, 0.48f, 0.56f, 0.62f));
+
+        char hpBuf[16];
+        std::snprintf(hpBuf, sizeof(hpBuf), "+ %3.0f", std::ceil(std::max(0.0f, stats.playerHealth)));
+        pushText(hpX + 10.0f * uiScale, hpY + 8.0f * uiScale, textScale * 0.95f, barCol, hpBuf);
+
+        const f32 fillX = hpX + 10.0f * uiScale;
+        const f32 fillY = hpY + hpH - 12.0f * uiScale;
+        const f32 fillMaxW = hpW - 20.0f * uiScale;
+        const f32 fillH = 6.0f * uiScale;
+        pushSolidRect(fillX, fillY, fillMaxW, fillH, {0.14f, 0.18f, 0.22f, 0.85f});
+        pushSolidRect(fillX, fillY, fillMaxW * hpRatio, fillH, barCol);
     }
 
-    // Android multi-touch virtual controls overlay
+    // -------------------------------------------------------------------------
+    // 6. Bottom-Right Ammo & Active Weapon Counter (amber/red pulse at <= 25%)
+    // -------------------------------------------------------------------------
+    {
+        const u32 cap = std::max(stats.magCapacity, 1u);
+        const f32 magRatio = static_cast<f32>(stats.magAmmo) / static_cast<f32>(cap);
+        const bool lowAmmo = (magRatio <= 0.25f);
+        const bool emptyAmmo = (stats.magAmmo == 0);
+        const f32 pulse = lowAmmo ? (0.52f + 0.48f * std::sin(stats.timeSec * 10.0f)) : 1.0f;
+
+        const f32 abW = 216.0f * uiScale;
+        const f32 abH = 54.0f * uiScale;
+        const f32 abX = W - L.margin - abW;
+        const f32 abY = stats.isAndroid
+            ? (L.slideBtn.y - abH - 14.0f * uiScale)
+            : (H - L.margin - abH);
+
+        const glm::vec4 borderCol = emptyAmmo
+            ? glm::vec4(1.0f, 0.22f, 0.16f, 0.95f * pulse)
+            : (lowAmmo ? glm::vec4(0.98f, 0.62f, 0.16f, 0.92f * pulse) : glm::vec4(0.38f, 0.48f, 0.56f, 0.62f));
+
+        pushSolidRect(abX, abY, abW, abH, {0.03f, 0.05f, 0.08f, 0.74f});
+        pushRectOutline(abX, abY, abW, abH, 1.5f * uiScale, borderCol);
+
+        // Weapon slot & name header
+        char wpnBuf[40];
+        std::snprintf(wpnBuf, sizeof(wpnBuf), "[%u] %.14s", stats.weaponSlot + 1u,
+                      stats.weaponName ? stats.weaponName : "RIFLE");
+        pushText(abX + 10.0f * uiScale, abY + 7.0f * uiScale, textScale * 0.78f,
+                 {0.68f, 0.84f, 0.96f, 0.95f}, wpnBuf);
+
+        // Crisp ammo readout
+        char magBuf[16];
+        char resBuf[16];
+        std::snprintf(magBuf, sizeof(magBuf), "%02u", stats.magAmmo);
+        std::snprintf(resBuf, sizeof(resBuf), "/ %03u", stats.reserveAmmo);
+
+        const glm::vec4 magCol = emptyAmmo
+            ? glm::vec4(1.0f, 0.24f, 0.18f, 0.98f * pulse)
+            : (lowAmmo ? glm::vec4(1.0f, 0.68f, 0.18f, 0.98f * pulse) : glm::vec4(0.96f, 0.98f, 1.0f, 1.0f));
+
+        const f32 bigScale = textScale * 1.45f;
+        const f32 resScale = textScale * 0.92f;
+        const f32 resW = measureTextWidth(resBuf, resScale);
+        const f32 magW = measureTextWidth(magBuf, bigScale);
+        const f32 rightPad = abX + abW - 12.0f * uiScale;
+        pushText(rightPad - resW, abY + 28.0f * uiScale, resScale, {0.64f, 0.70f, 0.76f, 0.92f}, resBuf);
+        pushText(rightPad - resW - 10.0f * uiScale - magW, abY + 23.0f * uiScale, bigScale, magCol, magBuf);
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Top-Right Compact Kill Feed (up to 4 entries, fades out cleanly after 4.5s)
+    // -------------------------------------------------------------------------
+    if (stats.killFeed && stats.killFeedCount > 0) {
+        const f32 kfScale = textScale * 0.78f;
+        const f32 rowH = 22.0f * uiScale;
+        const f32 rowGap = 5.0f * uiScale;
+        f32 yCursor = (stats.isAndroid ? (L.qualityBtn.y + L.qualityBtn.h + 10.0f * uiScale) : L.margin);
+        u32 shown = 0;
+
+        for (u32 i = 0; i < stats.killFeedCount && shown < 4u; ++i) {
+            const KillFeedEntry& e = stats.killFeed[i];
+            if (!e.active) continue;
+
+            const f32 fade = std::clamp((BotSystem::kKillFeedLifetimeSec - e.ageSec) / 0.85f, 0.0f, 1.0f);
+            if (fade <= 0.01f) continue;
+
+            char kfBuf[72];
+            if (e.headshot) {
+                std::snprintf(kfBuf, sizeof(kfBuf), "%s [%s HS] %s", e.killer, e.weapon, e.victim);
+            } else {
+                std::snprintf(kfBuf, sizeof(kfBuf), "%s [%s] %s", e.killer, e.weapon, e.victim);
+            }
+
+            const f32 tw = measureTextWidth(kfBuf, kfScale);
+            const f32 bgW = tw + 18.0f * uiScale;
+            const f32 bgX = W - L.margin - bgW;
+
+            const glm::vec4 accent = e.headshot
+                ? glm::vec4(0.98f, 0.24f, 0.18f, 0.92f * fade)
+                : glm::vec4(0.32f, 0.82f, 0.96f, 0.85f * fade);
+
+            pushSolidRect(bgX, yCursor, bgW, rowH, {0.03f, 0.05f, 0.08f, 0.70f * fade});
+            pushSolidRect(bgX + bgW - 3.0f * uiScale, yCursor, 3.0f * uiScale, rowH, accent);
+
+            const glm::vec4 txtCol = e.headshot
+                ? glm::vec4(1.0f, 0.86f, 0.82f, fade)
+                : glm::vec4(0.92f, 0.95f, 0.98f, fade);
+            pushText(bgX + 8.0f * uiScale, yCursor + (rowH - 7.0f * kfScale) * 0.5f, kfScale, txtCol, kfBuf);
+
+            yCursor += rowH + rowGap;
+            ++shown;
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Android Multi-Touch Tactical Controls Overlay
+    // -------------------------------------------------------------------------
     if (stats.isAndroid) {
         auto drawButton = [&](const HudRect& r, const char* label, glm::vec3 accent, bool active, f32 flash) {
             const f32 highlight = active ? 1.0f : std::clamp(flash, 0.0f, 1.0f);
             const glm::vec4 fillColor = glm::mix(
-                glm::vec4(0.10f, 0.13f, 0.18f, 0.48f),
+                glm::vec4(0.08f, 0.11f, 0.15f, 0.50f),
                 glm::vec4(accent.r, accent.g, accent.b, 0.82f),
                 highlight);
             const glm::vec4 borderColor = glm::mix(
-                glm::vec4(accent.r, accent.g, accent.b, 0.85f),
+                glm::vec4(accent.r, accent.g, accent.b, 0.82f),
                 glm::vec4(1.0f, 1.0f, 1.0f, 1.0f),
                 highlight * 0.65f);
-            const f32 borderThick = glm::mix(2.0f, 3.6f, highlight) * uiScale;
+            const f32 borderThick = glm::mix(1.8f, 3.4f, highlight) * uiScale;
 
             pushSolidRect(r.x, r.y, r.w, r.h, fillColor);
             pushRectOutline(r.x, r.y, r.w, r.h, borderThick, borderColor);
 
-            const f32 labelScale = tScale * 0.92f;
-            const f32 labelLen = static_cast<f32>(std::strlen(label));
-            const f32 textW = (labelLen * 6.0f - 1.0f) * labelScale;
+            const f32 labelScale = textScale * 0.88f;
+            const f32 textW = measureTextWidth(label, labelScale);
             const f32 textH = 7.0f * labelScale;
-            const f32 lx = r.x + (r.w - textW) * 0.5f;
-            const f32 ly = r.y + (r.h - textH) * 0.5f;
-            pushText(lx, ly, labelScale, {1.0f, 1.0f, 1.0f, 0.98f}, label);
+            pushText(r.x + (r.w - textW) * 0.5f, r.y + (r.h - textH) * 0.5f, labelScale,
+                     {1.0f, 1.0f, 1.0f, 0.98f}, label);
         };
 
         drawButton(L.fireBtn,    "FIRE",    {0.96f, 0.28f, 0.18f}, input.fireHeld,       stats.fireFlash);
         drawButton(L.adsBtn,     "ADS",     {0.28f, 0.72f, 1.00f}, input.adsHeld,        0.0f);
         drawButton(L.slideBtn,   "SLIDE",   {0.96f, 0.75f, 0.22f}, input.crouchOrSlide,  0.0f);
         drawButton(L.reloadBtn,  "RELOAD",  {0.34f, 0.92f, 0.52f}, input.reloadHeld,     stats.reloadFlash);
+        drawButton(L.swapBtn,    "SWAP",    {0.78f, 0.62f, 0.98f}, input.swapWeaponHeld, stats.swapFlash);
         drawButton(L.qualityBtn, "QUALITY", {0.35f, 0.88f, 0.96f}, input.qualityHeld,    stats.qualityFlash);
 
         // Left virtual joystick indicator
-        const f32 stickBaseX = input.leftStickActive ? input.leftStickOriginX : (L.margin + 95.0f * uiScale);
-        const f32 stickBaseY = input.leftStickActive ? input.leftStickOriginY : (H - L.margin - 95.0f * uiScale);
-        const f32 outerR = 72.0f * uiScale;
-        pushRectOutline(stickBaseX - outerR, stickBaseY - outerR, outerR * 2.0f, outerR * 2.0f, 2.0f * uiScale, {0.8f, 0.88f, 0.96f, 0.38f});
+        const f32 stickBaseX = input.leftStickActive ? input.leftStickOriginX : (L.margin + 88.0f * uiScale);
+        const f32 stickBaseY = input.leftStickActive ? input.leftStickOriginY : (H - L.margin - 88.0f * uiScale);
+        const f32 outerR = 68.0f * uiScale;
+        pushRectOutline(stickBaseX - outerR, stickBaseY - outerR, outerR * 2.0f, outerR * 2.0f, 1.8f * uiScale, {0.80f, 0.88f, 0.96f, 0.36f});
         const f32 knobX = input.leftStickActive ? input.leftStickCurrX : stickBaseX;
         const f32 knobY = input.leftStickActive ? input.leftStickCurrY : stickBaseY;
-        const f32 knobR = 24.0f * uiScale;
-        pushSolidRect(knobX - knobR, knobY - knobR, knobR * 2.0f, knobR * 2.0f, {0.85f, 0.92f, 1.0f, 0.45f});
+        const f32 knobR = 22.0f * uiScale;
+        pushSolidRect(knobX - knobR, knobY - knobR, knobR * 2.0f, knobR * 2.0f, {0.85f, 0.92f, 1.0f, 0.44f});
     }
 }
 

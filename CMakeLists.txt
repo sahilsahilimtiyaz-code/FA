@@ -123,16 +123,19 @@ add_library(engine_core STATIC
     engine/EngineApp.cpp
     engine/assets/TextureLoader.cpp
     engine/assets/GltfLoader.cpp
+    engine/assets/MapLoader.cpp
     engine/assets/ProceduralArena.cpp
     engine/audio/AudioEngine.cpp
     engine/physics/PhysicsWorld.cpp
     engine/gameplay/FpsController.cpp
     engine/gameplay/WeaponViewmodel.cpp
+    engine/gameplay/BotSystem.cpp
     engine/gameplay/TelemetryHud.cpp
     engine/renderer/VulkanContext.cpp
     engine/renderer/VulkanSwapchain.cpp
     engine/renderer/PipelineCache.cpp
     engine/renderer/FrameResources.cpp
+    engine/renderer/SpatialCuller.cpp
     engine/renderer/ForwardRenderer.cpp
 )
 

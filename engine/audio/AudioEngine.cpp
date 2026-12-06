@@ -43,7 +43,7 @@ AudioEngine::~AudioEngine() {
 void AudioEngine::synthesizeFallbacks() {
     u32 rng = 0x51A7F00Du;
 
-    // 0: Punchy tactical rifle shot (260 ms)
+    // RifleShot (260 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::RifleShot)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.26f);
@@ -59,7 +59,22 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 1: Crisp metallic ADS click (55 ms)
+    // SmgShot: tighter, snappier 9mm tactical pop (180 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::SmgShot)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.18f);
+        s.resize(n);
+        f32 lp = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 crack = std::exp(-t * 135.0f) * pseudoNoise(rng);
+            const f32 body = std::exp(-t * 42.0f) * std::sin(2.0f * 3.14159265f * (220.0f * std::exp(-t * 18.0f) + 85.0f) * t);
+            lp = lp * 0.55f + (crack * 0.85f + body * 0.65f) * 0.45f;
+            s[i] = std::tanh((crack * 0.70f + body * 0.58f + lp * 0.45f) * 1.5f) * 0.72f;
+        }
+    }
+
+    // AdsClick (55 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::AdsClick)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.055f);
@@ -71,7 +86,7 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 2: Tactical slide whoosh (380 ms)
+    // SlideWhoosh (380 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::SlideWhoosh)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.38f);
@@ -85,7 +100,7 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 3: Boot footstep thud (90 ms)
+    // Footstep (90 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::Footstep)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.09f);
@@ -98,7 +113,7 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 4: Concrete bullet impact (110 ms)
+    // ImpactConcrete (110 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::ImpactConcrete)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.11f);
@@ -110,7 +125,7 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 5: Metal ricochet ping (160 ms)
+    // ImpactMetal (160 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::ImpactMetal)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.16f);
@@ -124,7 +139,35 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 6: Magazine out slide-click fallback (180 ms)
+    // ImpactWood: hollow splinter knock (120 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::ImpactWood)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.12f);
+        s.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 env = std::exp(-t * 52.0f);
+            const f32 knock = std::sin(2.0f * 3.14159265f * 410.0f * t) * 0.55f +
+                              std::sin(2.0f * 3.14159265f * 780.0f * t) * 0.28f;
+            s[i] = env * (knock + pseudoNoise(rng) * 0.35f * std::exp(-t * 110.0f)) * 0.48f;
+        }
+    }
+
+    // ImpactDirt: muted earthen thud (130 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::ImpactDirt)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.13f);
+        s.resize(n);
+        f32 lp = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 env = std::exp(-t * 40.0f);
+            lp = lp * 0.78f + pseudoNoise(rng) * 0.22f;
+            s[i] = env * (lp * 0.85f + std::sin(2.0f * 3.14159265f * 115.0f * t) * 0.45f) * 0.52f;
+        }
+    }
+
+    // ReloadMagOut (180 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::ReloadMagOut)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.18f);
@@ -136,7 +179,7 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 7: Magazine slam-in fallback (140 ms)
+    // ReloadMagIn (140 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::ReloadMagIn)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.14f);
@@ -148,7 +191,7 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 8: Bolt rack clack fallback (240 ms)
+    // ReloadBolt (240 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::ReloadBolt)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.24f);
@@ -161,7 +204,7 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 9: Brass shell casing clink fallback (140 ms)
+    // ShellClink (140 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::ShellClink)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.14f);
@@ -174,7 +217,7 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // 10: Dry-fire empty chamber click fallback (60 ms)
+    // EmptyClick (60 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::EmptyClick)].samples;
         const size_t n = static_cast<size_t>(kSampleRate * 0.06f);
@@ -183,6 +226,91 @@ void AudioEngine::synthesizeFallbacks() {
             const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
             const f32 env = std::exp(-t * 170.0f);
             s[i] = env * (std::sin(2.0f * 3.14159265f * 2100.0f * t) * 0.55f + pseudoNoise(rng) * 0.30f) * 0.50f;
+        }
+    }
+
+    // WeaponSwap: tactical sling rustle + mechanical latch (210 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::WeaponSwap)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.21f);
+        s.resize(n);
+        f32 bp = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 rustle = std::sin(std::min(1.0f, t / 0.21f) * 3.14159265f);
+            bp = bp * 0.80f + pseudoNoise(rng) * 0.20f;
+            const f32 latch = (t > 0.12f) ? std::exp(-(t - 0.12f) * 95.0f) * std::sin(2.0f * 3.14159265f * 1420.0f * t) : 0.0f;
+            s[i] = (bp * rustle * 0.65f + latch * 0.55f) * 0.60f;
+        }
+    }
+
+    // HitBody: crisp tactical hitmarker tick (70 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::HitBody)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.07f);
+        s.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 env = std::exp(-t * 110.0f);
+            s[i] = env * (std::sin(2.0f * 3.14159265f * 1850.0f * t) * 0.55f +
+                          std::sin(2.0f * 3.14159265f * 920.0f * t) * 0.35f +
+                          pseudoNoise(rng) * 0.25f) * 0.72f;
+        }
+    }
+
+    // HitHeadshot: metallic helmet crunch + high harmonic ping (220 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::HitHeadshot)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.22f);
+        s.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 crunch = std::exp(-t * 85.0f) * pseudoNoise(rng) * 0.65f;
+            const f32 ping = std::exp(-t * 20.0f) * (
+                std::sin(2.0f * 3.14159265f * 2760.0f * t) * 0.52f +
+                std::sin(2.0f * 3.14159265f * 4140.0f * t) * 0.28f);
+            s[i] = std::tanh((crunch + ping) * 1.4f) * 0.75f;
+        }
+    }
+
+    // KillConfirm: dual rising confirmation tone + punch (240 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::KillConfirm)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.24f);
+        s.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 p1 = std::exp(-t * 48.0f) * std::sin(2.0f * 3.14159265f * 1240.0f * t);
+            const f32 p2 = (t > 0.055f) ? std::exp(-(t - 0.055f) * 26.0f) * std::sin(2.0f * 3.14159265f * 1860.0f * t) : 0.0f;
+            s[i] = (p1 * 0.55f + p2 * 0.65f) * 0.70f;
+        }
+    }
+
+    // BotShot: slightly band-limited distant rifle crack (220 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::BotShot)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.22f);
+        s.resize(n);
+        f32 lp = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 raw = std::exp(-t * 46.0f) * pseudoNoise(rng) +
+                            std::exp(-t * 26.0f) * std::sin(2.0f * 3.14159265f * 130.0f * t) * 0.5f;
+            lp = lp * 0.72f + raw * 0.28f;
+            s[i] = std::tanh(lp * 2.0f) * 0.62f;
+        }
+    }
+
+    // PlayerHurt: low impact thump + armor hit (180 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::PlayerHurt)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.18f);
+        s.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 env = std::exp(-t * 32.0f);
+            const f32 thud = std::sin(2.0f * 3.14159265f * (95.0f * std::exp(-t * 10.0f) + 42.0f) * t);
+            s[i] = env * (thud * 0.78f + pseudoNoise(rng) * 0.35f * std::exp(-t * 70.0f)) * 0.78f;
         }
     }
 }
@@ -271,16 +399,25 @@ void AudioEngine::audioCallback(void* pDeviceVoid, void* pOutputVoid, const void
 bool AudioEngine::init(const PlatformServices& platform) {
     synthesizeFallbacks();
     tryLoadClip(platform, "audio/shot.wav", SoundId::RifleShot);
+    tryLoadClip(platform, "audio/smg_shot.wav", SoundId::SmgShot);
     tryLoadClip(platform, "audio/ads.wav", SoundId::AdsClick);
     tryLoadClip(platform, "audio/slide.wav", SoundId::SlideWhoosh);
     tryLoadClip(platform, "audio/step.wav", SoundId::Footstep);
     tryLoadClip(platform, "audio/impact_concrete.wav", SoundId::ImpactConcrete);
     tryLoadClip(platform, "audio/impact_metal.wav", SoundId::ImpactMetal);
+    tryLoadClip(platform, "audio/impact_wood.wav", SoundId::ImpactWood);
+    tryLoadClip(platform, "audio/impact_dirt.wav", SoundId::ImpactDirt);
     tryLoadClip(platform, "audio/reload_mag_out.wav", SoundId::ReloadMagOut);
     tryLoadClip(platform, "audio/reload_mag_in.wav", SoundId::ReloadMagIn);
     tryLoadClip(platform, "audio/reload_bolt.wav", SoundId::ReloadBolt);
     tryLoadClip(platform, "audio/shell_clink.wav", SoundId::ShellClink);
     tryLoadClip(platform, "audio/empty_click.wav", SoundId::EmptyClick);
+    tryLoadClip(platform, "audio/weapon_swap.wav", SoundId::WeaponSwap);
+    tryLoadClip(platform, "audio/hit_body.wav", SoundId::HitBody);
+    tryLoadClip(platform, "audio/hit_headshot.wav", SoundId::HitHeadshot);
+    tryLoadClip(platform, "audio/kill_confirm.wav", SoundId::KillConfirm);
+    tryLoadClip(platform, "audio/bot_shot.wav", SoundId::BotShot);
+    tryLoadClip(platform, "audio/player_hurt.wav", SoundId::PlayerHurt);
 
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_f32;
@@ -363,8 +500,6 @@ void AudioEngine::play(SoundId id, f32 volume, f32 pitch) noexcept {
         }
     }
 
-    // All 24 voices busy: request the oldest slot to release safely on the audio thread
-    // (never mutate clipIndex/cursor while audioCallback owns the slot)
     Voice& oldest = m_voices[m_nextVoice];
     u32 expected = VoicePlaying;
     oldest.state.compare_exchange_strong(expected, VoiceStopping, std::memory_order_acq_rel);

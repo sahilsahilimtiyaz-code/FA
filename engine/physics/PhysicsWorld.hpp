@@ -4,15 +4,42 @@
 #include "engine/core/LinearArena.hpp"
 #include "engine/assets/GltfLoader.hpp"
 #include <glm/glm.hpp>
+#include <array>
 #include <memory>
 
 namespace g68 {
+
+enum class HitZone : u8 {
+    None = 0,
+    Limb = 1,
+    Body = 2,
+    Head = 3,
+};
 
 struct RayHitResult {
     bool hit = false;
     f32 distance = 0.0f;
     glm::vec3 point{0.0f};
     glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    SurfaceMaterial surfaceMaterial = SurfaceMaterial::Concrete;
+    HitZone hitZone = HitZone::None;
+    i32 botId = -1;
+};
+
+struct BotHitVolume {
+    i32 botId = -1;
+    bool active = false;
+    glm::vec3 headCenter{0.0f};
+    f32 headRadius = 0.145f;
+    glm::vec3 torsoA{0.0f};
+    glm::vec3 torsoB{0.0f};
+    f32 torsoRadius = 0.23f;
+    glm::vec3 leftArmA{0.0f}, leftArmB{0.0f};
+    glm::vec3 rightArmA{0.0f}, rightArmB{0.0f};
+    glm::vec3 leftLegA{0.0f}, leftLegB{0.0f};
+    glm::vec3 rightLegA{0.0f}, rightLegB{0.0f};
+    f32 limbRadius = 0.115f;
+    AABB broadBounds{};
 };
 
 struct TracerVertex {
@@ -30,6 +57,7 @@ struct ParticleVertex {
 struct TracerEffect {
     glm::vec3 start{0.0f};
     glm::vec3 end{0.0f};
+    glm::vec4 color{1.0f, 0.85f, 0.35f, 0.9f};
     f32 life = 0.0f;
     f32 maxLife = 0.09f;
 };
@@ -37,6 +65,7 @@ struct TracerEffect {
 struct ImpactSpark {
     glm::vec3 pos{0.0f};
     glm::vec3 vel{0.0f};
+    glm::vec3 color{1.0f, 0.58f, 0.16f};
     f32 life = 0.0f;
     f32 maxLife = 0.24f;
 };
@@ -75,6 +104,7 @@ struct BulletDecal {
     glm::vec3 pos{0.0f};
     glm::vec3 normal{0.0f, 1.0f, 0.0f};
     glm::vec3 tangent{1.0f, 0.0f, 0.0f};
+    glm::vec3 tint{0.10f, 0.10f, 0.10f};
     f32 size = 0.065f;
     f32 life = 0.0f;
     f32 maxLife = 14.0f;
@@ -83,12 +113,13 @@ struct BulletDecal {
 class PhysicsWorld {
 public:
     static constexpr f32 kFixedDt = 1.0f / 60.0f;
-    static constexpr size_t kMaxTracers = 32;
-    static constexpr size_t kMaxSparks = 64;
-    static constexpr size_t kMaxFlashes = 16;
+    static constexpr size_t kMaxBotSlots = 16;
+    static constexpr size_t kMaxTracers = 48;
+    static constexpr size_t kMaxSparks = 80;
+    static constexpr size_t kMaxFlashes = 24;
     static constexpr size_t kMaxShells = 48;
     static constexpr size_t kMaxSmoke = 64;
-    static constexpr size_t kMaxDecals = 64;
+    static constexpr size_t kMaxDecals = 72;
     static constexpr size_t kMaxTracerVertices = (kMaxTracers + kMaxSparks + kMaxFlashes * 3) * 6;
     static constexpr size_t kMaxParticleVertices = (kMaxSmoke + kMaxDecals) * 6;
 
@@ -108,12 +139,30 @@ public:
                          glm::vec3 slideVelocity,
                          bool sliding);
 
-    bool castBulletRay(glm::vec3 origin, glm::vec3 dir, f32 maxDist, RayHitResult& outHit) const;
+    void teleportCharacter(glm::vec3 pos) noexcept;
+
+    // Bot kinematic Jolt capsules (Layers::ENEMY_MOVING) + bone-attached hit volumes (zero alloc)
+    void syncBotCapsule(u32 slot, glm::vec3 feetPos, bool active) noexcept;
+    void setBotHitVolume(u32 slot, const BotHitVolume& vol) noexcept;
+
+    // Casts bullet ray against static per-surface map geometry and (optionally) bot hitboxes
+    bool castBulletRay(glm::vec3 origin,
+                       glm::vec3 dir,
+                       f32 maxDist,
+                       RayHitResult& outHit,
+                       bool checkBots = true) const noexcept;
+
+    // World-only visibility check between two points (used by staggered 20 Hz Bot AI)
+    bool castLineOfSight(glm::vec3 from, glm::vec3 to) const noexcept;
 
     // Zero-allocation fixed-pool FX spawners
-    void spawnTracer(glm::vec3 start, glm::vec3 end) noexcept;
-    void spawnImpactSparks(glm::vec3 point, glm::vec3 normal) noexcept;
-    void spawnImpactDecal(glm::vec3 point, glm::vec3 normal) noexcept;
+    void spawnTracer(glm::vec3 start, glm::vec3 end,
+                     glm::vec4 color = {1.0f, 0.85f, 0.35f, 0.9f}) noexcept;
+    void spawnImpactSparks(glm::vec3 point, glm::vec3 normal,
+                           SurfaceMaterial surface = SurfaceMaterial::Concrete) noexcept;
+    void spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool headshot) noexcept;
+    void spawnImpactDecal(glm::vec3 point, glm::vec3 normal,
+                          SurfaceMaterial surface = SurfaceMaterial::Concrete) noexcept;
     void spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept;
     void spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize) noexcept;
     void spawnEjectedShell(glm::vec3 portPos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept;
@@ -140,6 +189,8 @@ public:
 private:
     struct Impl;
     std::unique_ptr<Impl> m_impl;
+
+    std::array<BotHitVolume, kMaxBotSlots> m_botHitVolumes{};
 
     FixedFrameBuffer<TracerEffect> m_tracers;
     FixedFrameBuffer<ImpactSpark> m_sparks;
