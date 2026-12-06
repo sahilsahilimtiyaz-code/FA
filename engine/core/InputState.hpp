@@ -35,6 +35,8 @@ struct InputState {
     bool uiTapJustPressed = false;
     f32 uiTapX = 0.0f;
     f32 uiTapY = 0.0f;
+    bool uiConfirmPressed = false;
+    bool uiBackPressed = false;
 
     // Logical screen dimensions (in pixels, post-orientation) for touch HUD
     f32 screenWidth = 1280.0f;

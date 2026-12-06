@@ -379,6 +379,12 @@ bool PhysicsWorld::init(const std::vector<CollisionTriangle>& mapTriangles, glm:
     m_currCharPos = spawnPos;
     m_accumulator = 0.0f;
     m_pendingJump = false;
+    m_tracers.clear();
+    m_sparks.clear();
+    m_flashes.clear();
+    m_shells.clear();
+    m_smoke.clear();
+    m_decals.clear();
     m_impl->initialized = true;
     return true;
 }

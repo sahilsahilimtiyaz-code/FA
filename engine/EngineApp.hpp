@@ -11,6 +11,7 @@
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/renderer/ForwardRenderer.hpp"
+#include <memory>
 
 namespace g68 {
 
@@ -25,9 +26,17 @@ public:
 
     Extent2D logicalExtent() const noexcept { return m_renderer.logicalExtent(); }
     u32 targetFrameRate() const noexcept { return m_renderer.qualityProfile().targetFrameRate; }
+    AppScreen screen() const noexcept { return m_screen; }
     bool isSettingsOpen() const noexcept { return m_settingsOpen; }
+    bool isUiInteractive() const noexcept { return m_settingsOpen || m_screen != AppScreen::Playing; }
 
 private:
+    void beginAsyncLoad(GameMapId mapId, AppScreen targetScreen);
+    void stepLoadingStage(f32 dt);
+    void resetMatchForCurrentMap();
+    void computeLobbyCamera(glm::vec3& outPos, glm::vec3& outTarget) const noexcept;
+
+    const PlatformServices* m_platform = nullptr;
     MapManifest m_manifest{};
     FpsController m_fps;
     WeaponViewmodel m_viewmodel;
@@ -37,6 +46,25 @@ private:
     AudioEngine m_audio;
     TelemetryHud m_hud;
     ForwardRenderer m_renderer;
+
+    AppScreen m_screen = AppScreen::Loading;
+    AppScreen m_loadingTargetScreen = AppScreen::Lobby;
+    GameMapId m_selectedMapId = GameMapId::ArborValeBr;
+    GameMapId m_loadedMapId = GameMapId::ArborValeBr;
+    GameMapId m_pendingMapId = GameMapId::ArborValeBr;
+    u32 m_loadStage = 0;
+    i32 m_pendingLightmapIdx = -1;
+    f32 m_loadTargetProgress = 0.08f;
+    f32 m_loadVisualProgress = 0.04f;
+    const char* m_loadStageText = "INITIALIZING ENGINE CORE...";
+    bool m_loadReady = false;
+    f32 m_loadReadyHoldTimer = 0.0f;
+    std::unique_ptr<LoadedSceneData> m_pendingScene;
+
+    char m_primaryWeaponName[24] = "M4A1";
+    char m_secondaryWeaponName[24] = "MP5-9MM";
+    i32 m_frontendFlashBtn = -1;
+    f32 m_frontendFlashTimer = 0.0f;
 
     bool m_isAndroid = false;
     bool m_initialized = false;

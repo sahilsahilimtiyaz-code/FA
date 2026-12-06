@@ -45,6 +45,22 @@ struct BatchCmd {
 };
 
 struct CombatRenderState {
+    AppScreen screen = AppScreen::Playing;
+    f32 loadProgress = 1.0f;
+    const char* loadStageText = "READY";
+    bool loadReady = true;
+    GameMapId selectedMapId = GameMapId::ArborValeBr;
+    GameMapId loadedMapId = GameMapId::ArborValeBr;
+    const char* primaryWeaponName = "M4A1";
+    const char* secondaryWeaponName = "MP5-9MM";
+    i32 frontendFlashBtn = -1;
+    f32 frontendFlashTimer = 0.0f;
+
+    bool useCameraOverride = false;
+    glm::vec3 overrideCamPos{0.0f};
+    glm::vec3 overrideCamTarget{0.0f};
+    f32 overrideFovDeg = 68.0f;
+
     f32 playerHealth = 100.0f;
     f32 playerMaxHealth = 100.0f;
     f32 playerArmor = 50.0f;
@@ -65,11 +81,13 @@ class ForwardRenderer {
 public:
     bool initDevice(const PlatformServices& platform, bool preferDiscreteGpu);
 
-    bool initScene(const PlatformServices& platform,
-                   bool preferFifo,
-                   const LoadedSceneData& sceneData,
-                   const MapManifest& manifest,
-                   const TelemetryHud& hud);
+    // Phase 1 core init: creates swapchain, descriptors, render passes, pipelines, font atlas & fallback resources
+    // so the Main Loading Screen can render immediately on frame 1.
+    bool initCore(const PlatformServices& platform, bool preferFifo, const TelemetryHud& hud);
+
+    // Uploads (or swaps on map change) world geometry, PBR textures, HDRI cubemap, materials, and spatial culler.
+    bool uploadWorldScene(const LoadedSceneData& sceneData, const MapManifest& manifest);
+    void unloadWorldScene();
 
     void shutdown(const PlatformServices& platform);
 
@@ -103,9 +121,12 @@ public:
     const char* gpuName() const noexcept { return m_ctx.deviceName(); }
 
 private:
-    bool createDescriptorLayoutsAndPool(u32 materialCount);
+    static constexpr u32 kMaxSceneMaterials = 512;
+
+    bool createDescriptorLayoutsAndPool();
+    bool uploadCoreAssets(const TelemetryHud& hud);
     bool uploadStaticGeometry(const LoadedSceneData& sceneData);
-    bool uploadTexturesAndMaterials(const LoadedSceneData& sceneData, const TelemetryHud& hud);
+    bool uploadSceneTexturesAndMaterials(const LoadedSceneData& sceneData);
     bool createSamplers();
     bool createRenderPasses();
     bool createPipelines(const PlatformServices& platform);
@@ -116,6 +137,7 @@ private:
     void destroyShadowTarget();
     void updateGlobalDescriptorSets();
     void updateMaterialDescriptors();
+    void destroyGpuTexture(GpuTexture& t);
 
     bool loadShaderModule(const PlatformServices& platform, const char* path, VkShaderModule& outMod);
     void transitionImageLayout(VkCommandBuffer cmd, VkImage img, VkImageLayout oldLayout,
@@ -124,6 +146,8 @@ private:
 
     const PlatformServices* m_platform = nullptr;
     bool m_preferFifo = true;
+    bool m_sceneReady = false;
+    bool m_envCubemapLoaded = false;
     GraphicsQualityProfile m_quality = GraphicsQualityProfile::fromTier(QualityTier::Ultra_Flagship_120FPS);
 
     VulkanContext m_ctx;
@@ -150,6 +174,9 @@ private:
 
     std::vector<GpuTexture> m_textures;
     GpuTexture m_fontTexture;
+    GpuTexture m_fallbackWhite;
+    GpuTexture m_fallbackFlatNormal;
+    GpuTexture m_fallbackBlack;
     GpuTexture m_envCubemap;
     std::vector<MaterialDesc> m_materialDescs;
     std::vector<GpuMaterial> m_materials;
@@ -161,6 +188,7 @@ private:
     VkSampler m_cubeSampler = VK_NULL_HANDLE;
 
     VkDescriptorPool m_descPool = VK_NULL_HANDLE;
+    VkDescriptorPool m_materialDescPool = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_globalSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_materialSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_singleTexSetLayout = VK_NULL_HANDLE;

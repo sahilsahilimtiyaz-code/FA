@@ -3,64 +3,24 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace g68 {
 
 bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, bool preferFifo, bool isAndroid) {
+    m_platform = &platform;
     m_isAndroid = isAndroid;
 
     if (!m_renderer.initDevice(platform, preferDiscreteGpu)) {
         return false;
     }
-    const bool astc = m_renderer.supportsAstcLdr();
 
-    LoadedSceneData scene;
-    i32 lightmapTexIdx = -1;
-    // Build default white/normal/black textures, procedural lightmap, and brass shell casing mesh
-    ProceduralArena::buildEnvironment(false, false, scene, lightmapTexIdx);
-
-    // Milestone 3.1: Load urban_district GLB + manifest or upgraded 3-lane tactical urban district
-    MapLoader::loadUrbanDistrict(platform, astc, lightmapTexIdx, scene, m_manifest);
-
-    // Milestone 3.0: Load verified PBR-textured Primary Rifle (slot 0) and Secondary SMG/Pistol (slot 1)
-    const bool loadedPrimary = GltfLoader::loadFromAsset(
-        platform, "weapons/rifle.glb", astc, true, -1, scene, 0u, 0.80f);
-    if (!loadedPrimary) {
-        ProceduralArena::buildFallbackWeaponSlot(0u, scene);
-    }
-    scene.weaponSlots[0].displayName = "M4A1";
-
-    bool loadedSecondary = GltfLoader::loadFromAsset(
-        platform, "weapons/smg.glb", astc, true, -1, scene, 1u, 0.62f);
-    if (loadedSecondary) {
-        scene.weaponSlots[1].displayName = "MP5-9MM";
-    } else if (GltfLoader::loadFromAsset(platform, "weapons/pistol.glb", astc, true, -1, scene, 1u, 0.34f)) {
-        loadedSecondary = true;
-        scene.weaponSlots[1].displayName = "GLOCK-19";
-    } else {
-        ProceduralArena::buildFallbackWeaponSlot(1u, scene);
-        scene.weaponSlots[1].displayName = "MP5-9MM";
-    }
-
-    // Attach holographic red-dot optic + sculpted tactical gloved hands to both weapon slots
-    ProceduralArena::buildWeaponAttachments(scene, 0u);
-    ProceduralArena::buildWeaponAttachments(scene, 1u);
-
-    // Build TBDR-friendly hierarchical tactical operator submeshes for AI bots
-    ProceduralArena::buildBotOperatorMeshes(scene);
-
-    if (!m_physics.init(scene.collisionTriangles, m_manifest.playerSpawn)) {
-        platform.logError("EngineApp", "Failed to initialize Jolt PhysicsWorld");
+    m_hud.init();
+    if (!m_renderer.initCore(platform, preferFifo, m_hud)) {
         return false;
     }
 
     m_audio.init(platform);
-    m_hud.init();
-    m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
-    m_viewmodel.configureSlot(0u, scene.weaponSlots[0]);
-    m_viewmodel.configureSlot(1u, scene.weaponSlots[1]);
-    m_bots.init(m_manifest, scene.botMeshes, m_physics, BotSystem::kDefaultActiveBots);
-    m_br.init(m_manifest);
 
     m_playerHealth = kPlayerMaxHp;
     m_playerArmor = 50.0f;
@@ -73,12 +33,12 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     m_settingsOpen = false;
     m_settingsFlashRow = -1;
     m_settingsFlashTimer = 0.0f;
+    m_frontendFlashBtn = -1;
+    m_frontendFlashTimer = 0.0f;
 
-    if (!m_renderer.initScene(platform, preferFifo, scene, m_manifest, m_hud)) {
-        m_audio.shutdown();
-        m_physics.shutdown();
-        return false;
-    }
+    m_selectedMapId = GameMapId::ArborValeBr;
+    m_loadedMapId = GameMapId::ArborValeBr;
+    beginAsyncLoad(GameMapId::ArborValeBr, AppScreen::Lobby);
 
     m_initialized = true;
     return true;
@@ -88,9 +48,11 @@ void EngineApp::shutdown(const PlatformServices& platform) {
     if (!m_initialized) {
         return;
     }
+    m_pendingScene.reset();
     m_audio.shutdown();
     m_physics.shutdown();
     m_renderer.shutdown(platform);
+    m_platform = nullptr;
     m_initialized = false;
 }
 
@@ -112,6 +74,167 @@ void EngineApp::onResume() {
     }
 }
 
+void EngineApp::beginAsyncLoad(GameMapId mapId, AppScreen targetScreen) {
+    m_pendingScene.reset();
+    m_pendingMapId = mapId;
+    m_selectedMapId = mapId;
+    m_loadingTargetScreen = targetScreen;
+    m_screen = AppScreen::Loading;
+    m_settingsOpen = false;
+    m_loadStage = 0;
+    m_pendingLightmapIdx = -1;
+    m_loadTargetProgress = 0.12f;
+    m_loadVisualProgress = 0.05f;
+    m_loadStageText = "PREPARING ENGINE & AUDIO CORE...";
+    m_loadReady = false;
+    m_loadReadyHoldTimer = 0.0f;
+}
+
+void EngineApp::resetMatchForCurrentMap() {
+    m_playerHealth = kPlayerMaxHp;
+    m_playerArmor = 50.0f;
+    m_timeSinceLastHit = 10.0f;
+    m_playerRespawnTimer = 0.0f;
+    m_victoryResetTimer = 0.0f;
+    m_damageVignettePulse = 0.0f;
+    m_damageVignetteAngle = 0.0f;
+    m_physics.teleportCharacter(m_manifest.playerSpawn);
+    m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
+    m_viewmodel.refillAllAmmo();
+    m_br.resetMatch();
+    m_bots.resetMatch(m_physics);
+}
+
+void EngineApp::computeLobbyCamera(glm::vec3& outPos, glm::vec3& outTarget) const noexcept {
+    const f32 ang = m_totalTime * 0.14f;
+    switch (m_loadedMapId) {
+        case GameMapId::BlacksiteArena:
+            outTarget = glm::vec3(0.0f, 3.0f, 0.0f);
+            outPos = outTarget + glm::vec3(std::cos(ang) * 32.0f, 12.5f, std::sin(ang) * 32.0f);
+            break;
+        case GameMapId::PortTemperaBlitz:
+            outTarget = glm::vec3(4.0f, 4.0f, 62.0f);
+            outPos = outTarget + glm::vec3(std::cos(ang) * 42.0f, 16.0f, std::sin(ang) * 42.0f);
+            break;
+        case GameMapId::ArborValeBr:
+        default:
+            outTarget = glm::vec3(0.0f, 4.5f, 14.0f);
+            outPos = outTarget + glm::vec3(std::cos(ang) * 64.0f, 22.0f, std::sin(ang) * 64.0f);
+            break;
+    }
+}
+
+void EngineApp::stepLoadingStage(f32 dt) {
+    if (!m_platform) {
+        return;
+    }
+    const bool astc = m_renderer.supportsAstcLdr();
+
+    switch (m_loadStage) {
+        case 0u: {
+            m_pendingScene = std::make_unique<LoadedSceneData>();
+            m_pendingLightmapIdx = -1;
+            ProceduralArena::buildEnvironment(false, false, *m_pendingScene, m_pendingLightmapIdx);
+            m_loadStage = 1u;
+            m_loadTargetProgress = 0.30f;
+            m_loadStageText = "LOADING PBR WEAPONRY & OPERATORS...";
+            break;
+        }
+        case 1u: {
+            const bool loadedPrimary = GltfLoader::loadFromAsset(
+                *m_platform, "weapons/rifle.glb", astc, true, -1, *m_pendingScene, 0u, 0.80f);
+            if (!loadedPrimary) {
+                ProceduralArena::buildFallbackWeaponSlot(0u, *m_pendingScene);
+            }
+            m_pendingScene->weaponSlots[0].displayName = "M4A1";
+            std::snprintf(m_primaryWeaponName, sizeof(m_primaryWeaponName), "%s", "M4A1");
+
+            if (GltfLoader::loadFromAsset(*m_platform, "weapons/smg.glb", astc, true, -1, *m_pendingScene, 1u, 0.62f)) {
+                m_pendingScene->weaponSlots[1].displayName = "MP5-9MM";
+                std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", "MP5-9MM");
+            } else if (GltfLoader::loadFromAsset(*m_platform, "weapons/pistol.glb", astc, true, -1, *m_pendingScene, 1u, 0.34f)) {
+                m_pendingScene->weaponSlots[1].displayName = "GLOCK-19";
+                std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", "GLOCK-19");
+            } else {
+                ProceduralArena::buildFallbackWeaponSlot(1u, *m_pendingScene);
+                m_pendingScene->weaponSlots[1].displayName = "MP5-9MM";
+                std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", "MP5-9MM");
+            }
+
+            ProceduralArena::buildWeaponAttachments(*m_pendingScene, 0u);
+            ProceduralArena::buildWeaponAttachments(*m_pendingScene, 1u);
+            ProceduralArena::buildBotOperatorMeshes(*m_pendingScene);
+
+            m_loadStage = 2u;
+            m_loadTargetProgress = 0.56f;
+            m_loadStageText = "BUILDING DEPLOYMENT SECTOR...";
+            break;
+        }
+        case 2u: {
+            MapLoader::loadMap(m_pendingMapId, *m_platform, astc, m_pendingLightmapIdx, *m_pendingScene, m_manifest);
+            m_loadStage = 3u;
+            m_loadTargetProgress = 0.78f;
+            m_loadStageText = "INITIALIZING JOLT PHYSICS & AI...";
+            break;
+        }
+        case 3u: {
+            m_physics.shutdown();
+            if (!m_physics.init(m_pendingScene->collisionTriangles, m_manifest.playerSpawn)) {
+                m_platform->logError("EngineApp", "Failed to initialize Jolt PhysicsWorld");
+            }
+            m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
+            m_viewmodel.configureSlot(0u, m_pendingScene->weaponSlots[0]);
+            m_viewmodel.configureSlot(1u, m_pendingScene->weaponSlots[1]);
+            m_viewmodel.refillAllAmmo();
+            m_bots.init(m_manifest, m_pendingScene->botMeshes, m_physics, m_manifest.recommendedBotCount);
+
+            const char* introBanner = nullptr;
+            if (m_pendingMapId == GameMapId::PortTemperaBlitz) {
+                introBanner = "PORT TEMPERA BLITZ - FAST ZONE";
+            } else if (m_pendingMapId == GameMapId::BlacksiteArena) {
+                introBanner = "BLACKSITE ARENA - CQB SKIRMISH";
+            }
+            m_br.init(m_manifest, introBanner);
+
+            m_loadStage = 4u;
+            m_loadTargetProgress = 0.94f;
+            m_loadStageText = "UPLOADING PBR SCENE & HDRI SKY...";
+            break;
+        }
+        case 4u: {
+            if (!m_renderer.uploadWorldScene(*m_pendingScene, m_manifest)) {
+                m_platform->logError("EngineApp", "Failed to upload world scene to GPU");
+            }
+            m_pendingScene.reset();
+            m_loadedMapId = m_pendingMapId;
+            m_selectedMapId = m_pendingMapId;
+            resetMatchForCurrentMap();
+
+            m_loadStage = 5u;
+            m_loadTargetProgress = 1.0f;
+            m_loadStageText = "DEPLOYMENT READY";
+            m_loadReady = true;
+            m_loadReadyHoldTimer = 0.25f;
+            break;
+        }
+        default: {
+            if (m_loadVisualProgress >= 0.995f) {
+                m_loadReadyHoldTimer -= dt;
+                if (m_loadReadyHoldTimer <= 0.0f) {
+                    if (m_loadingTargetScreen == AppScreen::Playing) {
+                        resetMatchForCurrentMap();
+                    }
+                    m_screen = m_loadingTargetScreen;
+                }
+            }
+            break;
+        }
+    }
+
+    const f32 stepSpeed = (m_loadStage >= 5u) ? 4.5f : 3.2f;
+    m_loadVisualProgress = std::min(m_loadTargetProgress, m_loadVisualProgress + dt * stepSpeed);
+}
+
 void EngineApp::tick(f32 dt, InputState& input) {
     if (!m_initialized) {
         return;
@@ -126,6 +249,45 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_smoothedFrameMs = (m_fpsAccumTime / static_cast<f32>(m_fpsAccumFrames)) * 1000.0f;
         m_fpsAccumTime = 0.0f;
         m_fpsAccumFrames = 0;
+    }
+
+    const Extent2D logExt = m_renderer.logicalExtent();
+    input.screenWidth = static_cast<f32>(logExt.width);
+    input.screenHeight = static_cast<f32>(logExt.height);
+
+    // -------------------------------------------------------------------------
+    // Main Loading Screen State
+    // -------------------------------------------------------------------------
+    if (m_screen == AppScreen::Loading) {
+        stepLoadingStage(dt);
+
+        CombatRenderState combat{};
+        combat.screen = AppScreen::Loading;
+        combat.loadProgress = m_loadVisualProgress;
+        combat.loadStageText = m_loadStageText;
+        combat.loadReady = m_loadReady;
+        combat.selectedMapId = m_selectedMapId;
+        combat.loadedMapId = m_loadedMapId;
+        combat.primaryWeaponName = m_primaryWeaponName;
+        combat.secondaryWeaponName = m_secondaryWeaponName;
+
+        input.lookDeltaX = 0.0f;
+        input.lookDeltaY = 0.0f;
+        input.fireJustPressed = false;
+        input.jumpPressed = false;
+        input.reloadPressed = false;
+        input.swapWeaponPressed = false;
+        input.selectWeaponSlot = -1;
+        input.toggleTelemetryPressed = false;
+        input.toggleSettingsPressed = false;
+        input.uiTapJustPressed = false;
+        input.uiConfirmPressed = false;
+        input.uiBackPressed = false;
+
+        m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_hud, input, combat,
+                               m_totalTime, m_smoothedFps, m_smoothedFrameMs,
+                               m_audio.statusText(), m_isAndroid);
+        return;
     }
 
     if (input.cycleQualityPressed) {
@@ -144,13 +306,13 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_audio.play(SoundId::AdsClick, 0.42f, m_settingsOpen ? 1.08f : 0.90f);
     }
 
-    const Extent2D logExt = m_renderer.logicalExtent();
-    input.screenWidth = static_cast<f32>(logExt.width);
-    input.screenHeight = static_cast<f32>(logExt.height);
-
     m_settingsFlashTimer = std::max(0.0f, m_settingsFlashTimer - dt);
     if (m_settingsFlashTimer <= 0.0f) {
         m_settingsFlashRow = -1;
+    }
+    m_frontendFlashTimer = std::max(0.0f, m_frontendFlashTimer - dt);
+    if (m_frontendFlashTimer <= 0.0f) {
+        m_frontendFlashBtn = -1;
     }
 
     // Handle live taps/clicks on the interactive Graphics Settings modal
@@ -159,7 +321,17 @@ void EngineApp::tick(f32 dt, InputState& input) {
         const f32 tx = input.uiTapX;
         const f32 ty = input.uiTapY;
 
-        if (L.settingsCloseBtn.contains(tx, ty) || L.qualityBtn.contains(tx, ty) || !L.settingsModal.contains(tx, ty)) {
+        if (L.settingsLobbyBtn.contains(tx, ty)) {
+            m_settingsOpen = false;
+            m_qualityFlash = 0.8f;
+            if (m_screen == AppScreen::Playing) {
+                m_screen = AppScreen::Lobby;
+                m_playerRespawnTimer = 0.0f;
+                m_victoryResetTimer = 0.0f;
+                m_damageVignettePulse = 0.0f;
+            }
+            m_audio.play(SoundId::AdsClick, 0.45f, 0.94f);
+        } else if (L.settingsCloseBtn.contains(tx, ty) || L.qualityBtn.contains(tx, ty) || !L.settingsModal.contains(tx, ty)) {
             m_settingsOpen = false;
             m_qualityFlash = 0.8f;
             m_audio.play(SoundId::AdsClick, 0.42f, 0.90f);
@@ -168,10 +340,10 @@ void EngineApp::tick(f32 dt, InputState& input) {
                 if (L.settingsRows[row].contains(tx, ty)) {
                     GraphicsQualityProfile p = m_renderer.qualityProfile();
                     switch (row) {
-                        case 0u: // Quality Preset
+                        case 0u:
                             p = GraphicsQualityProfile::fromTier(GraphicsQualityProfile::nextTier(p.tier));
                             break;
-                        case 1u: // Render Scale: 100% -> 85% -> 70% -> 100%
+                        case 1u:
                             if (p.resolutionScale >= 0.95f) {
                                 p.resolutionScale = 0.85f;
                             } else if (p.resolutionScale >= 0.78f) {
@@ -181,7 +353,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
                             }
                             p.isCustom = true;
                             break;
-                        case 2u: // Shadow Map: 2048 -> 1024 -> 512 -> 2048
+                        case 2u:
                             if (p.shadowMapResolution >= 2048u) {
                                 p.shadowMapResolution = 1024u;
                             } else if (p.shadowMapResolution >= 1024u) {
@@ -191,23 +363,23 @@ void EngineApp::tick(f32 dt, InputState& input) {
                             }
                             p.isCustom = true;
                             break;
-                        case 3u: // Half-Res Horizon SSAO
+                        case 3u:
                             p.ssaoEnabled = !p.ssaoEnabled;
                             p.isCustom = true;
                             break;
-                        case 4u: // Quarter-Res HDR Bloom
+                        case 4u:
                             p.bloomEnabled = !p.bloomEnabled;
                             p.isCustom = true;
                             break;
-                        case 5u: // Single-pass FXAA 3.11
+                        case 5u:
                             p.fxaaEnabled = !p.fxaaEnabled;
                             p.isCustom = true;
                             break;
-                        case 6u: // Military Tactical Color Grade
+                        case 6u:
                             p.colorGradeEnabled = !p.colorGradeEnabled;
                             p.isCustom = true;
                             break;
-                        case 7u: // Target FPS: 120 <-> 60
+                        case 7u:
                             p.targetFrameRate = (p.targetFrameRate >= 90u) ? 60u : 120u;
                             p.isCustom = true;
                             break;
@@ -224,32 +396,158 @@ void EngineApp::tick(f32 dt, InputState& input) {
         }
     }
 
-    // Match reset on elimination or after celebrating Battle Royale Victory
-    auto resetBrMatch = [&]() {
-        m_playerHealth = kPlayerMaxHp;
-        m_playerArmor = 50.0f;
-        m_timeSinceLastHit = 10.0f;
-        m_playerRespawnTimer = 0.0f;
-        m_victoryResetTimer = 0.0f;
-        m_damageVignettePulse = 0.0f;
-        m_physics.teleportCharacter(m_manifest.playerSpawn);
-        m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
-        m_viewmodel.refillAllAmmo();
-        m_br.resetMatch();
-        m_bots.resetMatch(m_physics);
-    };
+    // -------------------------------------------------------------------------
+    // Frontend Screens: Lobby & Select Map (live orbital 3D scene behind HUD)
+    // -------------------------------------------------------------------------
+    if (m_screen == AppScreen::Lobby || m_screen == AppScreen::MapSelect) {
+        InputState uiInput{};
+        uiInput.screenWidth = input.screenWidth;
+        uiInput.screenHeight = input.screenHeight;
 
+        if (!m_settingsOpen) {
+            if (input.swapWeaponPressed || input.selectWeaponSlot >= 0) {
+                uiInput.swapWeaponPressed = input.swapWeaponPressed;
+                uiInput.selectWeaponSlot = input.selectWeaponSlot;
+            }
+
+            if (input.uiTapJustPressed) {
+                const HudLayout L = TelemetryHud::computeLayout(input.screenWidth, input.screenHeight);
+                const f32 tx = input.uiTapX;
+                const f32 ty = input.uiTapY;
+
+                if (L.telemetryPill.contains(tx, ty)) {
+                    m_telemetryExpanded = !m_telemetryExpanded;
+                    m_audio.play(SoundId::AdsClick, 0.42f, 1.0f);
+                } else if (L.qualityBtn.contains(tx, ty)) {
+                    m_settingsOpen = true;
+                    m_qualityFlash = 1.0f;
+                    m_audio.play(SoundId::AdsClick, 0.42f, 1.08f);
+                } else if (m_screen == AppScreen::Lobby) {
+                    if (L.lobbyWeaponBtn.contains(tx, ty)) {
+                        uiInput.swapWeaponPressed = true;
+                        m_frontendFlashBtn = 0;
+                        m_frontendFlashTimer = 0.28f;
+                    } else if (L.lobbySelectMapBtn.contains(tx, ty)) {
+                        m_screen = AppScreen::MapSelect;
+                        m_frontendFlashBtn = 1;
+                        m_frontendFlashTimer = 0.28f;
+                        m_audio.play(SoundId::AdsClick, 0.45f, 1.08f);
+                    } else if (L.lobbyStartBtn.contains(tx, ty)) {
+                        m_frontendFlashBtn = 2;
+                        m_frontendFlashTimer = 0.28f;
+                        m_audio.play(SoundId::KillConfirm, 0.52f, 1.04f);
+                        if (m_selectedMapId == m_loadedMapId) {
+                            resetMatchForCurrentMap();
+                            m_screen = AppScreen::Playing;
+                        } else {
+                            beginAsyncLoad(m_selectedMapId, AppScreen::Playing);
+                        }
+                    }
+                } else {
+                    // MapSelect screen
+                    bool cardTapped = false;
+                    for (u32 i = 0; i < kGameMapCount; ++i) {
+                        if (L.mapCards[i].contains(tx, ty)) {
+                            m_selectedMapId = static_cast<GameMapId>(i);
+                            m_audio.play(SoundId::AdsClick, 0.45f, 1.06f);
+                            cardTapped = true;
+                            break;
+                        }
+                    }
+                    if (!cardTapped) {
+                        if (L.mapBackBtn.contains(tx, ty)) {
+                            m_screen = AppScreen::Lobby;
+                            m_audio.play(SoundId::AdsClick, 0.42f, 0.92f);
+                        } else if (L.mapStartBtn.contains(tx, ty)) {
+                            m_audio.play(SoundId::KillConfirm, 0.52f, 1.04f);
+                            if (m_selectedMapId == m_loadedMapId) {
+                                resetMatchForCurrentMap();
+                                m_screen = AppScreen::Playing;
+                            } else {
+                                beginAsyncLoad(m_selectedMapId, AppScreen::Playing);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (input.uiBackPressed && m_screen == AppScreen::MapSelect) {
+                m_screen = AppScreen::Lobby;
+                m_audio.play(SoundId::AdsClick, 0.42f, 0.92f);
+            } else if (input.uiConfirmPressed) {
+                m_audio.play(SoundId::KillConfirm, 0.52f, 1.04f);
+                if (m_selectedMapId == m_loadedMapId) {
+                    resetMatchForCurrentMap();
+                    m_screen = AppScreen::Playing;
+                } else {
+                    beginAsyncLoad(m_selectedMapId, AppScreen::Playing);
+                }
+            }
+        }
+
+        // Advance weapon slot swap state cleanly while in Lobby/MapSelect
+        m_viewmodel.update(dt, uiInput, m_fps);
+        if (m_viewmodel.weaponSwapJustTriggered()) {
+            m_swapFlash = 1.0f;
+            m_audio.play(SoundId::WeaponSwap, 0.72f, 1.0f);
+        }
+
+        m_qualityFlash = std::max(0.0f, m_qualityFlash - dt * 6.0f);
+        m_swapFlash = std::max(0.0f, m_swapFlash - dt * 5.0f);
+
+        CombatRenderState combat{};
+        combat.screen = m_screen;
+        combat.loadProgress = 1.0f;
+        combat.loadStageText = "READY";
+        combat.loadReady = true;
+        combat.selectedMapId = m_selectedMapId;
+        combat.loadedMapId = m_loadedMapId;
+        combat.primaryWeaponName = m_primaryWeaponName;
+        combat.secondaryWeaponName = m_secondaryWeaponName;
+        combat.frontendFlashBtn = m_frontendFlashBtn;
+        combat.frontendFlashTimer = m_frontendFlashTimer;
+        combat.useCameraOverride = true;
+        computeLobbyCamera(combat.overrideCamPos, combat.overrideCamTarget);
+        combat.overrideFovDeg = 64.0f;
+        combat.qualityFlash = m_qualityFlash;
+        combat.telemetryExpanded = m_telemetryExpanded;
+        combat.settingsOpen = m_settingsOpen;
+        combat.settingsFlashRow = m_settingsFlashRow;
+        combat.settingsFlashTimer = m_settingsFlashTimer;
+
+        input.lookDeltaX = 0.0f;
+        input.lookDeltaY = 0.0f;
+        input.fireJustPressed = false;
+        input.jumpPressed = false;
+        input.reloadPressed = false;
+        input.swapWeaponPressed = false;
+        input.selectWeaponSlot = -1;
+        input.toggleTelemetryPressed = false;
+        input.toggleSettingsPressed = false;
+        input.uiTapJustPressed = false;
+        input.uiConfirmPressed = false;
+        input.uiBackPressed = false;
+
+        m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_hud, input, combat,
+                               m_totalTime, m_smoothedFps, m_smoothedFrameMs,
+                               m_audio.statusText(), m_isAndroid);
+        return;
+    }
+
+    // -------------------------------------------------------------------------
+    // Playing State (Active FPS & Battle Royale Simulation)
+    // -------------------------------------------------------------------------
     const bool playerAlive = (m_playerHealth > 0.0f);
     if (!playerAlive) {
         m_playerRespawnTimer -= dt;
         if (m_playerRespawnTimer <= 0.0f) {
-            resetBrMatch();
+            resetMatchForCurrentMap();
         }
     } else {
         if (m_br.isVictory()) {
             m_victoryResetTimer += dt;
             if (m_victoryResetTimer >= 5.5f) {
-                resetBrMatch();
+                resetMatchForCurrentMap();
             }
         }
         m_timeSinceLastHit += dt;
@@ -296,7 +594,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_fireFlash = 1.0f;
     }
 
-    // Movement, ADS & reload audio events
     if (m_fps.adsJustToggled()) {
         m_audio.play(SoundId::AdsClick, 0.45f, effectiveInput.adsHeld ? 1.05f : 0.92f);
     }
@@ -326,7 +623,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_audio.play(SoundId::ShellClink, 0.42f, cp);
     }
 
-    // Hitscan raycast against per-surface map geometry + bone-attached bot hitboxes
     if (m_viewmodel.firedThisFrame()) {
         m_audioRng = m_audioRng * 1664525u + 1013904223u;
         const f32 pitchJitter = 0.94f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.12f;
@@ -404,17 +700,18 @@ void EngineApp::tick(f32 dt, InputState& input) {
         }
     }
 
-    // Keep player safely on Arbor Vale island if they wade past the deep ocean shelf
+    // Keep player safely inside island terrain bounds on coastal/island maps
     glm::vec3 playerPos = m_physics.characterPosition();
     if (playerPos.y < -1.85f) {
         const f32 clampedX = std::clamp(playerPos.x, -m_manifest.worldHalfExtent + 22.0f, m_manifest.worldHalfExtent - 22.0f);
         const f32 clampedZ = std::clamp(playerPos.z, -m_manifest.worldHalfExtent + 22.0f, m_manifest.worldHalfExtent - 22.0f);
-        const f32 landY = std::max(0.4f, MapLoader::sampleArborValeHeight(clampedX, clampedZ)) + 1.2f;
+        const f32 landY = m_manifest.hasStormZone
+            ? (std::max(0.4f, MapLoader::sampleArborValeHeight(clampedX, clampedZ)) + 1.2f)
+            : 1.5f;
         m_physics.teleportCharacter(glm::vec3(clampedX, landY, clampedZ));
         playerPos = m_physics.characterPosition();
     }
 
-    // Update staggered 20 Hz tactical AI bots with Safe Zone inward rotation
     const glm::vec3 playerEye = m_fps.eyePosition();
     m_bots.update(dt, playerPos, playerEye, m_playerHealth > 0.0f,
                   m_br.currentZoneCenter(), m_br.currentZoneRadius(), m_physics);
@@ -432,7 +729,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_physics.spawnMuzzleFlash(ev.muzzlePos, shotDir, side, up);
         m_physics.spawnTracer(ev.muzzlePos, ev.targetPos, {1.0f, 0.36f, 0.14f, 0.92f});
 
-        // Distance-attenuated hostile gunfire crack across open island terrain
         const f32 dist = glm::length(ev.attackerPos - playerEye);
         const f32 atten = std::clamp(1.0f - dist / 95.0f, 0.16f, 0.85f);
         m_audioRng = m_audioRng * 1664525u + 1013904223u;
@@ -440,7 +736,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_audio.play(SoundId::BotShot, atten * 0.68f, bp);
 
         if (ev.hitPlayer && m_playerHealth > 0.0f) {
-            // Armor shield plates absorb incoming ballistic damage before HP
             const f32 armorAbsorb = std::min(m_playerArmor, ev.damage);
             m_playerArmor -= armorAbsorb;
             const f32 hpDamage = ev.damage - armorAbsorb;
@@ -464,7 +759,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
         }
     }
 
-    // Update Battle Royale Safe Zone, POI discovery, supply caches, and Recon Contracts
     f32 stormDmg = 0.0f;
     const BrPickupOutcome brPick = m_br.update(
         dt, playerPos, m_playerHealth > 0.0f, m_bots.aliveBotCount(),
@@ -489,7 +783,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
 
     m_physics.updateEffects(dt, playerEye);
 
-    // Compute combined damage vignette (directional hit pulse + subtle low-HP crimson edge heartbeat)
     f32 lowHpVignette = 0.0f;
     if (m_playerHealth < 35.0f) {
         const f32 severity = std::clamp((35.0f - m_playerHealth) / 35.0f, 0.0f, 1.0f);
@@ -500,6 +793,14 @@ void EngineApp::tick(f32 dt, InputState& input) {
     }
 
     CombatRenderState combat{};
+    combat.screen = AppScreen::Playing;
+    combat.loadProgress = 1.0f;
+    combat.loadStageText = "READY";
+    combat.loadReady = true;
+    combat.selectedMapId = m_selectedMapId;
+    combat.loadedMapId = m_loadedMapId;
+    combat.primaryWeaponName = m_primaryWeaponName;
+    combat.secondaryWeaponName = m_secondaryWeaponName;
     combat.playerHealth = m_playerHealth;
     combat.playerMaxHealth = kPlayerMaxHp;
     combat.playerArmor = m_playerArmor;
@@ -515,7 +816,6 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.settingsFlashRow = m_settingsFlashRow;
     combat.settingsFlashTimer = m_settingsFlashTimer;
 
-    // Consume single-frame input edges
     input.lookDeltaX = 0.0f;
     input.lookDeltaY = 0.0f;
     input.fireJustPressed = false;
@@ -526,6 +826,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
     input.toggleTelemetryPressed = false;
     input.toggleSettingsPressed = false;
     input.uiTapJustPressed = false;
+    input.uiConfirmPressed = false;
+    input.uiBackPressed = false;
 
     m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_hud, input, combat,
                            m_totalTime, m_smoothedFps, m_smoothedFrameMs,

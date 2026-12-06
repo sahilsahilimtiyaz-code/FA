@@ -251,11 +251,12 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
 
     // Centered interactive Graphics Settings modal (fits phones & desktop cleanly)
     const f32 modalW = std::min(L.screenWidth - 40.0f * L.uiScale, 520.0f * L.uiScale);
-    const f32 modalH = std::min(L.screenHeight - 44.0f * L.uiScale, 468.0f * L.uiScale);
+    const f32 modalH = std::min(L.screenHeight - 36.0f * L.uiScale, 508.0f * L.uiScale);
     L.settingsModal = {(L.screenWidth - modalW) * 0.5f, (L.screenHeight - modalH) * 0.5f, modalW, modalH};
 
-    const f32 headerH = std::clamp(modalH * 0.115f, 34.0f * L.uiScale, 48.0f * L.uiScale);
-    const f32 footerH = std::clamp(modalH * 0.075f, 22.0f * L.uiScale, 32.0f * L.uiScale);
+    const f32 headerH = std::clamp(modalH * 0.105f, 34.0f * L.uiScale, 46.0f * L.uiScale);
+    const f32 footerH = std::clamp(modalH * 0.068f, 20.0f * L.uiScale, 28.0f * L.uiScale);
+    const f32 lobbyBtnH = std::clamp(modalH * 0.075f, 26.0f * L.uiScale, 34.0f * L.uiScale);
     const f32 closeW = 86.0f * L.uiScale;
     const f32 closeH = std::max(22.0f * L.uiScale, headerH - 12.0f * L.uiScale);
     L.settingsCloseBtn = {
@@ -267,7 +268,7 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
 
     const f32 rowPadX = 14.0f * L.uiScale;
     const f32 rowsTop = L.settingsModal.y + headerH + 6.0f * L.uiScale;
-    const f32 rowsAvailH = std::max(80.0f, L.settingsModal.h - headerH - footerH - 12.0f * L.uiScale);
+    const f32 rowsAvailH = std::max(80.0f, L.settingsModal.h - headerH - footerH - lobbyBtnH - 18.0f * L.uiScale);
     const f32 rowGap = 5.0f * L.uiScale;
     const f32 rowH = std::max(16.0f, (rowsAvailH - rowGap * static_cast<f32>(HudLayout::kSettingsRowCount - 1u)) /
                                      static_cast<f32>(HudLayout::kSettingsRowCount));
@@ -277,6 +278,82 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
             rowsTop + static_cast<f32>(i) * (rowH + rowGap),
             L.settingsModal.w - rowPadX * 2.0f,
             rowH
+        };
+    }
+
+    L.settingsLobbyBtn = {
+        L.settingsModal.x + rowPadX,
+        L.settingsModal.y + L.settingsModal.h - footerH - lobbyBtnH - 4.0f * L.uiScale,
+        L.settingsModal.w - rowPadX * 2.0f,
+        lobbyBtnH
+    };
+
+    // -------------------------------------------------------------------------
+    // Frontend Lobby hitboxes (bottom-left Loadout card + bottom-right Map/Start)
+    // -------------------------------------------------------------------------
+    const f32 loadoutW = std::min(290.0f * L.uiScale, L.screenWidth * 0.34f);
+    const f32 loadoutH = 166.0f * L.uiScale;
+    const f32 loadoutX = L.margin;
+    const f32 loadoutY = L.screenHeight - L.margin - loadoutH;
+    L.lobbyWeaponBtn = {
+        loadoutX + 12.0f * L.uiScale,
+        loadoutY + loadoutH - 42.0f * L.uiScale,
+        loadoutW - 24.0f * L.uiScale,
+        32.0f * L.uiScale
+    };
+
+    const f32 startW = std::clamp(256.0f * L.uiScale, 190.0f * L.uiScale, L.screenWidth * 0.34f);
+    const f32 startH = 56.0f * L.uiScale;
+    L.lobbyStartBtn = {
+        L.screenWidth - L.margin - startW,
+        L.screenHeight - L.margin - startH,
+        startW,
+        startH
+    };
+
+    const f32 mapBoxH = 112.0f * L.uiScale;
+    const f32 mapBoxY = L.lobbyStartBtn.y - 10.0f * L.uiScale - mapBoxH;
+    L.lobbySelectMapBtn = {
+        L.lobbyStartBtn.x + 10.0f * L.uiScale,
+        mapBoxY + mapBoxH - 40.0f * L.uiScale,
+        startW - 20.0f * L.uiScale,
+        30.0f * L.uiScale
+    };
+
+    // -------------------------------------------------------------------------
+    // Frontend Select Map screen hitboxes (3 tactical cards + Back / Start)
+    // -------------------------------------------------------------------------
+    const f32 backW = std::clamp(176.0f * L.uiScale, 130.0f * L.uiScale, L.screenWidth * 0.24f);
+    const f32 navH = 50.0f * L.uiScale;
+    L.mapBackBtn = {
+        L.margin,
+        L.screenHeight - L.margin - navH,
+        backW,
+        navH
+    };
+    const f32 mapStartW = std::clamp(242.0f * L.uiScale, 180.0f * L.uiScale, L.screenWidth * 0.34f);
+    L.mapStartBtn = {
+        L.screenWidth - L.margin - mapStartW,
+        L.screenHeight - L.margin - navH,
+        mapStartW,
+        navH
+    };
+
+    const f32 cardsTop = L.margin + 66.0f * L.uiScale;
+    const f32 cardsBot = L.mapStartBtn.y - 16.0f * L.uiScale;
+    const f32 cardsAvailH = std::max(170.0f * L.uiScale, cardsBot - cardsTop);
+    const f32 cardH = std::min(388.0f * L.uiScale, cardsAvailH);
+    const f32 cardGap = 14.0f * L.uiScale;
+    const f32 maxRowW = std::min(L.screenWidth - L.margin * 2.0f, 1020.0f * L.uiScale);
+    const f32 cardW = (maxRowW - cardGap * static_cast<f32>(kGameMapCount - 1u)) / static_cast<f32>(kGameMapCount);
+    const f32 rowStartX = (L.screenWidth - (cardW * static_cast<f32>(kGameMapCount) + cardGap * static_cast<f32>(kGameMapCount - 1u))) * 0.5f;
+    const f32 cardY = cardsTop + (cardsAvailH - cardH) * 0.5f;
+    for (u32 i = 0; i < kGameMapCount; ++i) {
+        L.mapCards[i] = {
+            rowStartX + static_cast<f32>(i) * (cardW + cardGap),
+            cardY,
+            cardW,
+            cardH
         };
     }
 
@@ -294,6 +371,95 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     const f32 textScale = L.textScale;
     const f32 cx = W * 0.5f;
     const f32 cy = H * 0.5f;
+
+    // -------------------------------------------------------------------------
+    // 0. MAIN LOADING SCREEN (Full-screen staged loader on boot / map switch)
+    // -------------------------------------------------------------------------
+    if (stats.screen == AppScreen::Loading) {
+        pushSolidRect(0.0f, 0.0f, W, H, {0.025f, 0.040f, 0.068f, 1.0f});
+        // Subtle horizon band & tactical corner framing brackets
+        pushSolidRect(0.0f, cy - 110.0f * uiScale, W, 220.0f * uiScale, {0.035f, 0.062f, 0.102f, 0.65f});
+        pushSolidRect(0.0f, cy - 110.0f * uiScale, W, 1.5f * uiScale, {0.18f, 0.58f, 0.78f, 0.42f});
+        pushSolidRect(0.0f, cy + 110.0f * uiScale, W, 1.5f * uiScale, {0.18f, 0.58f, 0.78f, 0.42f});
+
+        const f32 brLen = 36.0f * uiScale;
+        const f32 brThick = 2.5f * uiScale;
+        const glm::vec4 brCol(0.28f, 0.84f, 0.98f, 0.75f);
+        pushSolidRect(L.margin, L.margin, brLen, brThick, brCol);
+        pushSolidRect(L.margin, L.margin, brThick, brLen, brCol);
+        pushSolidRect(W - L.margin - brLen, L.margin, brLen, brThick, brCol);
+        pushSolidRect(W - L.margin - brThick, L.margin, brThick, brLen, brCol);
+        pushSolidRect(L.margin, H - L.margin - brThick, brLen, brThick, brCol);
+        pushSolidRect(L.margin, H - L.margin - brLen, brThick, brLen, brCol);
+        pushSolidRect(W - L.margin - brLen, H - L.margin - brThick, brLen, brThick, brCol);
+        pushSolidRect(W - L.margin - brThick, H - L.margin - brLen, brThick, brLen, brCol);
+
+        // Center card
+        const f32 cardW = std::min(W - 48.0f * uiScale, 620.0f * uiScale);
+        const f32 cardH = 224.0f * uiScale;
+        const f32 cardX = cx - cardW * 0.5f;
+        const f32 cardY = cy - cardH * 0.5f;
+        pushSolidRect(cardX, cardY, cardW, cardH, {0.04f, 0.068f, 0.108f, 0.92f});
+        pushSolidRect(cardX, cardY, cardW, 3.5f * uiScale, {0.26f, 0.86f, 1.00f, 0.96f});
+        pushRectOutline(cardX, cardY, cardW, cardH, 1.5f * uiScale, {0.28f, 0.74f, 0.92f, 0.70f});
+
+        const char* brandTxt = "G68 // TACTICAL ENGINE";
+        const f32 brandScale = textScale * 1.55f;
+        pushText(cx - measureTextWidth(brandTxt, brandScale) * 0.5f, cardY + 26.0f * uiScale,
+                 brandScale, {0.96f, 0.99f, 1.00f, 1.0f}, brandTxt);
+
+        const char* subTxt = "VULKAN 1.1 TBDR  /  PBR COMBAT SANDBOX";
+        const f32 subScale = textScale * 0.80f;
+        pushText(cx - measureTextWidth(subTxt, subScale) * 0.5f, cardY + 56.0f * uiScale,
+                 subScale, {0.56f, 0.84f, 0.96f, 0.92f}, subTxt);
+
+        char secBuf[64];
+        std::snprintf(secBuf, sizeof(secBuf), "TARGET SECTOR: %s (%s)",
+                      MapLoader::mapDisplayName(stats.selectedMapId),
+                      MapLoader::mapModeLabel(stats.selectedMapId));
+        const f32 secScale = textScale * 0.78f;
+        pushText(cx - measureTextWidth(secBuf, secScale) * 0.5f, cardY + 86.0f * uiScale,
+                 secScale, {0.98f, 0.82f, 0.36f, 0.96f}, secBuf);
+
+        // Staged progress bar
+        const f32 barW = cardW - 60.0f * uiScale;
+        const f32 barH = 18.0f * uiScale;
+        const f32 barX = cx - barW * 0.5f;
+        const f32 barY = cardY + 124.0f * uiScale;
+        const f32 prog = std::clamp(stats.loadProgress, 0.0f, 1.0f);
+
+        pushSolidRect(barX, barY, barW, barH, {0.02f, 0.04f, 0.06f, 0.95f});
+        const f32 fillW = std::max(0.0f, (barW - 4.0f * uiScale) * prog);
+        if (fillW > 0.5f) {
+            pushSolidRect(barX + 2.0f * uiScale, barY + 2.0f * uiScale, fillW, barH - 4.0f * uiScale,
+                          stats.loadReady ? glm::vec4(0.24f, 0.94f, 0.62f, 0.98f)
+                                          : glm::vec4(0.24f, 0.82f, 0.98f, 0.96f));
+            // Animated scan shimmer inside filled progress
+            const f32 scanPhase = std::fmod(stats.timeSec * 0.85f, 1.0f);
+            const f32 pulseW = std::min(44.0f * uiScale, fillW * 0.35f);
+            const f32 pulseX = barX + 2.0f * uiScale + std::max(0.0f, fillW - pulseW) * scanPhase;
+            pushSolidRect(pulseX, barY + 2.0f * uiScale, pulseW, barH - 4.0f * uiScale,
+                          {0.84f, 0.98f, 1.00f, 0.35f});
+        }
+        pushRectOutline(barX, barY, barW, barH, 1.4f * uiScale, {0.36f, 0.84f, 0.98f, 0.88f});
+
+        // Stage text + percentage
+        const f32 stScale = textScale * 0.78f;
+        pushText(barX, barY + barH + 10.0f * uiScale, stScale,
+                 {0.88f, 0.94f, 0.98f, 0.95f},
+                 stats.loadStageText ? stats.loadStageText : "LOADING ASSETS...");
+
+        char pctBuf[16];
+        std::snprintf(pctBuf, sizeof(pctBuf), "%3d%%", static_cast<int>(prog * 100.0f + 0.5f));
+        pushText(barX + barW - measureTextWidth(pctBuf, stScale), barY + barH + 10.0f * uiScale,
+                 stScale, {0.42f, 0.96f, 0.78f, 1.0f}, pctBuf);
+
+        const char* tipTxt = "TIP: AIM HEADSHOT FOR CRITICAL DOUBLE-HITMARKERS  |  SLIDE TIGHTENS HIPFIRE";
+        const f32 tipScale = textScale * 0.68f;
+        pushText(cx - measureTextWidth(tipTxt, tipScale) * 0.5f, H - L.margin - 22.0f * uiScale,
+                 tipScale, {0.58f, 0.68f, 0.78f, 0.88f}, tipTxt);
+        return;
+    }
 
     // -------------------------------------------------------------------------
     // 1. Top-Left Compact FPS Pill (tap / F3 toggles expanded telemetry panel)
@@ -358,7 +524,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 1B. Top-Right SETTINGS Button (visible on both Android and Desktop)
+    // 1B. Top-Right SETTINGS Button (visible on Lobby, MapSelect, and Playing)
     // -------------------------------------------------------------------------
     {
         const HudRect& sb = L.qualityBtn;
@@ -383,7 +549,339 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 1C. Top-Left Arbor Vale Tactical BR Minimap (shown when telemetry card is collapsed)
+    // Helper: Draw a small top-down vector map preview inside any HudRect
+    // -------------------------------------------------------------------------
+    auto drawCardMapArt = [&](GameMapId id, const HudRect& box) {
+        if (id == GameMapId::ArborValeBr) {
+            pushSolidRect(box.x, box.y, box.w, box.h, {0.04f, 0.14f, 0.24f, 0.95f});
+            const f32 pad = box.w * 0.08f;
+            const f32 lw = box.w - pad * 2.0f;
+            const f32 lh = box.h - pad * 2.0f;
+            pushSolidRect(box.x + pad, box.y + pad, lw, lh, {0.20f, 0.29f, 0.18f, 0.95f});
+            pushSolidRect(box.x + pad, box.y + pad, lw, lh * 0.25f, {0.32f, 0.32f, 0.30f, 0.75f});
+            pushSolidRect(box.x + pad, box.y + pad + lh * 0.78f, lw, lh * 0.22f, {0.48f, 0.42f, 0.28f, 0.78f});
+            // River + bridges + Safe Zone circle
+            pushRotatedRect(box.x + box.w * 0.5f, box.y + box.h * 0.56f, lw * 0.98f, 5.0f * uiScale,
+                            -0.08f, {0.10f, 0.54f, 0.70f, 0.95f});
+            pushSolidRect(box.x + box.w * 0.30f, box.y + box.h * 0.52f, 4.0f * uiScale, 8.0f * uiScale, {0.86f, 0.78f, 0.62f, 0.96f});
+            pushSolidRect(box.x + box.w * 0.50f, box.y + box.h * 0.53f, 4.0f * uiScale, 8.0f * uiScale, {0.86f, 0.78f, 0.62f, 0.96f});
+            pushSolidRect(box.x + box.w * 0.70f, box.y + box.h * 0.50f, 4.0f * uiScale, 8.0f * uiScale, {0.86f, 0.78f, 0.62f, 0.96f});
+            const f32 cr = std::min(box.w, box.h) * 0.34f;
+            const f32 mcx = box.x + box.w * 0.5f;
+            const f32 mcy = box.y + box.h * 0.5f;
+            for (u32 s = 0; s < 20u; ++s) {
+                const f32 a0 = 6.2831853f * (static_cast<f32>(s) / 20.0f);
+                const f32 a1 = 6.2831853f * (static_cast<f32>(s + 1u) / 20.0f);
+                const glm::vec2 p0(mcx + std::cos(a0) * cr, mcy + std::sin(a0) * cr);
+                const glm::vec2 p1(mcx + std::cos(a1) * cr, mcy + std::sin(a1) * cr);
+                const glm::vec2 d = p1 - p0;
+                pushRotatedRect((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f, glm::length(d) + 1.0f, 1.6f * uiScale,
+                                std::atan2(d.y, d.x), {0.20f, 0.86f, 1.00f, 0.90f});
+            }
+        } else if (id == GameMapId::BlacksiteArena) {
+            pushSolidRect(box.x, box.y, box.w, box.h, {0.10f, 0.12f, 0.16f, 0.96f});
+            // 3-lane symmetry blocks & central plaza + 4 corner towers
+            const f32 pw = box.w * 0.18f;
+            const f32 ph = box.h * 0.56f;
+            pushSolidRect(box.x + box.w * 0.14f, box.y + box.h * 0.22f, pw, ph, {0.22f, 0.26f, 0.32f, 0.95f});
+            pushSolidRect(box.x + box.w * 0.68f, box.y + box.h * 0.22f, pw, ph, {0.22f, 0.26f, 0.32f, 0.95f});
+            pushSolidRect(box.x + box.w * 0.38f, box.y + box.h * 0.38f, box.w * 0.24f, box.h * 0.24f, {0.30f, 0.34f, 0.40f, 0.95f});
+            pushRectOutline(box.x + box.w * 0.38f, box.y + box.h * 0.38f, box.w * 0.24f, box.h * 0.24f, 1.4f * uiScale,
+                            {0.98f, 0.72f, 0.24f, 0.85f});
+            const f32 tw = box.w * 0.10f;
+            pushSolidRect(box.x + box.w * 0.08f, box.y + box.h * 0.10f, tw, tw, {0.96f, 0.44f, 0.22f, 0.90f});
+            pushSolidRect(box.x + box.w * 0.82f, box.y + box.h * 0.10f, tw, tw, {0.96f, 0.44f, 0.22f, 0.90f});
+            pushSolidRect(box.x + box.w * 0.08f, box.y + box.h * 0.78f, tw, tw, {0.24f, 0.84f, 0.98f, 0.90f});
+            pushSolidRect(box.x + box.w * 0.82f, box.y + box.h * 0.78f, tw, tw, {0.24f, 0.84f, 0.98f, 0.90f});
+        } else {
+            // Port Tempera Blitz: Harbor basin + southern coast + blitz ring around port
+            pushSolidRect(box.x, box.y, box.w, box.h, {0.05f, 0.16f, 0.28f, 0.96f});
+            pushSolidRect(box.x + box.w * 0.08f, box.y + box.h * 0.24f, box.w * 0.84f, box.h * 0.66f, {0.34f, 0.32f, 0.24f, 0.92f});
+            pushSolidRect(box.x + box.w * 0.22f, box.y + box.h * 0.34f, box.w * 0.18f, box.h * 0.26f, {0.42f, 0.46f, 0.52f, 0.95f});
+            pushSolidRect(box.x + box.w * 0.50f, box.y + box.h * 0.40f, box.w * 0.22f, box.h * 0.20f, {0.42f, 0.46f, 0.52f, 0.95f});
+            pushSolidRect(box.x + box.w * 0.74f, box.y + box.h * 0.52f, 9.0f * uiScale, 9.0f * uiScale, {1.0f, 0.88f, 0.34f, 0.96f});
+            const f32 cr = std::min(box.w, box.h) * 0.30f;
+            const f32 mcx = box.x + box.w * 0.48f;
+            const f32 mcy = box.y + box.h * 0.54f;
+            for (u32 s = 0; s < 18u; ++s) {
+                const f32 a0 = 6.2831853f * (static_cast<f32>(s) / 18.0f);
+                const f32 a1 = 6.2831853f * (static_cast<f32>(s + 1u) / 18.0f);
+                const glm::vec2 p0(mcx + std::cos(a0) * cr, mcy + std::sin(a0) * cr);
+                const glm::vec2 p1(mcx + std::cos(a1) * cr, mcy + std::sin(a1) * cr);
+                const glm::vec2 d = p1 - p0;
+                pushRotatedRect((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f, glm::length(d) + 1.0f, 1.8f * uiScale,
+                                std::atan2(d.y, d.x), {1.00f, 0.52f, 0.18f, 0.94f});
+            }
+        }
+        pushRectOutline(box.x, box.y, box.w, box.h, 1.2f * uiScale, {0.36f, 0.62f, 0.78f, 0.72f});
+    };
+
+    // -------------------------------------------------------------------------
+    // 1C-FRONTEND. LOBBY SCREEN (Over live 3D preview camera)
+    // -------------------------------------------------------------------------
+    if (stats.screen == AppScreen::Lobby) {
+        // Subtle top-center Lobby banner
+        {
+            const char* hdrTxt = "G68 // PRE-DEPLOYMENT LOBBY";
+            const f32 hs = textScale * 0.92f;
+            const f32 hw = measureTextWidth(hdrTxt, hs) + 32.0f * uiScale;
+            const f32 hh = 34.0f * uiScale;
+            pushSolidRect(cx - hw * 0.5f, L.margin, hw, hh, {0.03f, 0.05f, 0.09f, 0.78f});
+            pushSolidRect(cx - hw * 0.5f, L.margin, hw, 2.5f * uiScale, {0.26f, 0.86f, 0.98f, 0.92f});
+            pushRectOutline(cx - hw * 0.5f, L.margin, hw, hh, 1.2f * uiScale, {0.32f, 0.74f, 0.90f, 0.65f});
+            pushText(cx - measureTextWidth(hdrTxt, hs) * 0.5f, L.margin + (hh - 7.0f * hs) * 0.5f,
+                     hs, {0.94f, 0.98f, 1.00f, 1.0f}, hdrTxt);
+        }
+
+        // Bottom-left OPERATOR LOADOUT card
+        {
+            const f32 cardW = std::min(290.0f * uiScale, W * 0.34f);
+            const f32 cardH = 166.0f * uiScale;
+            const f32 cardX = L.margin;
+            const f32 cardY = H - L.margin - cardH;
+            pushSolidRect(cardX, cardY, cardW, cardH, {0.03f, 0.055f, 0.09f, 0.84f});
+            pushSolidRect(cardX, cardY, cardW, 2.5f * uiScale, {0.26f, 0.86f, 0.98f, 0.92f});
+            pushRectOutline(cardX, cardY, cardW, cardH, 1.4f * uiScale, {0.32f, 0.74f, 0.92f, 0.72f});
+
+            const f32 hdrS = textScale * 0.82f;
+            pushText(cardX + 12.0f * uiScale, cardY + 12.0f * uiScale, hdrS,
+                     {0.58f, 0.88f, 1.00f, 0.98f}, "OPERATOR LOADOUT");
+
+            const char* slotNames[2] = {
+                stats.primaryWeaponName ? stats.primaryWeaponName : "M4A1",
+                stats.secondaryWeaponName ? stats.secondaryWeaponName : "MP5-9MM"
+            };
+            const char* slotRoles[2] = {"PRIMARY", "SECONDARY"};
+            for (u32 s = 0; s < 2u; ++s) {
+                const bool active = (stats.weaponSlot == s);
+                const f32 ry = cardY + (36.0f + static_cast<f32>(s) * 40.0f) * uiScale;
+                const f32 rh = 34.0f * uiScale;
+                const f32 rw = cardW - 24.0f * uiScale;
+                pushSolidRect(cardX + 12.0f * uiScale, ry, rw, rh,
+                              active ? glm::vec4(0.10f, 0.28f, 0.38f, 0.90f)
+                                     : glm::vec4(0.06f, 0.09f, 0.13f, 0.84f));
+                pushRectOutline(cardX + 12.0f * uiScale, ry, rw, rh, 1.2f * uiScale,
+                                active ? glm::vec4(0.32f, 0.90f, 1.00f, 0.95f)
+                                       : glm::vec4(0.28f, 0.36f, 0.44f, 0.62f));
+                char wb[48];
+                std::snprintf(wb, sizeof(wb), "[%u] %s", s + 1u, slotNames[s]);
+                const f32 ws = textScale * 0.78f;
+                pushText(cardX + 20.0f * uiScale, ry + (rh - 7.0f * ws) * 0.5f, ws,
+                         active ? glm::vec4(0.96f, 1.0f, 1.0f, 1.0f) : glm::vec4(0.76f, 0.82f, 0.88f, 0.90f), wb);
+                const f32 rs = textScale * 0.62f;
+                const char* rtag = active ? "EQUIPPED" : slotRoles[s];
+                pushText(cardX + 12.0f * uiScale + rw - measureTextWidth(rtag, rs) - 8.0f * uiScale,
+                         ry + (rh - 7.0f * rs) * 0.5f, rs,
+                         active ? glm::vec4(0.36f, 0.96f, 0.72f, 1.0f) : glm::vec4(0.56f, 0.64f, 0.72f, 0.85f), rtag);
+            }
+
+            // SWAP ACTIVE button
+            const HudRect& wb = L.lobbyWeaponBtn;
+            const f32 wFlash = (stats.frontendFlashBtn == 0 && stats.frontendFlashTimer > 0.0f)
+                ? std::clamp(stats.frontendFlashTimer * 4.0f, 0.0f, 1.0f) : 0.0f;
+            pushSolidRect(wb.x, wb.y, wb.w, wb.h,
+                          glm::mix(glm::vec4(0.08f, 0.16f, 0.24f, 0.92f), glm::vec4(0.20f, 0.52f, 0.66f, 0.96f), wFlash));
+            pushRectOutline(wb.x, wb.y, wb.w, wb.h, 1.3f * uiScale, {0.34f, 0.82f, 0.98f, 0.85f});
+            const char* swapTxt = "SWAP ACTIVE WEAPON";
+            const f32 sws = textScale * 0.74f;
+            pushText(wb.x + (wb.w - measureTextWidth(swapTxt, sws)) * 0.5f,
+                     wb.y + (wb.h - 7.0f * sws) * 0.5f, sws, {0.92f, 0.98f, 1.0f, 1.0f}, swapTxt);
+        }
+
+        // Bottom-right DEPLOYMENT MAP SUMMARY + SELECT MAP button + PRIMARY START CTA
+        {
+            const f32 mapBoxW = L.lobbyStartBtn.w;
+            const f32 mapBoxH = 112.0f * uiScale;
+            const f32 mapBoxX = L.lobbyStartBtn.x;
+            const f32 mapBoxY = L.lobbyStartBtn.y - 10.0f * uiScale - mapBoxH;
+
+            pushSolidRect(mapBoxX, mapBoxY, mapBoxW, mapBoxH, {0.03f, 0.055f, 0.09f, 0.86f});
+            pushSolidRect(mapBoxX, mapBoxY, mapBoxW, 2.5f * uiScale, {0.98f, 0.76f, 0.26f, 0.92f});
+            pushRectOutline(mapBoxX, mapBoxY, mapBoxW, mapBoxH, 1.4f * uiScale, {0.36f, 0.76f, 0.92f, 0.74f});
+
+            const f32 lblS = textScale * 0.68f;
+            pushText(mapBoxX + 12.0f * uiScale, mapBoxY + 10.0f * uiScale, lblS,
+                     {0.98f, 0.80f, 0.36f, 0.96f}, "DEPLOYMENT ZONE");
+
+            const f32 nameS = textScale * 0.95f;
+            const char* mName = MapLoader::mapDisplayName(stats.selectedMapId);
+            pushText(mapBoxX + 12.0f * uiScale, mapBoxY + 26.0f * uiScale, nameS,
+                     {0.96f, 0.99f, 1.00f, 1.0f}, mName);
+
+            char metaBuf[48];
+            std::snprintf(metaBuf, sizeof(metaBuf), "%s  -  %s",
+                          MapLoader::mapModeLabel(stats.selectedMapId),
+                          MapLoader::mapSizeLabel(stats.selectedMapId));
+            const f32 metaS = textScale * 0.68f;
+            pushText(mapBoxX + 12.0f * uiScale, mapBoxY + 46.0f * uiScale, metaS,
+                     {0.66f, 0.82f, 0.92f, 0.92f}, metaBuf);
+
+            // SELECT MAP button
+            const HudRect& smb = L.lobbySelectMapBtn;
+            const f32 mFlash = (stats.frontendFlashBtn == 1 && stats.frontendFlashTimer > 0.0f)
+                ? std::clamp(stats.frontendFlashTimer * 4.0f, 0.0f, 1.0f) : 0.0f;
+            pushSolidRect(smb.x, smb.y, smb.w, smb.h,
+                          glm::mix(glm::vec4(0.10f, 0.18f, 0.26f, 0.94f), glm::vec4(0.24f, 0.56f, 0.70f, 0.98f), mFlash));
+            pushRectOutline(smb.x, smb.y, smb.w, smb.h, 1.4f * uiScale, {0.38f, 0.86f, 1.00f, 0.90f});
+            const char* smTxt = "SELECT MAP >";
+            const f32 sms = textScale * 0.78f;
+            pushText(smb.x + (smb.w - measureTextWidth(smTxt, sms)) * 0.5f,
+                     smb.y + (smb.h - 7.0f * sms) * 0.5f, sms, {0.94f, 0.99f, 1.0f, 1.0f}, smTxt);
+
+            // Prominent START CTA button
+            const HudRect& sb = L.lobbyStartBtn;
+            const f32 sFlash = (stats.frontendFlashBtn == 2 && stats.frontendFlashTimer > 0.0f)
+                ? std::clamp(stats.frontendFlashTimer * 4.0f, 0.0f, 1.0f) : 0.0f;
+            const f32 pulse = 0.86f + 0.14f * std::sin(stats.timeSec * 3.8f);
+            pushSolidRect(sb.x, sb.y, sb.w, sb.h,
+                          glm::mix(glm::vec4(0.08f, 0.44f, 0.34f, 0.96f), glm::vec4(0.20f, 0.72f, 0.54f, 0.98f), sFlash));
+            pushSolidRect(sb.x, sb.y, sb.w, 3.0f * uiScale, {0.42f, 1.00f, 0.74f, 0.98f});
+            pushRectOutline(sb.x, sb.y, sb.w, sb.h, 2.0f * uiScale,
+                            glm::vec4(0.36f, 0.98f, 0.72f, 0.94f * pulse));
+
+            const char* startTxt = "START";
+            const f32 stS = textScale * 1.45f;
+            pushText(sb.x + (sb.w - measureTextWidth(startTxt, stS)) * 0.5f,
+                     sb.y + 11.0f * uiScale, stS, {0.98f, 1.00f, 0.98f, 1.0f}, startTxt);
+
+            const char* deployTxt = "DEPLOY INTO MATCH";
+            const f32 dpS = textScale * 0.66f;
+            pushText(sb.x + (sb.w - measureTextWidth(deployTxt, dpS)) * 0.5f,
+                     sb.y + sb.h - 16.0f * uiScale, dpS, {0.74f, 0.98f, 0.86f, 0.95f}, deployTxt);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 1C-MAPSELECT. SELECT MAP SCREEN (3 Interactive Map Cards + Back & Start)
+    // -------------------------------------------------------------------------
+    if (stats.screen == AppScreen::MapSelect) {
+        pushSolidRect(0.0f, 0.0f, W, H, {0.02f, 0.035f, 0.06f, 0.58f});
+
+        // Header banner
+        {
+            const char* hdrTxt = "SELECT DEPLOYMENT ZONE";
+            const f32 hs = textScale * 1.12f;
+            pushText(cx - measureTextWidth(hdrTxt, hs) * 0.5f, L.margin + 6.0f * uiScale,
+                     hs, {0.96f, 0.99f, 1.0f, 1.0f}, hdrTxt);
+            const char* subTxt = "CHOOSE YOUR BATTLEGROUND THEN PRESS START";
+            const f32 ss = textScale * 0.74f;
+            pushText(cx - measureTextWidth(subTxt, ss) * 0.5f, L.margin + 30.0f * uiScale,
+                     ss, {0.64f, 0.84f, 0.96f, 0.92f}, subTxt);
+        }
+
+        // 3 Map Cards
+        for (u32 i = 0; i < kGameMapCount; ++i) {
+            const GameMapId mapId = static_cast<GameMapId>(i);
+            const HudRect& c = L.mapCards[i];
+            const bool selected = (stats.selectedMapId == mapId);
+            const bool loaded = (stats.loadedMapId == mapId);
+
+            pushSolidRect(c.x, c.y, c.w, c.h,
+                          selected ? glm::vec4(0.05f, 0.11f, 0.17f, 0.94f)
+                                   : glm::vec4(0.03f, 0.055f, 0.09f, 0.88f));
+            pushSolidRect(c.x, c.y, c.w, selected ? 4.0f * uiScale : 2.5f * uiScale,
+                          selected ? glm::vec4(0.28f, 0.94f, 0.72f, 0.98f)
+                                   : glm::vec4(0.32f, 0.52f, 0.68f, 0.72f));
+            pushRectOutline(c.x, c.y, c.w, c.h, (selected ? 2.2f : 1.3f) * uiScale,
+                            selected ? glm::vec4(0.32f, 0.94f, 0.72f, 0.96f)
+                                     : glm::vec4(0.28f, 0.42f, 0.54f, 0.70f));
+
+            const f32 innerPad = 12.0f * uiScale;
+            const f32 artH = std::min(c.h * 0.48f, (c.w - innerPad * 2.0f) * 0.64f);
+            const HudRect artBox{c.x + innerPad, c.y + innerPad + 2.0f * uiScale, c.w - innerPad * 2.0f, artH};
+            drawCardMapArt(mapId, artBox);
+
+            // Tag badge inside top-left of art preview
+            const char* shortTag = MapLoader::mapShortTag(mapId);
+            const f32 tagS = textScale * 0.66f;
+            const f32 tagW = measureTextWidth(shortTag, tagS) + 12.0f * uiScale;
+            pushSolidRect(artBox.x + 6.0f * uiScale, artBox.y + 6.0f * uiScale, tagW, 17.0f * uiScale,
+                          {0.03f, 0.06f, 0.10f, 0.88f});
+            pushText(artBox.x + 12.0f * uiScale, artBox.y + 10.0f * uiScale, tagS,
+                     {0.98f, 0.84f, 0.36f, 1.0f}, shortTag);
+
+            if (loaded) {
+                const char* ldTxt = "LOADED";
+                const f32 ldW = measureTextWidth(ldTxt, tagS) + 12.0f * uiScale;
+                pushSolidRect(artBox.x + artBox.w - ldW - 6.0f * uiScale, artBox.y + 6.0f * uiScale, ldW, 17.0f * uiScale,
+                              {0.08f, 0.34f, 0.24f, 0.92f});
+                pushText(artBox.x + artBox.w - ldW, artBox.y + 10.0f * uiScale, tagS,
+                         {0.46f, 1.00f, 0.74f, 1.0f}, ldTxt);
+            }
+
+            // Text info below map art
+            const f32 infoY = artBox.y + artBox.h + 12.0f * uiScale;
+            const f32 titleFit = std::min(1.0f, (c.w - innerPad * 2.0f) /
+                std::max(1.0f, measureTextWidth(MapLoader::mapDisplayName(mapId), textScale * 0.98f)));
+            const f32 titleS = textScale * 0.98f * titleFit;
+            pushText(c.x + innerPad, infoY, titleS,
+                     selected ? glm::vec4(0.98f, 1.00f, 1.00f, 1.0f) : glm::vec4(0.86f, 0.92f, 0.96f, 0.95f),
+                     MapLoader::mapDisplayName(mapId));
+
+            char msBuf[48];
+            std::snprintf(msBuf, sizeof(msBuf), "%s  /  %s",
+                          MapLoader::mapModeLabel(mapId), MapLoader::mapSizeLabel(mapId));
+            const f32 msFit = std::min(1.0f, (c.w - innerPad * 2.0f) / std::max(1.0f, measureTextWidth(msBuf, textScale * 0.72f)));
+            const f32 msS = textScale * 0.72f * msFit;
+            pushText(c.x + innerPad, infoY + 22.0f * uiScale, msS,
+                     {0.42f, 0.86f, 0.98f, 0.95f}, msBuf);
+
+            const char* subDesc = MapLoader::mapSubtitle(mapId);
+            const f32 descFit = std::min(1.0f, (c.w - innerPad * 2.0f) / std::max(1.0f, measureTextWidth(subDesc, textScale * 0.66f)));
+            const f32 descS = textScale * 0.66f * descFit;
+            pushText(c.x + innerPad, infoY + 42.0f * uiScale, descS,
+                     {0.72f, 0.78f, 0.86f, 0.90f}, subDesc);
+
+            // Card footer selection status bar
+            const f32 footH = 28.0f * uiScale;
+            const f32 footY = c.y + c.h - footH - innerPad;
+            pushSolidRect(c.x + innerPad, footY, c.w - innerPad * 2.0f, footH,
+                          selected ? glm::vec4(0.10f, 0.40f, 0.30f, 0.94f)
+                                   : glm::vec4(0.08f, 0.12f, 0.18f, 0.86f));
+            const char* stTxt = selected ? "SELECTED" : "SELECT ZONE";
+            const f32 stS = textScale * 0.74f;
+            pushText(c.x + (c.w - measureTextWidth(stTxt, stS)) * 0.5f,
+                     footY + (footH - 7.0f * stS) * 0.5f, stS,
+                     selected ? glm::vec4(0.68f, 1.00f, 0.84f, 1.0f) : glm::vec4(0.74f, 0.82f, 0.90f, 0.92f),
+                     stTxt);
+        }
+
+        // Bottom-left BACK button
+        {
+            const HudRect& bb = L.mapBackBtn;
+            pushSolidRect(bb.x, bb.y, bb.w, bb.h, {0.06f, 0.09f, 0.14f, 0.90f});
+            pushRectOutline(bb.x, bb.y, bb.w, bb.h, 1.5f * uiScale, {0.42f, 0.58f, 0.72f, 0.82f});
+            const char* bTxt = "< BACK";
+            const f32 bs = textScale * 0.95f;
+            pushText(bb.x + (bb.w - measureTextWidth(bTxt, bs)) * 0.5f,
+                     bb.y + (bb.h - 7.0f * bs) * 0.5f, bs, {0.90f, 0.95f, 1.0f, 0.98f}, bTxt);
+        }
+
+        // Bottom-right START button
+        {
+            const HudRect& msb = L.mapStartBtn;
+            const bool instant = (stats.selectedMapId == stats.loadedMapId);
+            pushSolidRect(msb.x, msb.y, msb.w, msb.h, {0.09f, 0.44f, 0.34f, 0.96f});
+            pushSolidRect(msb.x, msb.y, msb.w, 3.0f * uiScale, {0.42f, 1.00f, 0.74f, 0.98f});
+            pushRectOutline(msb.x, msb.y, msb.w, msb.h, 2.0f * uiScale, {0.36f, 0.98f, 0.72f, 0.95f});
+            const char* sTxt = "START";
+            const f32 ss = textScale * 1.30f;
+            pushText(msb.x + (msb.w - measureTextWidth(sTxt, ss)) * 0.5f,
+                     msb.y + 9.0f * uiScale, ss, {0.98f, 1.00f, 0.98f, 1.0f}, sTxt);
+            const char* sub = instant ? "DEPLOY NOW" : "LOAD & DEPLOY";
+            const f32 subs = textScale * 0.64f;
+            pushText(msb.x + (msb.w - measureTextWidth(sub, subs)) * 0.5f,
+                     msb.y + msb.h - 15.0f * uiScale, subs, {0.74f, 0.98f, 0.86f, 0.95f}, sub);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Combat HUD (Sections 1C..8) shown ONLY while Playing
+    // -------------------------------------------------------------------------
+    if (stats.screen == AppScreen::Playing) {
+
+    // -------------------------------------------------------------------------
+    // 1C. Top-Left Tactical Minimap (shown when telemetry card is collapsed)
     // -------------------------------------------------------------------------
     if (!stats.telemetryExpanded) {
         const f32 mapSize = std::clamp(146.0f * uiScale, 112.0f, H * 0.28f);
@@ -397,72 +895,83 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             return {mx + u * mapSize, my + v * mapSize};
         };
 
-        // Ocean backdrop + frame
-        pushSolidRect(mx, my, mapSize, mapSize, {0.04f, 0.14f, 0.22f, 0.82f});
-        // Island landmass + biome tint bands (north alpine ridge, central olive hills, south sand coast)
-        const f32 pad = mapSize * 0.09f;
-        const f32 landW = mapSize - pad * 2.0f;
-        const f32 landH = mapSize - pad * 2.0f;
-        pushSolidRect(mx + pad, my + pad, landW, landH, {0.20f, 0.27f, 0.18f, 0.88f});
-        pushSolidRect(mx + pad, my + pad, landW, landH * 0.26f, {0.30f, 0.30f, 0.28f, 0.55f});
-        pushSolidRect(mx + pad, my + pad + landH * 0.78f, landW, landH * 0.22f, {0.42f, 0.38f, 0.26f, 0.50f});
+        if (stats.br.hasStormZone) {
+            // Ocean backdrop + frame
+            pushSolidRect(mx, my, mapSize, mapSize, {0.04f, 0.14f, 0.22f, 0.82f});
+            // Island landmass + biome tint bands (north alpine ridge, central olive hills, south sand coast)
+            const f32 pad = mapSize * 0.09f;
+            const f32 landW = mapSize - pad * 2.0f;
+            const f32 landH = mapSize - pad * 2.0f;
+            pushSolidRect(mx + pad, my + pad, landW, landH, {0.20f, 0.27f, 0.18f, 0.88f});
+            pushSolidRect(mx + pad, my + pad, landW, landH * 0.26f, {0.30f, 0.30f, 0.28f, 0.55f});
+            pushSolidRect(mx + pad, my + pad + landH * 0.78f, landW, landH * 0.22f, {0.42f, 0.38f, 0.26f, 0.50f});
 
-        // Curved East-West turquoise river + 3 bridge crossings
-        constexpr u32 kRiverSegs = 18;
-        for (u32 s = 0; s < kRiverSegs; ++s) {
-            const f32 t0 = static_cast<f32>(s) / static_cast<f32>(kRiverSegs);
-            const f32 t1 = static_cast<f32>(s + 1u) / static_cast<f32>(kRiverSegs);
-            const f32 x0 = glm::mix(-halfW * 0.92f, halfW * 0.92f, t0);
-            const f32 x1 = glm::mix(-halfW * 0.92f, halfW * 0.92f, t1);
-            const glm::vec2 p0 = worldToMap(x0, MapLoader::sampleArborRiverZ(x0));
-            const glm::vec2 p1 = worldToMap(x1, MapLoader::sampleArborRiverZ(x1));
-            const glm::vec2 d = p1 - p0;
-            const f32 len = glm::length(d);
-            if (len > 0.5f) {
-                pushRotatedRect((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f,
-                                len + 1.2f * uiScale, 4.2f * uiScale, std::atan2(d.y, d.x),
-                                {0.10f, 0.48f, 0.62f, 0.92f});
-            }
-        }
-        const f32 bridgeXs[3] = {-62.0f, 0.0f, 62.0f};
-        for (f32 bx : bridgeXs) {
-            const glm::vec2 bp = worldToMap(bx, MapLoader::sampleArborRiverZ(bx));
-            pushSolidRect(bp.x - 2.0f * uiScale, bp.y - 4.0f * uiScale,
-                          4.0f * uiScale, 8.0f * uiScale, {0.82f, 0.76f, 0.62f, 0.94f});
-        }
-
-        // Helper to draw clipped Safe Zone rings inside the minimap box
-        auto drawMapRing = [&](glm::vec2 centerXZ, f32 radiusM, u32 segs, f32 thick, glm::vec4 col) {
-            const f32 rPx = (radiusM / (halfW * 2.0f)) * mapSize;
-            const f32 cxm = mx + ((centerXZ.x + halfW) / (halfW * 2.0f)) * mapSize;
-            const f32 cym = my + ((centerXZ.y + halfW) / (halfW * 2.0f)) * mapSize;
-            constexpr f32 kTwoPi = 6.28318530718f;
-            for (u32 i = 0; i < segs; ++i) {
-                const f32 a0 = kTwoPi * (static_cast<f32>(i) / static_cast<f32>(segs));
-                const f32 a1 = kTwoPi * (static_cast<f32>(i + 1u) / static_cast<f32>(segs));
-                const glm::vec2 p0(cxm + std::cos(a0) * rPx, cym + std::sin(a0) * rPx);
-                const glm::vec2 p1(cxm + std::cos(a1) * rPx, cym + std::sin(a1) * rPx);
-                const glm::vec2 mid = 0.5f * (p0 + p1);
-                if (mid.x < mx + 2.0f || mid.x > mx + mapSize - 2.0f ||
-                    mid.y < my + 2.0f || mid.y > my + mapSize - 2.0f) {
-                    continue;
-                }
+            // Curved East-West turquoise river + 3 bridge crossings
+            constexpr u32 kRiverSegs = 18;
+            for (u32 s = 0; s < kRiverSegs; ++s) {
+                const f32 t0 = static_cast<f32>(s) / static_cast<f32>(kRiverSegs);
+                const f32 t1 = static_cast<f32>(s + 1u) / static_cast<f32>(kRiverSegs);
+                const f32 x0 = glm::mix(-halfW * 0.92f, halfW * 0.92f, t0);
+                const f32 x1 = glm::mix(-halfW * 0.92f, halfW * 0.92f, t1);
+                const glm::vec2 p0 = worldToMap(x0, MapLoader::sampleArborRiverZ(x0));
+                const glm::vec2 p1 = worldToMap(x1, MapLoader::sampleArborRiverZ(x1));
                 const glm::vec2 d = p1 - p0;
                 const f32 len = glm::length(d);
-                if (len > 0.4f) {
-                    pushRotatedRect(mid.x, mid.y, len + 0.8f * uiScale, thick, std::atan2(d.y, d.x), col);
+                if (len > 0.5f) {
+                    pushRotatedRect((p0.x + p1.x) * 0.5f, (p0.y + p1.y) * 0.5f,
+                                    len + 1.2f * uiScale, 4.2f * uiScale, std::atan2(d.y, d.x),
+                                    {0.10f, 0.48f, 0.62f, 0.92f});
                 }
             }
-        };
+            const f32 bridgeXs[3] = {-62.0f, 0.0f, 62.0f};
+            for (f32 bx : bridgeXs) {
+                const glm::vec2 bp = worldToMap(bx, MapLoader::sampleArborRiverZ(bx));
+                pushSolidRect(bp.x - 2.0f * uiScale, bp.y - 4.0f * uiScale,
+                              4.0f * uiScale, 8.0f * uiScale, {0.82f, 0.76f, 0.62f, 0.94f});
+            }
 
-        // Next Safe Zone ring (crisp ivory-white) & Current Safe Zone ring (colorblind-safe electric cyan)
-        if (stats.br.nextZoneRevealed && stats.br.nextZoneRadius > 1.0f) {
-            drawMapRing(stats.br.nextZoneCenter, stats.br.nextZoneRadius, 24u, 1.3f * uiScale,
-                        {0.96f, 0.96f, 0.92f, 0.62f});
+            // Helper to draw clipped Safe Zone rings inside the minimap box
+            auto drawMapRing = [&](glm::vec2 centerXZ, f32 radiusM, u32 segs, f32 thick, glm::vec4 col) {
+                const f32 rPx = (radiusM / (halfW * 2.0f)) * mapSize;
+                const f32 cxm = mx + ((centerXZ.x + halfW) / (halfW * 2.0f)) * mapSize;
+                const f32 cym = my + ((centerXZ.y + halfW) / (halfW * 2.0f)) * mapSize;
+                constexpr f32 kTwoPi = 6.28318530718f;
+                for (u32 i = 0; i < segs; ++i) {
+                    const f32 a0 = kTwoPi * (static_cast<f32>(i) / static_cast<f32>(segs));
+                    const f32 a1 = kTwoPi * (static_cast<f32>(i + 1u) / static_cast<f32>(segs));
+                    const glm::vec2 p0(cxm + std::cos(a0) * rPx, cym + std::sin(a0) * rPx);
+                    const glm::vec2 p1(cxm + std::cos(a1) * rPx, cym + std::sin(a1) * rPx);
+                    const glm::vec2 mid = 0.5f * (p0 + p1);
+                    if (mid.x < mx + 2.0f || mid.x > mx + mapSize - 2.0f ||
+                        mid.y < my + 2.0f || mid.y > my + mapSize - 2.0f) {
+                        continue;
+                    }
+                    const glm::vec2 d = p1 - p0;
+                    const f32 len = glm::length(d);
+                    if (len > 0.4f) {
+                        pushRotatedRect(mid.x, mid.y, len + 0.8f * uiScale, thick, std::atan2(d.y, d.x), col);
+                    }
+                }
+            };
+
+            // Next Safe Zone ring (crisp ivory-white) & Current Safe Zone ring (colorblind-safe electric cyan)
+            if (stats.br.nextZoneRevealed && stats.br.nextZoneRadius > 1.0f) {
+                drawMapRing(stats.br.nextZoneCenter, stats.br.nextZoneRadius, 24u, 1.3f * uiScale,
+                            {0.96f, 0.96f, 0.92f, 0.62f});
+            }
+            drawMapRing(stats.br.currentZoneCenter, stats.br.currentZoneRadius, 28u, 2.0f * uiScale,
+                        stats.br.playerInStorm ? glm::vec4(1.0f, 0.62f, 0.16f, 0.96f)
+                                               : glm::vec4(0.18f, 0.84f, 1.00f, 0.94f));
+        } else {
+            // Blacksite 3-Lane CQB Arena radar backdrop (no Arbor river or storm ring)
+            pushSolidRect(mx, my, mapSize, mapSize, {0.07f, 0.09f, 0.12f, 0.86f});
+            pushSolidRect(mx + mapSize * 0.15f, my + mapSize * 0.22f, mapSize * 0.17f, mapSize * 0.56f,
+                          {0.18f, 0.22f, 0.28f, 0.85f});
+            pushSolidRect(mx + mapSize * 0.68f, my + mapSize * 0.22f, mapSize * 0.17f, mapSize * 0.56f,
+                          {0.18f, 0.22f, 0.28f, 0.85f});
+            pushSolidRect(mx + mapSize * 0.39f, my + mapSize * 0.39f, mapSize * 0.22f, mapSize * 0.22f,
+                          {0.24f, 0.28f, 0.34f, 0.88f});
         }
-        drawMapRing(stats.br.currentZoneCenter, stats.br.currentZoneRadius, 28u, 2.0f * uiScale,
-                    stats.br.playerInStorm ? glm::vec4(1.0f, 0.62f, 0.16f, 0.96f)
-                                           : glm::vec4(0.18f, 0.84f, 1.00f, 0.94f));
 
         // 3-letter POI labels
         if (stats.br.pois && stats.br.poiCount > 0) {
@@ -545,10 +1054,15 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushRectOutline(hdrX, hdrY, hdrW, hdrH, 1.4f * uiScale, hdrBorder);
 
         char hdrBuf[64];
-        std::snprintf(hdrBuf, sizeof(hdrBuf), "%s %03u  /  ALIVE %02u  /  %s%u %u:%02u",
-                      kCardinals[cardIdx], bearingInt, totalAlive,
-                      stats.br.zoneShrinking ? "CLOSE Z" : "ZONE ",
-                      stats.br.zonePhase, mins, secs);
+        if (stats.br.hasStormZone) {
+            std::snprintf(hdrBuf, sizeof(hdrBuf), "%s %03u  /  ALIVE %02u  /  %s%u %u:%02u",
+                          kCardinals[cardIdx], bearingInt, totalAlive,
+                          stats.br.zoneShrinking ? "CLOSE Z" : "ZONE ",
+                          stats.br.zonePhase, mins, secs);
+        } else {
+            std::snprintf(hdrBuf, sizeof(hdrBuf), "%s %03u  /  ALIVE %02u  /  CQB SKIRMISH",
+                          kCardinals[cardIdx], bearingInt, totalAlive);
+        }
         const f32 fitHdr = std::min(1.0f, (hdrW - 16.0f * uiScale) / std::max(1.0f, measureTextWidth(hdrBuf, textScale * 0.82f)));
         const f32 hs = textScale * 0.82f * fitHdr;
         const glm::vec4 hdrTextCol = stats.br.playerInStorm
@@ -574,7 +1088,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
 
         // Priority alert banner: Victory -> Storm Warning -> Contract/Loot Toast
         if (stats.br.victoryAchieved) {
-            const char* vicTxt = "VICTORY - ARBOR VALE CHAMPION";
+            const char* vicTxt = "VICTORY - MATCH CHAMPION";
             const f32 vs = textScale * 1.05f;
             const f32 vw = measureTextWidth(vicTxt, vs) + 32.0f * uiScale;
             const f32 vh = 32.0f * uiScale;
@@ -895,6 +1409,8 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushSolidRect(knobX - knobR, knobY - knobR, knobR * 2.0f, knobR * 2.0f, {0.85f, 0.92f, 1.0f, 0.44f});
     }
 
+    } // end if (stats.screen == AppScreen::Playing)
+
     // -------------------------------------------------------------------------
     // 9. Interactive Live Graphics Settings Modal (drawn last over dark scrim)
     // -------------------------------------------------------------------------
@@ -903,8 +1419,8 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushSolidRect(0.0f, 0.0f, W, H, {0.02f, 0.03f, 0.05f, 0.72f});
 
         const HudRect& m = L.settingsModal;
-        const f32 headerH = std::clamp(m.h * 0.115f, 34.0f * uiScale, 48.0f * uiScale);
-        const f32 footerH = std::clamp(m.h * 0.075f, 22.0f * uiScale, 32.0f * uiScale);
+        const f32 headerH = std::clamp(m.h * 0.105f, 34.0f * uiScale, 46.0f * uiScale);
+        const f32 footerH = std::clamp(m.h * 0.068f, 20.0f * uiScale, 28.0f * uiScale);
 
         // Modal container & top tactical accent strip
         pushSolidRect(m.x, m.y, m.w, m.h, {0.04f, 0.06f, 0.09f, 0.95f});
@@ -1016,8 +1532,25 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             pushText(badgeX + (badgeW - valW) * 0.5f, textY, rowTxtScale, valCol, rowValues[i]);
         }
 
+        // Return to Lobby button (during active combat) or Resume/Apply button (in Lobby/MapSelect)
+        {
+            const HudRect& lb = L.settingsLobbyBtn;
+            const bool inMatch = (stats.screen == AppScreen::Playing);
+            pushSolidRect(lb.x, lb.y, lb.w, lb.h,
+                          inMatch ? glm::vec4(0.28f, 0.14f, 0.06f, 0.92f)
+                                  : glm::vec4(0.09f, 0.24f, 0.30f, 0.92f));
+            pushRectOutline(lb.x, lb.y, lb.w, lb.h, 1.3f * uiScale,
+                            inMatch ? glm::vec4(0.98f, 0.62f, 0.22f, 0.90f)
+                                    : glm::vec4(0.32f, 0.84f, 0.96f, 0.86f));
+            const char* lbTxt = inMatch ? "RETURN TO LOBBY" : "APPLY & CLOSE";
+            const f32 lbs = textScale * 0.82f;
+            pushText(lb.x + (lb.w - measureTextWidth(lbTxt, lbs)) * 0.5f,
+                     lb.y + (lb.h - 7.0f * lbs) * 0.5f, lbs,
+                     inMatch ? glm::vec4(1.0f, 0.90f, 0.72f, 1.0f) : glm::vec4(0.92f, 0.98f, 1.0f, 1.0f), lbTxt);
+        }
+
         // Subtle footer instruction bar
-        const f32 footScale = textScale * 0.72f;
+        const f32 footScale = textScale * 0.70f;
         const char* footTxt = stats.isAndroid
             ? "TAP ANY ROW TO TOGGLE | CHANGES APPLY LIVE"
             : "CLICK ANY ROW TO TOGGLE | F2 OR ESC TO CLOSE";

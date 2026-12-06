@@ -3,6 +3,7 @@
 #include "engine/core/Types.hpp"
 #include "engine/core/InputState.hpp"
 #include "engine/core/LinearArena.hpp"
+#include "engine/assets/MapLoader.hpp"
 #include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/renderer/QualityProfile.hpp"
@@ -10,6 +11,13 @@
 #include <vector>
 
 namespace g68 {
+
+enum class AppScreen : u8 {
+    Loading = 0,
+    Lobby = 1,
+    MapSelect = 2,
+    Playing = 3,
+};
 
 struct HudVertex {
     glm::vec2 posPx;
@@ -48,9 +56,29 @@ struct HudLayout {
     HudRect settingsModal{};
     HudRect settingsCloseBtn{};
     HudRect settingsRows[kSettingsRowCount]{};
+    HudRect settingsLobbyBtn{};
+
+    // Frontend Lobby & Select Map hitboxes (shared between render & touch/mouse hit-test)
+    HudRect lobbyWeaponBtn{};
+    HudRect lobbySelectMapBtn{};
+    HudRect lobbyStartBtn{};
+    HudRect mapCards[kGameMapCount]{};
+    HudRect mapBackBtn{};
+    HudRect mapStartBtn{};
 };
 
 struct TelemetrySnapshot {
+    AppScreen screen = AppScreen::Playing;
+    f32 loadProgress = 1.0f;
+    const char* loadStageText = "READY";
+    bool loadReady = true;
+    GameMapId selectedMapId = GameMapId::ArborValeBr;
+    GameMapId loadedMapId = GameMapId::ArborValeBr;
+    const char* primaryWeaponName = "M4A1";
+    const char* secondaryWeaponName = "MP5-9MM";
+    i32 frontendFlashBtn = -1;
+    f32 frontendFlashTimer = 0.0f;
+
     f32 fps = 0.0f;
     f32 frameTimeMs = 0.0f;
     u32 drawCalls = 0;

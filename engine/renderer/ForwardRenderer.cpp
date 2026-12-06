@@ -99,39 +99,30 @@ bool ForwardRenderer::initDevice(const PlatformServices& platform, bool preferDi
     return m_ctx.init(platform, preferDiscreteGpu);
 }
 
-bool ForwardRenderer::initScene(const PlatformServices& platform,
-                                bool preferFifo,
-                                const LoadedSceneData& sceneData,
-                                const MapManifest& manifest,
-                                const TelemetryHud& hud) {
+void ForwardRenderer::destroyGpuTexture(GpuTexture& t) {
+    if (m_ctx.device() == VK_NULL_HANDLE) {
+        return;
+    }
+    if (t.view != VK_NULL_HANDLE) {
+        vkDestroyImageView(m_ctx.device(), t.view, nullptr);
+        t.view = VK_NULL_HANDLE;
+    }
+    if (t.image != VK_NULL_HANDLE) {
+        vmaDestroyImage(m_ctx.allocator(), t.image, t.alloc);
+        t.image = VK_NULL_HANDLE;
+    }
+    t.alloc = VK_NULL_HANDLE;
+}
+
+bool ForwardRenderer::initCore(const PlatformServices& platform, bool preferFifo, const TelemetryHud& hud) {
     m_platform = &platform;
     m_preferFifo = preferFifo;
-    m_submeshes = sceneData.submeshes;
-    m_worldInstances = sceneData.instances;
-    m_hlodProxies = sceneData.hlodProxies;
-    for (u32 s = 0; s < LoadedSceneData::kMaxWeaponSlots; ++s) {
-        m_weaponSlotParts[s] = sceneData.weaponSlots[s].parts;
-    }
-    m_loadedMapName = sceneData.loadedMapName;
-    m_shellSubmeshIndex = sceneData.shellSubmeshIndex;
-    m_shellMaterialIndex = sceneData.shellMaterialIndex;
-    m_hasShellMesh = sceneData.hasShellMesh;
+    m_sceneReady = false;
+    m_envCubemapLoaded = false;
 
-    // Sort world instances once at startup by (materialIndex, submeshIndex) to maximize GPU instancing merges
-    std::sort(m_worldInstances.begin(), m_worldInstances.end(),
-              [](const SceneInstance& a, const SceneInstance& b) {
-                  if (a.materialIndex != b.materialIndex) {
-                      return a.materialIndex < b.materialIndex;
-                  }
-                  return a.submeshIndex < b.submeshIndex;
-              });
-
-    // Build pre-allocated static 8m x 8m spatial grid & HLOD clusters once at map load time
-    m_culler.build(m_worldInstances, m_hlodProxies, manifest.hlodClusters);
-
-    m_visibleWorldIndices.init(std::max<size_t>(kMaxVisibleInstances, m_worldInstances.size()));
-    m_visibleProxyIndices.init(std::max<size_t>(64, m_hlodProxies.size()));
-    m_visibleShadowIndices.init(std::max<size_t>(kMaxVisibleInstances, m_worldInstances.size()));
+    m_visibleWorldIndices.init(8192);
+    m_visibleProxyIndices.init(512);
+    m_visibleShadowIndices.init(8192);
     m_drawBatches.init(kMaxVisibleInstances);
     m_viewmodelBatches.init(kMaxVisibleInstances);
     m_shadowBatches.init(kMaxVisibleInstances);
@@ -183,8 +174,7 @@ bool ForwardRenderer::initScene(const PlatformServices& platform,
                      static_cast<u32>(m_swapchain.preTransform()), m_swapchain.isSrgb() ? 1 : 0,
                      (m_offscreenFormat == VK_FORMAT_R16G16B16A16_SFLOAT) ? 1 : 0);
 
-    const u32 matCount = std::max<u32>(1u, static_cast<u32>(sceneData.materials.size()));
-    if (!createDescriptorLayoutsAndPool(matCount)) {
+    if (!createDescriptorLayoutsAndPool()) {
         return false;
     }
     if (!m_frames.init(m_ctx, m_globalSetLayout, m_descPool)) {
@@ -193,10 +183,7 @@ bool ForwardRenderer::initScene(const PlatformServices& platform,
     if (!createSamplers()) {
         return false;
     }
-    if (!uploadStaticGeometry(sceneData)) {
-        return false;
-    }
-    if (!uploadTexturesAndMaterials(sceneData, hud)) {
+    if (!uploadCoreAssets(hud)) {
         return false;
     }
     if (!createRenderPasses()) {
@@ -212,6 +199,95 @@ bool ForwardRenderer::initScene(const PlatformServices& platform,
         return false;
     }
     updateGlobalDescriptorSets();
+    return true;
+}
+
+void ForwardRenderer::unloadWorldScene() {
+    if (m_ctx.device() == VK_NULL_HANDLE) {
+        return;
+    }
+    vkDeviceWaitIdle(m_ctx.device());
+    m_sceneReady = false;
+
+    for (auto& m : m_materials) {
+        if (m.uboBuffer != VK_NULL_HANDLE) {
+            vmaDestroyBuffer(m_ctx.allocator(), m.uboBuffer, m.uboAlloc);
+        }
+    }
+    m_materials.clear();
+    m_materialDescs.clear();
+
+    if (m_materialDescPool != VK_NULL_HANDLE) {
+        vkResetDescriptorPool(m_ctx.device(), m_materialDescPool, 0);
+    }
+
+    for (auto& t : m_textures) {
+        destroyGpuTexture(t);
+    }
+    m_textures.clear();
+
+    if (m_indexBuffer != VK_NULL_HANDLE) {
+        vmaDestroyBuffer(m_ctx.allocator(), m_indexBuffer, m_indexAlloc);
+        m_indexBuffer = VK_NULL_HANDLE;
+        m_indexAlloc = VK_NULL_HANDLE;
+    }
+    if (m_vertexBuffer != VK_NULL_HANDLE) {
+        vmaDestroyBuffer(m_ctx.allocator(), m_vertexBuffer, m_vertexAlloc);
+        m_vertexBuffer = VK_NULL_HANDLE;
+        m_vertexAlloc = VK_NULL_HANDLE;
+    }
+
+    m_submeshes.clear();
+    m_worldInstances.clear();
+    m_hlodProxies.clear();
+    for (auto& slotParts : m_weaponSlotParts) {
+        slotParts.clear();
+    }
+    m_hasShellMesh = false;
+}
+
+bool ForwardRenderer::uploadWorldScene(const LoadedSceneData& sceneData, const MapManifest& manifest) {
+    unloadWorldScene();
+
+    m_submeshes = sceneData.submeshes;
+    m_worldInstances = sceneData.instances;
+    m_hlodProxies = sceneData.hlodProxies;
+    for (u32 s = 0; s < LoadedSceneData::kMaxWeaponSlots; ++s) {
+        m_weaponSlotParts[s] = sceneData.weaponSlots[s].parts;
+    }
+    m_loadedMapName = sceneData.loadedMapName;
+    m_shellSubmeshIndex = sceneData.shellSubmeshIndex;
+    m_shellMaterialIndex = sceneData.shellMaterialIndex;
+    m_hasShellMesh = sceneData.hasShellMesh;
+
+    // Sort world instances once at map load by (materialIndex, submeshIndex) to maximize GPU instancing merges
+    std::sort(m_worldInstances.begin(), m_worldInstances.end(),
+              [](const SceneInstance& a, const SceneInstance& b) {
+                  if (a.materialIndex != b.materialIndex) {
+                      return a.materialIndex < b.materialIndex;
+                  }
+                  return a.submeshIndex < b.submeshIndex;
+              });
+
+    // Build pre-allocated static spatial grid & HLOD clusters once per map load
+    m_culler.build(m_worldInstances, m_hlodProxies, manifest.hlodClusters);
+
+    if (m_worldInstances.size() > m_visibleWorldIndices.capacity()) {
+        m_visibleWorldIndices.init(m_worldInstances.size());
+        m_visibleShadowIndices.init(m_worldInstances.size());
+    }
+    if (m_hlodProxies.size() > m_visibleProxyIndices.capacity()) {
+        m_visibleProxyIndices.init(m_hlodProxies.size());
+    }
+
+    if (!uploadStaticGeometry(sceneData)) {
+        return false;
+    }
+    if (!uploadSceneTexturesAndMaterials(sceneData)) {
+        return false;
+    }
+    updateGlobalDescriptorSets();
+    m_sceneReady = true;
     return true;
 }
 
@@ -271,38 +347,12 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
     destroyRP(m_bloomRenderPass);
     destroyRP(m_resolveRenderPass);
 
-    for (auto& m : m_materials) {
-        if (m.uboBuffer != VK_NULL_HANDLE) {
-            vmaDestroyBuffer(m_ctx.allocator(), m.uboBuffer, m.uboAlloc);
-        }
-    }
-    m_materials.clear();
-
-    auto destroyTex = [&](GpuTexture& t) {
-        if (t.view != VK_NULL_HANDLE) {
-            vkDestroyImageView(m_ctx.device(), t.view, nullptr);
-            t.view = VK_NULL_HANDLE;
-        }
-        if (t.image != VK_NULL_HANDLE) {
-            vmaDestroyImage(m_ctx.allocator(), t.image, t.alloc);
-            t.image = VK_NULL_HANDLE;
-        }
-    };
-    destroyTex(m_envCubemap);
-    destroyTex(m_fontTexture);
-    for (auto& t : m_textures) {
-        destroyTex(t);
-    }
-    m_textures.clear();
-
-    if (m_indexBuffer != VK_NULL_HANDLE) {
-        vmaDestroyBuffer(m_ctx.allocator(), m_indexBuffer, m_indexAlloc);
-        m_indexBuffer = VK_NULL_HANDLE;
-    }
-    if (m_vertexBuffer != VK_NULL_HANDLE) {
-        vmaDestroyBuffer(m_ctx.allocator(), m_vertexBuffer, m_vertexAlloc);
-        m_vertexBuffer = VK_NULL_HANDLE;
-    }
+    unloadWorldScene();
+    destroyGpuTexture(m_envCubemap);
+    destroyGpuTexture(m_fontTexture);
+    destroyGpuTexture(m_fallbackBlack);
+    destroyGpuTexture(m_fallbackFlatNormal);
+    destroyGpuTexture(m_fallbackWhite);
 
     auto destroySamp = [&](VkSampler& s) {
         if (s != VK_NULL_HANDLE) {
@@ -318,6 +368,10 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
 
     m_frames.destroy(m_ctx);
 
+    if (m_materialDescPool != VK_NULL_HANDLE) {
+        vkDestroyDescriptorPool(m_ctx.device(), m_materialDescPool, nullptr);
+        m_materialDescPool = VK_NULL_HANDLE;
+    }
     if (m_descPool != VK_NULL_HANDLE) {
         vkDestroyDescriptorPool(m_ctx.device(), m_descPool, nullptr);
         m_descPool = VK_NULL_HANDLE;
@@ -338,9 +392,9 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
 }
 
 void ForwardRenderer::updateMaterialDescriptors() {
-    const VkImageView whiteView = m_textures.size() > 0 ? m_textures[0].view : VK_NULL_HANDLE;
-    const VkImageView flatNormView = m_textures.size() > 1 ? m_textures[1].view : whiteView;
-    const VkImageView blackView = m_textures.size() > 2 ? m_textures[2].view : whiteView;
+    const VkImageView whiteView = (m_fallbackWhite.view != VK_NULL_HANDLE) ? m_fallbackWhite.view : m_fontTexture.view;
+    const VkImageView flatNormView = (m_fallbackFlatNormal.view != VK_NULL_HANDLE) ? m_fallbackFlatNormal.view : whiteView;
+    const VkImageView blackView = (m_fallbackBlack.view != VK_NULL_HANDLE) ? m_fallbackBlack.view : whiteView;
 
     for (size_t i = 0; i < m_materials.size() && i < m_materialDescs.size(); ++i) {
         const MaterialDesc& md = m_materialDescs[i];
@@ -418,7 +472,7 @@ void ForwardRenderer::onWindowResized(Extent2D /*newExtent*/) {
     m_framebufferResized = true;
 }
 
-bool ForwardRenderer::createDescriptorLayoutsAndPool(u32 materialCount) {
+bool ForwardRenderer::createDescriptorLayoutsAndPool() {
     // Set 0: FrameUBO (0), InstanceSSBO (1), shadowMap (2), prefiltered envCubemap (3)
     VkDescriptorSetLayoutBinding globalBindings[4]{};
     globalBindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
@@ -468,15 +522,27 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool(u32 materialCount) {
     }
 
     VkDescriptorPoolSize poolSizes[] = {
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight + materialCount + 8},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight + 8},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight + 4},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2 + materialCount * 6 + 32},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2 + 32},
     };
     VkDescriptorPoolCreateInfo pInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pInfo.maxSets = kFramesInFlight + materialCount + 16;
+    pInfo.maxSets = kFramesInFlight + 16;
     pInfo.poolSizeCount = 3;
     pInfo.pPoolSizes = poolSizes;
     if (vkCreateDescriptorPool(m_ctx.device(), &pInfo, nullptr, &m_descPool) != VK_SUCCESS) {
+        return false;
+    }
+
+    VkDescriptorPoolSize matPoolSizes[] = {
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kMaxSceneMaterials},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kMaxSceneMaterials * 6u},
+    };
+    VkDescriptorPoolCreateInfo mpInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    mpInfo.maxSets = kMaxSceneMaterials;
+    mpInfo.poolSizeCount = 2;
+    mpInfo.pPoolSizes = matPoolSizes;
+    if (vkCreateDescriptorPool(m_ctx.device(), &mpInfo, nullptr, &m_materialDescPool) != VK_SUCCESS) {
         return false;
     }
 
@@ -662,7 +728,7 @@ bool ForwardRenderer::uploadStaticGeometry(const LoadedSceneData& sceneData) {
            createGpuBuffer(ibSize, sceneData.indices.data(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, m_indexBuffer, m_indexAlloc);
 }
 
-bool ForwardRenderer::uploadTexturesAndMaterials(const LoadedSceneData& sceneData, const TelemetryHud& hud) {
+bool ForwardRenderer::uploadCoreAssets(const TelemetryHud& hud) {
     ImageData fontImg;
     fontImg.width = TelemetryHud::kAtlasWidth;
     fontImg.height = TelemetryHud::kAtlasHeight;
@@ -670,15 +736,170 @@ bool ForwardRenderer::uploadTexturesAndMaterials(const LoadedSceneData& sceneDat
     fontImg.pixels = hud.buildFontAtlasPixels();
     fontImg.mips = {{fontImg.width, fontImg.height, 0, static_cast<u32>(fontImg.pixels.size())}};
 
-    // Load real Radiance .hdr sky & prefilter into 6-face x 5-mip RGBA16F cubemap
-    // (mip 0 = crisp panoramic skybox, mips 1..4 = GGX specular & irradiance IBL aligned to ~22-deg sun)
-    const CubemapData envCube = m_platform
-        ? TextureLoader::loadPrefilteredEnvCubemapFromHdr(*m_platform, "env/sky.hdr", 256, 0.678f)
-        : TextureLoader::makePrefilteredEnvCubemap(64);
-    const size_t envCubeBytes = envCube.bytes.size();
+    auto makeSolid1x1 = [](u8 r, u8 g, u8 b, u8 a, TextureFormat fmt) -> ImageData {
+        ImageData img{};
+        img.width = 1;
+        img.height = 1;
+        img.format = fmt;
+        img.pixels = {r, g, b, a};
+        img.mips = {{1, 1, 0, 4}};
+        return img;
+    };
+    const ImageData whiteImg = makeSolid1x1(255, 255, 255, 255, TextureFormat::R8G8B8A8_UNORM);
+    const ImageData normImg = makeSolid1x1(128, 128, 255, 255, TextureFormat::R8G8B8A8_UNORM);
+    const ImageData blackImg = makeSolid1x1(0, 0, 0, 255, TextureFormat::R8G8B8A8_UNORM);
+    // Tiny procedural 16x16x6 cubemap initially so boot is instantaneous for the Loading screen
+    const CubemapData quickCube = TextureLoader::makePrefilteredEnvCubemap(16);
+
+    const size_t maxBytes = std::max({fontImg.pixels.size(), quickCube.bytes.size(), size_t(64)});
+    VkBuffer stagingBuf = VK_NULL_HANDLE;
+    VmaAllocation stagingAlloc = VK_NULL_HANDLE;
+    VkBufferCreateInfo sbInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    sbInfo.size = maxBytes;
+    sbInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+    VmaAllocationCreateInfo saInfo{};
+    saInfo.usage = VMA_MEMORY_USAGE_AUTO;
+    saInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    VmaAllocationInfo sRes{};
+    if (vmaCreateBuffer(m_ctx.allocator(), &sbInfo, &saInfo, &stagingBuf, &stagingAlloc, &sRes) != VK_SUCCESS) {
+        return false;
+    }
+
+    auto uploadImg = [&](const ImageData& imgData, GpuTexture& outTex) -> bool {
+        const VkFormat vkFmt = toVkFormat(imgData.format);
+        const u32 mipLevels = std::max<u32>(1u, static_cast<u32>(imgData.mips.size()));
+        VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        imgInfo.imageType = VK_IMAGE_TYPE_2D;
+        imgInfo.format = vkFmt;
+        imgInfo.extent = {imgData.width, imgData.height, 1};
+        imgInfo.mipLevels = mipLevels;
+        imgInfo.arrayLayers = 1;
+        imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        VmaAllocationCreateInfo allocInfo{};
+        allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        if (vmaCreateImage(m_ctx.allocator(), &imgInfo, &allocInfo, &outTex.image, &outTex.alloc, nullptr) != VK_SUCCESS) {
+            return false;
+        }
+        std::memcpy(sRes.pMappedData, imgData.pixels.data(), imgData.pixels.size());
+        VkBufferImageCopy reg{0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {imgData.width, imgData.height, 1}};
+
+        VkCommandBuffer cmd = m_frames.slot(0).cmd;
+        vkResetCommandPool(m_ctx.device(), m_frames.slot(0).cmdPool, 0);
+        VkCommandBufferBeginInfo bInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cmd, &bInfo);
+        transitionImageLayout(cmd, outTex.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels, 1);
+        vkCmdCopyBufferToImage(cmd, stagingBuf, outTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+        transitionImageLayout(cmd, outTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels, 1);
+        vkEndCommandBuffer(cmd);
+
+        VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        sub.commandBufferCount = 1;
+        sub.pCommandBuffers = &cmd;
+        vkQueueSubmit(m_ctx.graphicsQueue(), 1, &sub, VK_NULL_HANDLE);
+        vkQueueWaitIdle(m_ctx.graphicsQueue());
+
+        VkImageViewCreateInfo ivInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        ivInfo.image = outTex.image;
+        ivInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        ivInfo.format = vkFmt;
+        ivInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
+        return vkCreateImageView(m_ctx.device(), &ivInfo, nullptr, &outTex.view) == VK_SUCCESS;
+    };
+
+    auto uploadQuickCube = [&](const CubemapData& cube, GpuTexture& outTex) -> bool {
+        const u32 mipLevels = std::max<u32>(1u, static_cast<u32>(cube.mips.size()));
+        const VkFormat cubeFmt = VK_FORMAT_R16G16B16A16_SFLOAT;
+        VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+        imgInfo.flags = VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
+        imgInfo.imageType = VK_IMAGE_TYPE_2D;
+        imgInfo.format = cubeFmt;
+        imgInfo.extent = {cube.baseSize, cube.baseSize, 1};
+        imgInfo.mipLevels = mipLevels;
+        imgInfo.arrayLayers = 6;
+        imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+        VmaAllocationCreateInfo allocInfo{};
+        allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        if (vmaCreateImage(m_ctx.allocator(), &imgInfo, &allocInfo, &outTex.image, &outTex.alloc, nullptr) != VK_SUCCESS) {
+            return false;
+        }
+        std::memcpy(sRes.pMappedData, cube.bytes.data(), cube.bytes.size());
+        std::vector<VkBufferImageCopy> regions;
+        regions.reserve(static_cast<size_t>(mipLevels) * 6u);
+        for (u32 m = 0; m < mipLevels; ++m) {
+            for (u32 face = 0; face < 6; ++face) {
+                VkBufferImageCopy r{};
+                r.bufferOffset = static_cast<VkDeviceSize>(cube.mips[m].byteOffset) +
+                                 static_cast<VkDeviceSize>(face) * cube.mips[m].faceByteSize;
+                r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, face, 1};
+                r.imageExtent = {cube.mips[m].size, cube.mips[m].size, 1};
+                regions.push_back(r);
+            }
+        }
+        VkCommandBuffer cmd = m_frames.slot(0).cmd;
+        vkResetCommandPool(m_ctx.device(), m_frames.slot(0).cmdPool, 0);
+        VkCommandBufferBeginInfo bInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cmd, &bInfo);
+        transitionImageLayout(cmd, outTex.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels, 6);
+        vkCmdCopyBufferToImage(cmd, stagingBuf, outTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                               static_cast<u32>(regions.size()), regions.data());
+        transitionImageLayout(cmd, outTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels, 6);
+        vkEndCommandBuffer(cmd);
+        VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        sub.commandBufferCount = 1;
+        sub.pCommandBuffers = &cmd;
+        vkQueueSubmit(m_ctx.graphicsQueue(), 1, &sub, VK_NULL_HANDLE);
+        vkQueueWaitIdle(m_ctx.graphicsQueue());
+
+        VkImageViewCreateInfo ivInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        ivInfo.image = outTex.image;
+        ivInfo.viewType = VK_IMAGE_VIEW_TYPE_CUBE;
+        ivInfo.format = cubeFmt;
+        ivInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 6};
+        return vkCreateImageView(m_ctx.device(), &ivInfo, nullptr, &outTex.view) == VK_SUCCESS;
+    };
+
+    const bool ok = uploadImg(fontImg, m_fontTexture) &&
+                    uploadImg(whiteImg, m_fallbackWhite) &&
+                    uploadImg(normImg, m_fallbackFlatNormal) &&
+                    uploadImg(blackImg, m_fallbackBlack) &&
+                    uploadQuickCube(quickCube, m_envCubemap);
+    vmaDestroyBuffer(m_ctx.allocator(), stagingBuf, stagingAlloc);
+    if (!ok) {
+        return false;
+    }
+
+    VkDescriptorImageInfo fontImgInfo{m_linearClampSampler, m_fontTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkWriteDescriptorSet fontWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_hudFontSet, 0, 0, 1,
+                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &fontImgInfo, nullptr, nullptr};
+    vkUpdateDescriptorSets(m_ctx.device(), 1, &fontWrite, 0, nullptr);
+    return true;
+}
+
+bool ForwardRenderer::uploadSceneTexturesAndMaterials(const LoadedSceneData& sceneData) {
+    // Load real Radiance .hdr sky & prefilter once into 6-face x 5-mip RGBA16F cubemap
+    CubemapData envCube{};
+    const bool needHdrUpload = !m_envCubemapLoaded;
+    if (needHdrUpload) {
+        envCube = m_platform
+            ? TextureLoader::loadPrefilteredEnvCubemapFromHdr(*m_platform, "env/sky.hdr", 256, 0.678f)
+            : TextureLoader::makePrefilteredEnvCubemap(64);
+    }
 
     // Pre-allocate one reusable staging buffer sized to the largest texture upload
-    size_t maxBytes = std::max(fontImg.pixels.size(), envCubeBytes);
+    size_t maxBytes = needHdrUpload ? envCube.bytes.size() : size_t(64);
     for (const ImageData& img : sceneData.textures) {
         maxBytes = std::max(maxBytes, img.pixels.size());
     }
@@ -828,21 +1049,24 @@ bool ForwardRenderer::uploadTexturesAndMaterials(const LoadedSceneData& sceneDat
             break;
         }
     }
-    if (ok && !uploadImage(fontImg, m_fontTexture)) {
-        ok = false;
-    }
-    if (ok && !uploadCubemap(envCube, m_envCubemap)) {
-        ok = false;
+    if (ok && needHdrUpload) {
+        destroyGpuTexture(m_envCubemap);
+        if (uploadCubemap(envCube, m_envCubemap)) {
+            m_envCubemapLoaded = true;
+        } else {
+            ok = false;
+        }
     }
     vmaDestroyBuffer(m_ctx.allocator(), stagingBuf, stagingAlloc);
     if (!ok) {
         return false;
     }
 
-    m_materialDescs = sceneData.materials;
-    m_materials.resize(sceneData.materials.size());
-    for (size_t i = 0; i < sceneData.materials.size(); ++i) {
-        const MaterialDesc& md = sceneData.materials[i];
+    const size_t matUploadCount = std::min<size_t>(sceneData.materials.size(), kMaxSceneMaterials);
+    m_materialDescs.assign(sceneData.materials.begin(), sceneData.materials.begin() + static_cast<std::ptrdiff_t>(matUploadCount));
+    m_materials.resize(matUploadCount);
+    for (size_t i = 0; i < matUploadCount; ++i) {
+        const MaterialDesc& md = m_materialDescs[i];
         GpuMaterial& gm = m_materials[i];
 
         VkBufferCreateInfo bInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -864,7 +1088,7 @@ bool ForwardRenderer::uploadTexturesAndMaterials(const LoadedSceneData& sceneDat
         std::memcpy(res.pMappedData, &mu, sizeof(mu));
 
         VkDescriptorSetAllocateInfo dsInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        dsInfo.descriptorPool = m_descPool;
+        dsInfo.descriptorPool = m_materialDescPool;
         dsInfo.descriptorSetCount = 1;
         dsInfo.pSetLayouts = &m_materialSetLayout;
         if (vkAllocateDescriptorSets(m_ctx.device(), &dsInfo, &gm.set) != VK_SUCCESS) {
@@ -878,12 +1102,6 @@ bool ForwardRenderer::uploadTexturesAndMaterials(const LoadedSceneData& sceneDat
     }
 
     updateMaterialDescriptors();
-
-    VkDescriptorImageInfo fontImgInfo{m_linearClampSampler, m_fontTexture.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-    VkWriteDescriptorSet fontWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_hudFontSet, 0, 0, 1,
-                                   VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &fontImgInfo, nullptr, nullptr};
-    vkUpdateDescriptorSets(m_ctx.device(), 1, &fontWrite, 0, nullptr);
-
     return true;
 }
 
@@ -1274,8 +1492,8 @@ bool ForwardRenderer::createSizeDependentTargets() {
     }
 
     // Update post-processing & resolve descriptor sets (safe 1x1 white/black fallbacks when disabled)
-    const VkImageView whiteView = m_textures.size() > 0 ? m_textures[0].view : m_offscreenColor.view;
-    const VkImageView blackView = m_textures.size() > 2 ? m_textures[2].view : whiteView;
+    const VkImageView whiteView = (m_fallbackWhite.view != VK_NULL_HANDLE) ? m_fallbackWhite.view : m_offscreenColor.view;
+    const VkImageView blackView = (m_fallbackBlack.view != VK_NULL_HANDLE) ? m_fallbackBlack.view : whiteView;
 
     VkDescriptorImageInfo resolveImgs[3] = {
         {m_linearClampSampler, m_offscreenColor.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
@@ -1979,16 +2197,27 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     const VkExtent2D logi = m_swapchain.logicalExtent();
 
     const f32 aspect = static_cast<f32>(logi.width) / std::max(1.0f, static_cast<f32>(logi.height));
-    glm::mat4 proj = glm::perspective(glm::radians(fps.currentFovDegrees()), aspect, 0.10f, 560.0f);
+    const f32 activeFovDeg = combat.useCameraOverride ? combat.overrideFovDeg : fps.currentFovDegrees();
+    glm::mat4 proj = glm::perspective(glm::radians(activeFovDeg), aspect, 0.10f, 560.0f);
     proj[1][1] *= -1.0f;
-    const glm::mat4 view = fps.viewMatrix();
+
+    glm::vec3 eyePos = fps.eyePosition();
+    glm::vec3 camForward = fps.forwardDir();
+    glm::mat4 view = fps.viewMatrix();
+    if (combat.useCameraOverride) {
+        eyePos = combat.overrideCamPos;
+        const glm::vec3 d = combat.overrideCamTarget - combat.overrideCamPos;
+        camForward = (glm::dot(d, d) > 1e-6f) ? glm::normalize(d) : glm::vec3(0.0f, -0.25f, -1.0f);
+        view = glm::lookAt(eyePos, combat.overrideCamTarget, glm::vec3(0.0f, 1.0f, 0.0f));
+    }
+
     const glm::mat4 viewProj = proj * view;
     const glm::mat4 vmViewProj = viewmodel.weaponViewProjMatrix(fps, aspect);
     const glm::mat4 invViewProj = glm::inverse(viewProj);
 
     // Warm Mediterranean golden-afternoon (~28 deg elevation) texel-snapped directional sun
     const glm::vec3 sunDir = glm::normalize(glm::vec3(0.68f, 0.47f, 0.56f));
-    const glm::vec3 rawFocus = fps.eyePosition() + fps.forwardDir() * 20.0f;
+    const glm::vec3 rawFocus = eyePos + camForward * 20.0f;
     constexpr f32 kShadowHalfExtent = 44.0f;
     const f32 shadowTexelWorld = (kShadowHalfExtent * 2.0f) / static_cast<f32>(std::max(1u, m_quality.shadowMapResolution));
 
@@ -2003,157 +2232,183 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     lightProj[1][1] *= -1.0f;
     const glm::mat4 lightViewProj = lightProj * lightView;
 
-    const std::array<glm::vec4, 6> frustum = extractFrustumPlanes(viewProj);
-    const std::array<glm::vec4, 6> shadowFrustum = extractFrustumPlanes(lightViewProj);
-
     m_drawBatches.clear();
     m_viewmodelBatches.clear();
     m_shadowBatches.clear();
 
-    GPUInstanceData* gpuInstances = static_cast<GPUInstanceData*>(frame.instanceSsboMapped);
     u32 gpuInstCount = 0;
     u32 culledCount = 0;
     u32 hlodSwapped = 0;
+    u32 tracerVertCount = 0;
+    u32 particleVertCount = 0;
+    const bool drawWorld3D = m_sceneReady && (combat.screen != AppScreen::Loading);
 
-    // 1. Static 8m x 8m Spatial Grid camera frustum culling + >65m HLOD cluster proxy swap (zero alloc)
-    m_culler.cullCamera(frustum, fps.eyePosition(), SpatialCuller::kDefaultHlodDistanceMeters,
-                        m_visibleWorldIndices, m_visibleProxyIndices, culledCount, hlodSwapped);
+    if (drawWorld3D) {
+        const std::array<glm::vec4, 6> frustum = extractFrustumPlanes(viewProj);
+        const std::array<glm::vec4, 6> shadowFrustum = extractFrustumPlanes(lightViewProj);
 
-    if (m_visibleWorldIndices.size() > 1) {
-        std::sort(m_visibleWorldIndices.data(),
-                  m_visibleWorldIndices.data() + m_visibleWorldIndices.size());
-    }
+        GPUInstanceData* gpuInstances = static_cast<GPUInstanceData*>(frame.instanceSsboMapped);
 
-    auto appendMainBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx, bool useLm) noexcept {
-        if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
-            return;
+        // 1. Static 8m x 8m Spatial Grid camera frustum culling + >65m HLOD cluster proxy swap (zero alloc)
+        m_culler.cullCamera(frustum, eyePos, SpatialCuller::kDefaultHlodDistanceMeters,
+                            m_visibleWorldIndices, m_visibleProxyIndices, culledCount, hlodSwapped);
+
+        if (m_visibleWorldIndices.size() > 1) {
+            std::sort(m_visibleWorldIndices.data(),
+                      m_visibleWorldIndices.data() + m_visibleWorldIndices.size());
         }
-        const u32 slotIdx = gpuInstCount++;
-        std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
-        gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
-        gpuInstances[slotIdx].materialAndFlags[1] = useLm ? 1u : 0u;
-        gpuInstances[slotIdx].materialAndFlags[2] = 0;
-        gpuInstances[slotIdx].materialAndFlags[3] = 0;
 
-        const MeshSubmesh& sub = m_submeshes[subIdx];
-        if (!m_drawBatches.empty() &&
-            m_drawBatches[m_drawBatches.size() - 1].firstIndex == sub.firstIndex &&
-            m_drawBatches[m_drawBatches.size() - 1].vertexOffset == sub.vertexOffset &&
-            m_drawBatches[m_drawBatches.size() - 1].materialIndex == matIdx &&
-            m_drawBatches[m_drawBatches.size() - 1].firstInstance + m_drawBatches[m_drawBatches.size() - 1].instanceCount == slotIdx) {
-            m_drawBatches[m_drawBatches.size() - 1].instanceCount += 1;
-        } else {
-            m_drawBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, slotIdx, 1});
-        }
-    };
-
-    auto appendShadowBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx) noexcept {
-        if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
-            return;
-        }
-        const u32 slotIdx = gpuInstCount++;
-        std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
-        gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
-        gpuInstances[slotIdx].materialAndFlags[1] = 0;
-        gpuInstances[slotIdx].materialAndFlags[2] = 0;
-        gpuInstances[slotIdx].materialAndFlags[3] = 0;
-
-        const MeshSubmesh& sub = m_submeshes[subIdx];
-        if (!m_shadowBatches.empty() &&
-            m_shadowBatches[m_shadowBatches.size() - 1].firstIndex == sub.firstIndex &&
-            m_shadowBatches[m_shadowBatches.size() - 1].vertexOffset == sub.vertexOffset &&
-            m_shadowBatches[m_shadowBatches.size() - 1].firstInstance + m_shadowBatches[m_shadowBatches.size() - 1].instanceCount == slotIdx) {
-            m_shadowBatches[m_shadowBatches.size() - 1].instanceCount += 1;
-        } else {
-            m_shadowBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, slotIdx, 1});
-        }
-    };
-
-    for (size_t k = 0; k < m_visibleWorldIndices.size(); ++k) {
-        const SceneInstance& inst = m_worldInstances[m_visibleWorldIndices[k]];
-        appendMainBatch(inst.model, inst.submeshIndex, inst.materialIndex, inst.useLightmap);
-    }
-
-    // Swapped >65m HLOD building proxy draws
-    for (size_t k = 0; k < m_visibleProxyIndices.size(); ++k) {
-        const u32 pIdx = m_visibleProxyIndices[k];
-        if (pIdx < m_hlodProxies.size()) {
-            const SceneInstance& proxy = m_hlodProxies[pIdx];
-            appendMainBatch(proxy.model, proxy.submeshIndex, proxy.materialIndex, proxy.useLightmap);
-        }
-    }
-
-    // 2. Dynamic hierarchical AI tactical operators (frustum-culled per part, zero alloc)
-    const u32 botPartCount = bots.renderPartCount();
-    const BotRenderPart* botParts = bots.renderParts();
-    for (u32 p = 0; p < botPartCount; ++p) {
-        const BotRenderPart& bp = botParts[p];
-        if (aabbInFrustum(bp.worldBounds, frustum)) {
-            appendMainBatch(bp.model, bp.submeshIndex, bp.materialIndex, false);
-        }
-    }
-
-    // 3. Spatial-grid directional shadow caster batches + bot shadows
-    m_culler.cullShadow(shadowFrustum, m_visibleShadowIndices);
-    if (m_visibleShadowIndices.size() > 1) {
-        std::sort(m_visibleShadowIndices.data(),
-                  m_visibleShadowIndices.data() + m_visibleShadowIndices.size());
-    }
-    for (size_t k = 0; k < m_visibleShadowIndices.size(); ++k) {
-        const SceneInstance& inst = m_worldInstances[m_visibleShadowIndices[k]];
-        appendShadowBatch(inst.model, inst.submeshIndex, inst.materialIndex);
-    }
-    for (u32 p = 0; p < botPartCount; ++p) {
-        const BotRenderPart& bp = botParts[p];
-        if (aabbInFrustum(bp.worldBounds, shadowFrustum)) {
-            appendShadowBatch(bp.model, bp.submeshIndex, bp.materialIndex);
-        }
-    }
-
-    // 4. Instanced 3D ejecting brass shell casings
-    if (m_hasShellMesh && physics.shellCount() > 0 && gpuInstCount < kMaxVisibleInstances) {
-        const u32 shCnt = physics.shellCount();
-        const EjectedShell* shells = physics.shells();
-        const MeshSubmesh& sub = m_submeshes[m_shellSubmeshIndex];
-        const u32 batchStart = gpuInstCount;
-        u32 spawned = 0;
-        for (u32 i = 0; i < shCnt && gpuInstCount < kMaxVisibleInstances; ++i) {
-            const EjectedShell& sh = shells[i];
-            glm::mat4 sm = glm::translate(glm::mat4(1.0f), sh.pos);
-            sm = glm::rotate(sm, sh.rotEuler.y, {0.0f, 1.0f, 0.0f});
-            sm = glm::rotate(sm, sh.rotEuler.x, {1.0f, 0.0f, 0.0f});
-            sm = glm::rotate(sm, sh.rotEuler.z, {0.0f, 0.0f, 1.0f});
+        auto appendMainBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx, bool useLm) noexcept {
+            if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
+                return;
+            }
             const u32 slotIdx = gpuInstCount++;
-            std::memcpy(gpuInstances[slotIdx].model, &sm[0][0], sizeof(f32) * 16);
-            gpuInstances[slotIdx].materialAndFlags[0] = m_shellMaterialIndex;
+            std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
+            gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
+            gpuInstances[slotIdx].materialAndFlags[1] = useLm ? 1u : 0u;
+            gpuInstances[slotIdx].materialAndFlags[2] = 0;
+            gpuInstances[slotIdx].materialAndFlags[3] = 0;
+
+            const MeshSubmesh& sub = m_submeshes[subIdx];
+            if (!m_drawBatches.empty() &&
+                m_drawBatches[m_drawBatches.size() - 1].firstIndex == sub.firstIndex &&
+                m_drawBatches[m_drawBatches.size() - 1].vertexOffset == sub.vertexOffset &&
+                m_drawBatches[m_drawBatches.size() - 1].materialIndex == matIdx &&
+                m_drawBatches[m_drawBatches.size() - 1].firstInstance + m_drawBatches[m_drawBatches.size() - 1].instanceCount == slotIdx) {
+                m_drawBatches[m_drawBatches.size() - 1].instanceCount += 1;
+            } else {
+                m_drawBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, slotIdx, 1});
+            }
+        };
+
+        auto appendShadowBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx) noexcept {
+            if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
+                return;
+            }
+            const u32 slotIdx = gpuInstCount++;
+            std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
+            gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
             gpuInstances[slotIdx].materialAndFlags[1] = 0;
             gpuInstances[slotIdx].materialAndFlags[2] = 0;
             gpuInstances[slotIdx].materialAndFlags[3] = 0;
-            ++spawned;
-        }
-        if (spawned > 0) {
-            m_drawBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, m_shellMaterialIndex, batchStart, spawned});
-        }
-    }
 
-    // 5. Dedicated 1P weapon viewmodel batches for active weapon slot (M4A1 / MP5-9MM)
-    const u32 activeSlot = std::min(viewmodel.activeSlot(), LoadedSceneData::kMaxWeaponSlots - 1u);
-    const auto& activeParts = m_weaponSlotParts[activeSlot];
-    if (!activeParts.empty()) {
-        const glm::mat4 weaponRoot = viewmodel.weaponRootMatrix(fps);
-        for (const SceneInstance& part : activeParts) {
-            if (gpuInstCount >= kMaxVisibleInstances) {
-                break;
+            const MeshSubmesh& sub = m_submeshes[subIdx];
+            if (!m_shadowBatches.empty() &&
+                m_shadowBatches[m_shadowBatches.size() - 1].firstIndex == sub.firstIndex &&
+                m_shadowBatches[m_shadowBatches.size() - 1].vertexOffset == sub.vertexOffset &&
+                m_shadowBatches[m_shadowBatches.size() - 1].firstInstance + m_shadowBatches[m_shadowBatches.size() - 1].instanceCount == slotIdx) {
+                m_shadowBatches[m_shadowBatches.size() - 1].instanceCount += 1;
+            } else {
+                m_shadowBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, slotIdx, 1});
             }
-            const MeshSubmesh& sub = m_submeshes[part.submeshIndex];
-            const glm::mat4 model = weaponRoot * viewmodel.partLocalTransform(part.partRole) * part.model;
-            const u32 slotIdx = gpuInstCount++;
-            std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
-            gpuInstances[slotIdx].materialAndFlags[0] = part.materialIndex;
-            gpuInstances[slotIdx].materialAndFlags[1] = 0;
-            gpuInstances[slotIdx].materialAndFlags[2] = 1; // isViewmodel
-            gpuInstances[slotIdx].materialAndFlags[3] = 0;
-            m_viewmodelBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, part.materialIndex, slotIdx, 1});
+        };
+
+        for (size_t k = 0; k < m_visibleWorldIndices.size(); ++k) {
+            const SceneInstance& inst = m_worldInstances[m_visibleWorldIndices[k]];
+            appendMainBatch(inst.model, inst.submeshIndex, inst.materialIndex, inst.useLightmap);
+        }
+
+        // Swapped >65m HLOD building proxy draws
+        for (size_t k = 0; k < m_visibleProxyIndices.size(); ++k) {
+            const u32 pIdx = m_visibleProxyIndices[k];
+            if (pIdx < m_hlodProxies.size()) {
+                const SceneInstance& proxy = m_hlodProxies[pIdx];
+                appendMainBatch(proxy.model, proxy.submeshIndex, proxy.materialIndex, proxy.useLightmap);
+            }
+        }
+
+        // 2. Dynamic hierarchical AI tactical operators (frustum-culled per part, zero alloc)
+        const u32 botPartCount = bots.renderPartCount();
+        const BotRenderPart* botParts = bots.renderParts();
+        for (u32 p = 0; p < botPartCount; ++p) {
+            const BotRenderPart& bp = botParts[p];
+            if (aabbInFrustum(bp.worldBounds, frustum)) {
+                appendMainBatch(bp.model, bp.submeshIndex, bp.materialIndex, false);
+            }
+        }
+
+        // 3. Spatial-grid directional shadow caster batches + bot shadows
+        m_culler.cullShadow(shadowFrustum, m_visibleShadowIndices);
+        if (m_visibleShadowIndices.size() > 1) {
+            std::sort(m_visibleShadowIndices.data(),
+                      m_visibleShadowIndices.data() + m_visibleShadowIndices.size());
+        }
+        for (size_t k = 0; k < m_visibleShadowIndices.size(); ++k) {
+            const SceneInstance& inst = m_worldInstances[m_visibleShadowIndices[k]];
+            appendShadowBatch(inst.model, inst.submeshIndex, inst.materialIndex);
+        }
+        for (u32 p = 0; p < botPartCount; ++p) {
+            const BotRenderPart& bp = botParts[p];
+            if (aabbInFrustum(bp.worldBounds, shadowFrustum)) {
+                appendShadowBatch(bp.model, bp.submeshIndex, bp.materialIndex);
+            }
+        }
+
+        // 4. Instanced 3D ejecting brass shell casings (combat only)
+        if (combat.screen == AppScreen::Playing && m_hasShellMesh && physics.shellCount() > 0 && gpuInstCount < kMaxVisibleInstances) {
+            const u32 shCnt = physics.shellCount();
+            const EjectedShell* shells = physics.shells();
+            const MeshSubmesh& sub = m_submeshes[m_shellSubmeshIndex];
+            const u32 batchStart = gpuInstCount;
+            u32 spawned = 0;
+            for (u32 i = 0; i < shCnt && gpuInstCount < kMaxVisibleInstances; ++i) {
+                const EjectedShell& sh = shells[i];
+                glm::mat4 sm = glm::translate(glm::mat4(1.0f), sh.pos);
+                sm = glm::rotate(sm, sh.rotEuler.y, {0.0f, 1.0f, 0.0f});
+                sm = glm::rotate(sm, sh.rotEuler.x, {1.0f, 0.0f, 0.0f});
+                sm = glm::rotate(sm, sh.rotEuler.z, {0.0f, 0.0f, 1.0f});
+                const u32 slotIdx = gpuInstCount++;
+                std::memcpy(gpuInstances[slotIdx].model, &sm[0][0], sizeof(f32) * 16);
+                gpuInstances[slotIdx].materialAndFlags[0] = m_shellMaterialIndex;
+                gpuInstances[slotIdx].materialAndFlags[1] = 0;
+                gpuInstances[slotIdx].materialAndFlags[2] = 0;
+                gpuInstances[slotIdx].materialAndFlags[3] = 0;
+                ++spawned;
+            }
+            if (spawned > 0) {
+                m_drawBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, m_shellMaterialIndex, batchStart, spawned});
+            }
+        }
+
+        // 5. Dedicated 1P weapon viewmodel batches for active weapon slot (Playing state only)
+        if (combat.screen == AppScreen::Playing) {
+            const u32 activeSlot = std::min(viewmodel.activeSlot(), LoadedSceneData::kMaxWeaponSlots - 1u);
+            const auto& activeParts = m_weaponSlotParts[activeSlot];
+            if (!activeParts.empty()) {
+                const glm::mat4 weaponRoot = viewmodel.weaponRootMatrix(fps);
+                for (const SceneInstance& part : activeParts) {
+                    if (gpuInstCount >= kMaxVisibleInstances) {
+                        break;
+                    }
+                    const MeshSubmesh& sub = m_submeshes[part.submeshIndex];
+                    const glm::mat4 model = weaponRoot * viewmodel.partLocalTransform(part.partRole) * part.model;
+                    const u32 slotIdx = gpuInstCount++;
+                    std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
+                    gpuInstances[slotIdx].materialAndFlags[0] = part.materialIndex;
+                    gpuInstances[slotIdx].materialAndFlags[1] = 0;
+                    gpuInstances[slotIdx].materialAndFlags[2] = 1; // isViewmodel
+                    gpuInstances[slotIdx].materialAndFlags[3] = 0;
+                    m_viewmodelBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, part.materialIndex, slotIdx, 1});
+                }
+            }
+        }
+
+        // Copy zero-allocation tracer/spark/flash vertices + append 3D Safe Zone Energy Wall & Loot Beacons
+        if (combat.screen == AppScreen::Playing) {
+            constexpr u32 kMaxTracerCap = static_cast<u32>(PhysicsWorld::kMaxTracerVertices);
+            tracerVertCount = std::min(physics.effectVertexCount(), kMaxTracerCap);
+            TracerVertex* tracerDst = static_cast<TracerVertex*>(frame.tracerVertexMapped);
+            if (tracerVertCount > 0) {
+                std::memcpy(tracerDst, physics.effectVertices(), tracerVertCount * sizeof(TracerVertex));
+            }
+            if (tracerVertCount < kMaxTracerCap) {
+                tracerVertCount += br.append3DOverlayVertices(tracerDst + tracerVertCount, kMaxTracerCap - tracerVertCount, timeSec);
+            }
+
+            particleVertCount = std::min(physics.particleVertexCount(), static_cast<u32>(PhysicsWorld::kMaxParticleVertices));
+            if (particleVertCount > 0) {
+                std::memcpy(frame.particleVertexMapped, physics.particleVertices(), particleVertCount * sizeof(ParticleVertex));
+            }
         }
     }
 
@@ -2165,18 +2420,15 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     std::memcpy(ubo.preTransform, &pbrPreRot[0][0], sizeof(f32) * 16);
     std::memcpy(ubo.lightViewProj, &lightViewProj[0][0], sizeof(f32) * 16);
 
-    const glm::vec3 eye = fps.eyePosition();
-    ubo.cameraPos[0] = eye.x; ubo.cameraPos[1] = eye.y; ubo.cameraPos[2] = eye.z; ubo.cameraPos[3] = timeSec;
+    ubo.cameraPos[0] = eyePos.x; ubo.cameraPos[1] = eyePos.y; ubo.cameraPos[2] = eyePos.z; ubo.cameraPos[3] = timeSec;
     ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 3.95f;
 
-    // Warm Mediterranean golden sunlight catching whitewashed stucco, terracotta roofs, and cypress hills
-    const f32 flash = viewmodel.muzzleFlashIntensity();
+    const f32 flash = (combat.screen == AppScreen::Playing) ? viewmodel.muzzleFlashIntensity() : 0.0f;
     ubo.sunColor[0] = 1.00f;
     ubo.sunColor[1] = 0.90f;
     ubo.sunColor[2] = 0.74f;
     ubo.sunColor[3] = 0.58f;
 
-    // Azure Mediterranean sky hemisphere / warm limestone-sand bounce / crisp golden coastal horizon haze
     ubo.shCoeffs[0][0] = 0.30f; ubo.shCoeffs[0][1] = 0.50f; ubo.shCoeffs[0][2] = 0.78f; ubo.shCoeffs[0][3] = 1.0f;
     ubo.shCoeffs[1][0] = 0.30f; ubo.shCoeffs[1][1] = 0.26f; ubo.shCoeffs[1][2] = 0.19f; ubo.shCoeffs[1][3] = 1.0f;
     ubo.shCoeffs[2][0] = 0.54f; ubo.shCoeffs[2][1] = 0.56f; ubo.shCoeffs[2][2] = 0.58f; ubo.shCoeffs[2][3] = 1.0f;
@@ -2198,25 +2450,20 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     ubo.muzzleLightColorInt[3] = flash * 12.0f;
     std::memcpy(frame.frameUboMapped, &ubo, sizeof(ubo));
 
-    // Copy zero-allocation tracer/spark/flash vertices + append 3D Safe Zone Energy Wall & Loot Beacons
-    constexpr u32 kMaxTracerCap = static_cast<u32>(PhysicsWorld::kMaxTracerVertices);
-    u32 tracerVertCount = std::min(physics.effectVertexCount(), kMaxTracerCap);
-    TracerVertex* tracerDst = static_cast<TracerVertex*>(frame.tracerVertexMapped);
-    if (tracerVertCount > 0) {
-        std::memcpy(tracerDst, physics.effectVertices(), tracerVertCount * sizeof(TracerVertex));
-    }
-    if (tracerVertCount < kMaxTracerCap) {
-        tracerVertCount += br.append3DOverlayVertices(tracerDst + tracerVertCount, kMaxTracerCap - tracerVertCount, timeSec);
-    }
-
-    const u32 particleVertCount = std::min(physics.particleVertexCount(), static_cast<u32>(PhysicsWorld::kMaxParticleVertices));
-    if (particleVertCount > 0) {
-        std::memcpy(frame.particleVertexMapped, physics.particleVertices(), particleVertCount * sizeof(ParticleVertex));
-    }
-
     const HitConfirmEvent& hc = bots.hitConfirm();
 
     TelemetrySnapshot snap;
+    snap.screen = combat.screen;
+    snap.loadProgress = combat.loadProgress;
+    snap.loadStageText = combat.loadStageText;
+    snap.loadReady = combat.loadReady;
+    snap.selectedMapId = combat.selectedMapId;
+    snap.loadedMapId = combat.loadedMapId;
+    snap.primaryWeaponName = combat.primaryWeaponName;
+    snap.secondaryWeaponName = combat.secondaryWeaponName;
+    snap.frontendFlashBtn = combat.frontendFlashBtn;
+    snap.frontendFlashTimer = combat.frontendFlashTimer;
+
     snap.fps = fpsValue;
     snap.frameTimeMs = frameTimeMs;
     snap.drawCalls = m_lastDrawCalls;
@@ -2283,8 +2530,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
 
     u32 drawCallsThisFrame = 0;
 
-    // Pass 1: Directional Shadow Map
-    {
+    // Pass 1: Directional Shadow Map (skipped on Loading Screen)
+    if (drawWorld3D) {
         VkClearValue clearDepth{};
         clearDepth.depthStencil = {1.0f, 0};
         VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -2337,10 +2584,12 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         }
     };
 
-    // Pass 2: Offscreen Scaled Linear-HDR 3D Scene (Transient depth when SSAO OFF; stored depth when SSAO ON)
+    // Pass 2: Offscreen Scaled Linear-HDR 3D Scene (clears cleanly when !drawWorld3D for Loading screen)
     {
         VkClearValue clears[2]{};
-        clears[0].color = {{0.16f, 0.22f, 0.30f, 1.0f}};
+        clears[0].color = drawWorld3D
+            ? VkClearColorValue{{0.16f, 0.22f, 0.30f, 1.0f}}
+            : VkClearColorValue{{0.02f, 0.04f, 0.07f, 1.0f}};
         clears[1].depthStencil = {1.0f, 0};
 
         VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -2352,54 +2601,56 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
 
         vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
 
-        VkViewport worldVp{0.0f, 0.0f, static_cast<f32>(m_offscreenExtent.width), static_cast<f32>(m_offscreenExtent.height), 0.10f, 1.0f};
-        VkRect2D sc{{0, 0}, m_offscreenExtent};
-        vkCmdSetViewport(cmd, 0, 1, &worldVp);
-        vkCmdSetScissor(cmd, 0, 1, &sc);
+        if (drawWorld3D) {
+            VkViewport worldVp{0.0f, 0.0f, static_cast<f32>(m_offscreenExtent.width), static_cast<f32>(m_offscreenExtent.height), 0.10f, 1.0f};
+            VkRect2D sc{{0, 0}, m_offscreenExtent};
+            vkCmdSetViewport(cmd, 0, 1, &worldVp);
+            vkCmdSetScissor(cmd, 0, 1, &sc);
 
-        // 1. Static world geometry + scanned props + bots + ejecting brass shells in [0.10, 1.0] depth range
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pbrOffscreenPipeline);
-        recordBatches(cmd, m_drawBatches);
-
-        // 2. Real HDRI Panoramic Skybox (early-Z rejects occluded pixels at depth=1.0)
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyOffscreenPipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
-        vkCmdDraw(cmd, 3, 1, 0, 0);
-        ++drawCallsThisFrame;
-
-        // 3. Bullet-hole decals & warm-backlit gunsmoke wisps in [0.10, 1.0] depth range
-        if (particleVertCount > 0) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleOffscreenPipeline);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
-            const VkDeviceSize vbOffset = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &frame.particleVertexBuffer, &vbOffset);
-            vkCmdDraw(cmd, particleVertCount, 1, 0, 0);
-            ++drawCallsThisFrame;
-        }
-
-        // 4. Bullet tracers, sparks & crossed-quad muzzle flash in [0.10, 1.0] depth range
-        if (tracerVertCount > 0) {
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerOffscreenPipeline);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
-            const VkDeviceSize vbOffset = 0;
-            vkCmdBindVertexBuffers(cmd, 0, 1, &frame.tracerVertexBuffer, &vbOffset);
-            vkCmdDraw(cmd, tracerVertCount, 1, 0, 0);
-            ++drawCallsThisFrame;
-        }
-
-        // 5. Dedicated 1P weapon viewmodel + holographic optic + gloved hands in [0.0, 0.08] depth range
-        if (!m_viewmodelBatches.empty()) {
-            VkViewport vmVp{0.0f, 0.0f, static_cast<f32>(m_offscreenExtent.width), static_cast<f32>(m_offscreenExtent.height), 0.0f, 0.08f};
-            vkCmdSetViewport(cmd, 0, 1, &vmVp);
+            // 1. Static world geometry + scanned props + bots + ejecting brass shells in [0.10, 1.0] depth range
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pbrOffscreenPipeline);
-            recordBatches(cmd, m_viewmodelBatches);
+            recordBatches(cmd, m_drawBatches);
+
+            // 2. Real HDRI Panoramic Skybox (early-Z rejects occluded pixels at depth=1.0)
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_skyOffscreenPipeline);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            ++drawCallsThisFrame;
+
+            // 3. Bullet-hole decals & warm-backlit gunsmoke wisps in [0.10, 1.0] depth range
+            if (particleVertCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleOffscreenPipeline);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
+                const VkDeviceSize vbOffset = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &frame.particleVertexBuffer, &vbOffset);
+                vkCmdDraw(cmd, particleVertCount, 1, 0, 0);
+                ++drawCallsThisFrame;
+            }
+
+            // 4. Bullet tracers, sparks & crossed-quad muzzle flash in [0.10, 1.0] depth range
+            if (tracerVertCount > 0) {
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerOffscreenPipeline);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
+                const VkDeviceSize vbOffset = 0;
+                vkCmdBindVertexBuffers(cmd, 0, 1, &frame.tracerVertexBuffer, &vbOffset);
+                vkCmdDraw(cmd, tracerVertCount, 1, 0, 0);
+                ++drawCallsThisFrame;
+            }
+
+            // 5. Dedicated 1P weapon viewmodel + holographic optic + gloved hands in [0.0, 0.08] depth range
+            if (!m_viewmodelBatches.empty()) {
+                VkViewport vmVp{0.0f, 0.0f, static_cast<f32>(m_offscreenExtent.width), static_cast<f32>(m_offscreenExtent.height), 0.0f, 0.08f};
+                vkCmdSetViewport(cmd, 0, 1, &vmVp);
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pbrOffscreenPipeline);
+                recordBatches(cmd, m_viewmodelBatches);
+            }
         }
 
         vkCmdEndRenderPass(cmd);
     }
 
     // Pass 2b: Half-Resolution Horizon-Based SSAO (only executed when enabled; Ultra = ON, Balanced/Low = OFF)
-    if (m_quality.ssaoEnabled && m_offscreenDepthStored && m_ssaoFB != VK_NULL_HANDLE) {
+    if (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored && m_ssaoFB != VK_NULL_HANDLE) {
         VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rpBegin.renderPass = m_ssaoRenderPass;
         rpBegin.framebuffer = m_ssaoFB;
@@ -2430,7 +2681,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     }
 
     // Pass 2c: 2-Pass Quarter-Resolution Karis-Weighted Kawase HDR Bloom
-    if (m_quality.bloomEnabled && m_bloomFB_A != VK_NULL_HANDLE && m_bloomFB_B != VK_NULL_HANDLE) {
+    if (drawWorld3D && m_quality.bloomEnabled && m_bloomFB_A != VK_NULL_HANDLE && m_bloomFB_B != VK_NULL_HANDLE) {
         VkViewport bVp{0.0f, 0.0f, static_cast<f32>(m_bloomExtent.width), static_cast<f32>(m_bloomExtent.height), 0.0f, 1.0f};
         VkRect2D bSc{{0, 0}, m_bloomExtent};
 
@@ -2509,15 +2760,15 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             m_swapchain.preRotationMatrix(),
             {
                 m_swapchain.isSrgb() ? 0.0f : 1.0f,
-                viewmodel.shootBlurIntensity(),
-                combat.damageVignetteIntensity,
+                (combat.screen == AppScreen::Playing) ? viewmodel.shootBlurIntensity() : 0.0f,
+                (combat.screen == AppScreen::Playing) ? combat.damageVignetteIntensity : 0.0f,
                 combat.damageVignetteAngleRad
             },
             {
-                m_quality.fxaaEnabled ? 1.0f : 0.0f,
-                m_quality.bloomEnabled ? 0.36f : 0.0f,
-                (m_quality.ssaoEnabled && m_offscreenDepthStored) ? 0.72f : 0.0f,
-                m_quality.colorGradeEnabled ? 1.0f : 0.0f
+                (drawWorld3D && m_quality.fxaaEnabled) ? 1.0f : 0.0f,
+                (drawWorld3D && m_quality.bloomEnabled) ? 0.36f : 0.0f,
+                (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored) ? 0.72f : 0.0f,
+                (drawWorld3D && m_quality.colorGradeEnabled) ? 1.0f : 0.0f
             },
             {
                 1.0f / static_cast<f32>(m_offscreenExtent.width),

@@ -46,6 +46,7 @@ struct BrHudState {
     f32 zoneTimerSec = 30.0f;
     bool zoneShrinking = false;
     bool nextZoneRevealed = true;
+    bool hasStormZone = true;
     bool playerInStorm = false;
 
     f32 playerArmor = 50.0f;
@@ -72,7 +73,7 @@ public:
     // 48 segments * 6 verts (storm wall) + 32 beacons * 12 verts (crossed light beams)
     static constexpr size_t kMaxOverlayVertices = kZoneCylinderSegments * 6 + kMaxLootItems * 12;
 
-    void init(const MapManifest& manifest) noexcept;
+    void init(const MapManifest& manifest, const char* introBannerText = nullptr) noexcept;
     void resetMatch() noexcept;
 
     // Zero-allocation per-frame update: advances Safe Zone phases, storm DPS,
@@ -124,6 +125,10 @@ private:
     void setStatusBanner(const char* text, f32 durationSec) noexcept;
 
     f32 m_worldHalfExtent = 160.0f;
+    bool m_hasStormZone = true;
+    glm::vec2 m_initialZoneCenter{0.0f, 6.0f};
+    f32 m_initialZoneRadius = 168.0f;
+    char m_introBanner[48]{"ARBOR VALE - SECURE GEAR & MOVE TO ZONE"};
     std::array<PoiHudInfo, kMaxPois> m_pois{};
     u32 m_poiCount = 0;
 

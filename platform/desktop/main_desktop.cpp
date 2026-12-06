@@ -23,9 +23,10 @@ struct DesktopInputContext {
     bool prevF2 = false;
     bool prevF3 = false;
     bool prevEsc = false;
+    bool prevEnter = false;
     bool prevSpace = false;
     bool prevLmb = false;
-    bool prevSettingsOpen = false;
+    bool prevUiInteractive = true;
 };
 
 void onFramebufferResize(GLFWwindow* win, int width, int height) {
@@ -40,7 +41,7 @@ void onCursorPos(GLFWwindow* win, double xpos, double ypos) {
     if (!ctx || !ctx->input) {
         return;
     }
-    if (ctx->app && ctx->app->isSettingsOpen()) {
+    if (ctx->app && ctx->app->isUiInteractive()) {
         ctx->lastMouseX = xpos;
         ctx->lastMouseY = ypos;
         ctx->firstMouse = true;
@@ -97,7 +98,7 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
 
     g68::DesktopServices services(window, G68_ASSET_ROOT);
     g68::EngineApp app;
@@ -125,11 +126,21 @@ int main(int argc, char** argv) {
         if (escNow && !ctx.prevEsc) {
             if (app.isSettingsOpen()) {
                 input.toggleSettingsPressed = true;
+            } else if (app.screen() == g68::AppScreen::MapSelect) {
+                input.uiBackPressed = true;
+            } else if (app.screen() == g68::AppScreen::Playing) {
+                input.toggleSettingsPressed = true;
             } else {
                 glfwSetWindowShouldClose(window, GLFW_TRUE);
             }
         }
         ctx.prevEsc = escNow;
+
+        const bool enterNow = glfwGetKey(window, GLFW_KEY_ENTER) == GLFW_PRESS;
+        if (enterNow && !ctx.prevEnter) {
+            input.uiConfirmPressed = true;
+        }
+        ctx.prevEnter = enterNow;
 
         const bool f2Now = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS ||
                            glfwGetKey(window, GLFW_KEY_O) == GLFW_PRESS;
@@ -193,7 +204,7 @@ int main(int argc, char** argv) {
         const bool lmbJustPressed = lmbNow && !ctx.prevLmb;
         ctx.prevLmb = lmbNow;
 
-        if (app.isSettingsOpen()) {
+        if (app.isUiInteractive()) {
             input.adsHeld = false;
             input.fireHeld = false;
             input.fireJustPressed = false;
@@ -232,11 +243,11 @@ int main(int argc, char** argv) {
                 input.reloadPressed = true; // Exercise tactical reload state machine & audio cues
             }
             app.tick(dt, input);
-            const bool settingsNow = app.isSettingsOpen();
-            if (settingsNow != ctx.prevSettingsOpen) {
-                glfwSetInputMode(window, GLFW_CURSOR, settingsNow ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+            const bool uiNow = app.isUiInteractive();
+            if (uiNow != ctx.prevUiInteractive) {
+                glfwSetInputMode(window, GLFW_CURSOR, uiNow ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
                 ctx.firstMouse = true;
-                ctx.prevSettingsOpen = settingsNow;
+                ctx.prevUiInteractive = uiNow;
             }
             ++renderedFrames;
             if (smokeFrames > 0 && renderedFrames >= smokeFrames) {

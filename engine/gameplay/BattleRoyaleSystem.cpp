@@ -47,8 +47,16 @@ void BattleRoyaleSystem::pickNextZoneCenter(f32 fromRadius, f32 toRadius) noexce
     m_nextRadius = toRadius;
 }
 
-void BattleRoyaleSystem::init(const MapManifest& manifest) noexcept {
-    m_worldHalfExtent = std::max(manifest.worldHalfExtent, 40.0f);
+void BattleRoyaleSystem::init(const MapManifest& manifest, const char* introBannerText) noexcept {
+    m_worldHalfExtent = std::max(manifest.worldHalfExtent, 28.0f);
+    m_hasStormZone = manifest.hasStormZone;
+    m_initialZoneCenter = manifest.initialZoneCenter;
+    m_initialZoneRadius = std::max(manifest.initialZoneRadius, 32.0f);
+    copyStr(m_introBanner, sizeof(m_introBanner),
+            (introBannerText && introBannerText[0] != '\0')
+                ? introBannerText
+                : (m_hasStormZone ? "ARBOR VALE - SECURE GEAR & MOVE TO ZONE"
+                                  : "BLACKSITE - ELIMINATE ALL HOSTILES"));
 
     m_poiCount = static_cast<u32>(std::min(manifest.pois.size(), kMaxPois));
     for (u32 i = 0; i < m_poiCount; ++i) {
@@ -82,11 +90,17 @@ void BattleRoyaleSystem::resetMatch() noexcept {
     m_phaseIdx = 0;
     m_shrinking = false;
     m_phaseTimer = kPhases[0].holdSec;
-    m_startCenter = {0.0f, 6.0f};
-    m_startRadius = m_worldHalfExtent + 8.0f;
+    m_startCenter = m_initialZoneCenter;
+    m_startRadius = m_hasStormZone ? m_initialZoneRadius : (m_worldHalfExtent * 4.0f);
     m_currCenter = m_startCenter;
     m_currRadius = m_startRadius;
-    pickNextZoneCenter(m_currRadius, kPhases[0].targetRadius);
+    if (m_hasStormZone) {
+        const f32 target0 = std::min(kPhases[0].targetRadius, m_startRadius * 0.72f);
+        pickNextZoneCenter(m_currRadius, target0);
+    } else {
+        m_nextCenter = m_currCenter;
+        m_nextRadius = m_currRadius;
+    }
 
     m_playerInStorm = false;
     m_stormTickAccum = 0.0f;
@@ -95,7 +109,7 @@ void BattleRoyaleSystem::resetMatch() noexcept {
     m_poiBannerTimer = 0.0f;
     m_contractsCompleted = 0;
     m_victoryAchieved = false;
-    setStatusBanner("ARBOR VALE - SECURE GEAR & MOVE TO ZONE", 4.5f);
+    setStatusBanner(m_introBanner, 4.2f);
 }
 
 BrPickupOutcome BattleRoyaleSystem::update(f32 dt,
@@ -112,8 +126,8 @@ BrPickupOutcome BattleRoyaleSystem::update(f32 dt,
     m_poiBannerTimer = std::max(0.0f, m_poiBannerTimer - dt);
     m_statusBannerTimer = std::max(0.0f, m_statusBannerTimer - dt);
 
-    // 1. Advance multi-phase shrinking Safe Zone
-    if (m_phaseIdx < kPhaseCount) {
+    // 1. Advance multi-phase shrinking Safe Zone (when enabled for BR/Blitz modes)
+    if (m_hasStormZone && m_phaseIdx < kPhaseCount) {
         const ZonePhaseSpec& spec = kPhases[m_phaseIdx];
         m_phaseTimer -= dt;
         if (!m_shrinking) {
@@ -135,7 +149,7 @@ BrPickupOutcome BattleRoyaleSystem::update(f32 dt,
                 if (m_phaseIdx + 1u < kPhaseCount) {
                     ++m_phaseIdx;
                     m_phaseTimer = kPhases[m_phaseIdx].holdSec;
-                    pickNextZoneCenter(m_currRadius, kPhases[m_phaseIdx].targetRadius);
+                    pickNextZoneCenter(m_currRadius, std::min(kPhases[m_phaseIdx].targetRadius, m_currRadius * 0.72f));
                 } else {
                     m_phaseTimer = 0.0f;
                 }
@@ -145,7 +159,7 @@ BrPickupOutcome BattleRoyaleSystem::update(f32 dt,
 
     // 2. Check if player is outside the Safe Zone and apply periodic storm ticks
     const f32 distFromCenter = std::hypot(playerPos.x - m_currCenter.x, playerPos.z - m_currCenter.y);
-    m_playerInStorm = (distFromCenter > m_currRadius);
+    m_playerInStorm = m_hasStormZone && (distFromCenter > m_currRadius);
     if (playerAlive && m_playerInStorm) {
         const f32 dps = kPhases[std::min(m_phaseIdx, kPhaseCount - 1u)].stormDps;
         m_stormTickAccum += dt;
@@ -265,7 +279,7 @@ u32 BattleRoyaleSystem::append3DOverlayVertices(TracerVertex* dst, u32 maxCount,
     };
 
     // 1. 48-segment 3D Translucent Safe Zone Energy Wall (colorblind-safe electric cyan-blue)
-    {
+    if (m_hasStormZone) {
         constexpr f32 kTwoPi = 6.2831853f;
         const f32 pulse = 0.85f + 0.15f * std::sin(timeSec * 3.2f);
         const glm::vec4 wallBottom = m_shrinking
@@ -336,7 +350,8 @@ void BattleRoyaleSystem::fillHudState(glm::vec3 playerPos,
     outHud.zonePhase = m_phaseIdx + 1u;
     outHud.zoneTimerSec = std::max(0.0f, m_phaseTimer);
     outHud.zoneShrinking = m_shrinking;
-    outHud.nextZoneRevealed = true;
+    outHud.nextZoneRevealed = m_hasStormZone;
+    outHud.hasStormZone = m_hasStormZone;
     outHud.playerInStorm = m_playerInStorm;
 
     outHud.playerArmor = playerArmor;

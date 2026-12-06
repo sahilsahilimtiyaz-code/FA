@@ -41,11 +41,23 @@ struct LootSpawnPoint {
     u32 tier = 1;
 };
 
+enum class GameMapId : u8 {
+    ArborValeBr = 0,
+    BlacksiteArena = 1,
+    PortTemperaBlitz = 2,
+};
+
+static constexpr u32 kGameMapCount = 3;
+
 struct MapManifest {
     glm::vec3 playerSpawn{-28.0f, 1.0f, 76.0f};
     f32 playerSpawnYaw = 0.0f;
     f32 worldHalfExtent = 160.0f;
     f32 riverBaseZ = 22.0f;
+    bool hasStormZone = true;
+    glm::vec2 initialZoneCenter{0.0f, 6.0f};
+    f32 initialZoneRadius = 168.0f;
+    u32 recommendedBotCount = 12;
     std::vector<glm::vec3> botSpawns;
     std::vector<CoverNode> coverNodes;
     std::vector<glm::vec3> patrolWaypoints;
@@ -61,6 +73,21 @@ public:
     static f32 sampleArborValeHeight(f32 x, f32 z) noexcept;
     static f32 sampleArborRiverZ(f32 x) noexcept;
 
+    // Metadata for Frontend Lobby & Select Map UI
+    static const char* mapDisplayName(GameMapId id) noexcept;
+    static const char* mapShortTag(GameMapId id) noexcept;
+    static const char* mapModeLabel(GameMapId id) noexcept;
+    static const char* mapSizeLabel(GameMapId id) noexcept;
+    static const char* mapSubtitle(GameMapId id) noexcept;
+
+    // Loads the selected playable map into outScene and outManifest.
+    static bool loadMap(GameMapId mapId,
+                        const PlatformServices& platform,
+                        bool astcSupported,
+                        i32 defaultLightmapTexIdx,
+                        LoadedSceneData& outScene,
+                        MapManifest& outManifest);
+
     // Loads Arbor Vale Mediterranean Battle Royale island (or external map_visual.glb if packaged).
     static bool loadUrbanDistrict(const PlatformServices& platform,
                                   bool astcSupported,
@@ -71,6 +98,8 @@ public:
 private:
     static bool parseManifestJson(const std::string& jsonText, MapManifest& outManifest);
     static void populateDefaultUrbanManifest(MapManifest& outManifest);
+    static void populateBlacksiteManifest(MapManifest& outManifest);
+    static void applyPortTemperaBlitzOverrides(MapManifest& outManifest);
     static void buildArborValeIsland(const PlatformServices& platform,
                                      bool astcSupported,
                                      i32 lightmapTexIdx,

@@ -88,8 +88,8 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             const g68::f32 x = GameActivityPointerAxes_getX(&ptr) * scaleX;
             const g68::f32 y = GameActivityPointerAxes_getY(&ptr) * scaleY;
 
-            // When Graphics Settings modal is open, route all taps to UI hit-testing
-            if (rt.engine->isSettingsOpen()) {
+            // When frontend menus (Loading/Lobby/MapSelect) or Settings modal are open, route taps to UI hit-testing
+            if (rt.engine->isUiInteractive()) {
                 rt.input.uiTapJustPressed = true;
                 rt.input.uiTapX = x;
                 rt.input.uiTapY = y;

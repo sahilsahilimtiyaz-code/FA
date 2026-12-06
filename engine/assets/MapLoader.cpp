@@ -1,4 +1,5 @@
 #include "engine/assets/MapLoader.hpp"
+#include "engine/assets/ProceduralArena.hpp"
 #include "engine/assets/TextureLoader.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -1525,6 +1526,169 @@ void MapLoader::buildArborValeIsland(const PlatformServices& platform,
         platform, "props/ammo_box.glb", astcSupported, lightmapTexIdx, ammoPlacements, outScene);
 
     populateDefaultUrbanManifest(outManifest);
+}
+
+const char* MapLoader::mapDisplayName(GameMapId id) noexcept {
+    switch (id) {
+        case GameMapId::ArborValeBr:      return "ARBOR VALE";
+        case GameMapId::BlacksiteArena:   return "BLACKSITE";
+        case GameMapId::PortTemperaBlitz: return "PORT TEMPERA";
+        default:                          return "ARBOR VALE";
+    }
+}
+
+const char* MapLoader::mapShortTag(GameMapId id) noexcept {
+    switch (id) {
+        case GameMapId::ArborValeBr:      return "BR";
+        case GameMapId::BlacksiteArena:   return "CQB";
+        case GameMapId::PortTemperaBlitz: return "BLZ";
+        default:                          return "BR";
+    }
+}
+
+const char* MapLoader::mapModeLabel(GameMapId id) noexcept {
+    switch (id) {
+        case GameMapId::ArborValeBr:      return "BATTLE ROYALE  |  12 HOSTILES";
+        case GameMapId::BlacksiteArena:   return "3-LANE CQB ARENA  |  8 HOSTILES";
+        case GameMapId::PortTemperaBlitz: return "HARBOR BLITZ  |  10 HOSTILES";
+        default:                          return "BATTLE ROYALE";
+    }
+}
+
+const char* MapLoader::mapSizeLabel(GameMapId id) noexcept {
+    switch (id) {
+        case GameMapId::ArborValeBr:      return "320X320M ISLAND  |  7 POIS";
+        case GameMapId::BlacksiteArena:   return "96X96M COMPOUND  |  TOWERS";
+        case GameMapId::PortTemperaBlitz: return "150X150M HARBOR  |  FAST DROP";
+        default:                          return "320X320M";
+    }
+}
+
+const char* MapLoader::mapSubtitle(GameMapId id) noexcept {
+    switch (id) {
+        case GameMapId::ArborValeBr:      return "COASTAL ISLAND  -  RIVER  -  ZONE";
+        case GameMapId::BlacksiteArena:   return "CONCRETE TOWERS  -  CATWALKS";
+        case GameMapId::PortTemperaBlitz: return "LIGHTHOUSE  -  DOCKS  -  FAST RING";
+        default:                          return "TACTICAL COMBAT";
+    }
+}
+
+void MapLoader::populateBlacksiteManifest(MapManifest& outManifest) {
+    outManifest = MapManifest{};
+    outManifest.worldHalfExtent = 34.0f;
+    outManifest.riverBaseZ = 999.0f;
+    outManifest.hasStormZone = false;
+    outManifest.initialZoneCenter = {0.0f, 0.0f};
+    outManifest.initialZoneRadius = 48.0f;
+    outManifest.recommendedBotCount = 8u;
+    outManifest.playerSpawn = {0.0f, 0.15f, 22.0f};
+    outManifest.playerSpawnYaw = 0.0f;
+
+    outManifest.pois = {
+        {"BLACKSITE COURTYARD", "BLK", {  0.0f, 0.0f,   0.0f}, 24.0f, 3u},
+        {"NORTH CATWALK",       "CAT", {  0.0f, 4.6f, -14.0f}, 12.0f, 3u},
+    };
+
+    outManifest.botSpawns = {
+        {  0.0f, 0.05f, -21.0f},
+        {-21.0f, 0.05f, -18.0f},
+        { 21.0f, 0.05f, -18.0f},
+        {-22.0f, 0.05f,   0.0f},
+        { 22.0f, 0.05f,   0.0f},
+        {-10.0f, 0.05f,  -6.0f},
+        { 10.0f, 0.05f,  -6.0f},
+        {  0.0f, 4.65f, -14.0f},
+        {-21.0f, 0.05f,  18.0f},
+        { 21.0f, 0.05f,  18.0f},
+    };
+
+    outManifest.coverNodes = {
+        { {-3.5f, 0.05f, -3.5f}, { 0.0f, 0.0f,  1.0f}, 1.30f },
+        { { 3.5f, 0.05f, -3.5f}, { 0.0f, 0.0f,  1.0f}, 1.30f },
+        { {-8.5f, 0.05f, -8.0f}, { 0.4f, 0.0f,  0.9f}, 1.30f },
+        { { 8.5f, 0.05f, -8.0f}, {-0.4f, 0.0f,  0.9f}, 1.30f },
+        { {-3.2f, 0.05f,  4.0f}, { 0.0f, 0.0f, -1.0f}, 1.30f },
+        { { 3.2f, 0.05f,  4.0f}, { 0.0f, 0.0f, -1.0f}, 1.30f },
+        { { 0.0f, 0.05f,-19.0f}, { 0.0f, 0.0f,  1.0f}, 1.30f },
+        { {-6.5f, 0.05f,  0.0f}, { 1.0f, 0.0f,  0.0f}, 1.35f },
+        { { 6.5f, 0.05f,  0.0f}, {-1.0f, 0.0f,  0.0f}, 1.35f },
+    };
+
+    outManifest.patrolWaypoints = {
+        {-22.0f, 0.05f, -21.0f},
+        {  0.0f, 0.05f, -21.0f},
+        { 22.0f, 0.05f, -21.0f},
+        {-22.0f, 0.05f,   0.0f},
+        {  0.0f, 0.05f,  10.0f},
+        { 22.0f, 0.05f,   0.0f},
+        {-10.0f, 0.05f,  -4.0f},
+        { 10.0f, 0.05f,  -4.0f},
+        {-21.0f, 0.05f,  18.0f},
+        { 21.0f, 0.05f,  18.0f},
+    };
+
+    outManifest.lootSpawns = {
+        { {  0.0f, 0.35f,   0.0f}, LootType::ArmorPlate, 3u },
+        { {-21.0f, 0.35f,   0.0f}, LootType::AmmoCache,  2u },
+        { { 21.0f, 0.35f,   0.0f}, LootType::MedKit,     2u },
+        { {  0.0f, 4.95f, -14.0f}, LootType::ArmorPlate, 3u },
+        { {  0.0f, 0.35f, -22.0f}, LootType::AmmoCache,  2u },
+    };
+}
+
+void MapLoader::applyPortTemperaBlitzOverrides(MapManifest& outManifest) {
+    auto groundPt = [](f32 x, f32 z, f32 yOff = 0.05f) -> glm::vec3 {
+        return {x, sampleArborValeHeight(x, z) + yOff, z};
+    };
+
+    outManifest.hasStormZone = true;
+    outManifest.initialZoneCenter = {-32.0f, 92.0f};
+    outManifest.initialZoneRadius = 78.0f;
+    outManifest.recommendedBotCount = 10u;
+
+    // Waterfront overlook looking southwest directly into Port Tempera & the Lighthouse
+    const f32 spX = -10.0f;
+    const f32 spZ = 68.0f;
+    outManifest.playerSpawn = {spX, sampleArborValeHeight(spX, spZ) + 0.15f, spZ};
+    outManifest.playerSpawnYaw = 0.58f;
+
+    outManifest.botSpawns = {
+        groundPt(-34.0f,  76.0f),
+        groundPt(-32.0f,  94.0f),
+        groundPt(-20.0f,  98.0f),
+        groundPt(-48.0f,  96.0f),
+        groundPt(-16.0f, 114.0f),
+        groundPt(-46.0f, 112.0f),
+        groundPt(-64.0f,  68.0f),
+        groundPt(  0.0f,  46.0f),
+        groundPt(-60.0f,  46.0f),
+        groundPt( 14.0f,  86.0f),
+    };
+}
+
+bool MapLoader::loadMap(GameMapId mapId,
+                        const PlatformServices& platform,
+                        bool astcSupported,
+                        i32 defaultLightmapTexIdx,
+                        LoadedSceneData& outScene,
+                        MapManifest& outManifest) {
+    if (mapId == GameMapId::BlacksiteArena) {
+        i32 lmIdx = defaultLightmapTexIdx;
+        ProceduralArena::buildEnvironment(true, false, outScene, lmIdx);
+        outScene.loadedMapName = "BLACKSITE_CQB";
+        populateBlacksiteManifest(outManifest);
+        return true;
+    }
+
+    i32 lmIdx = defaultLightmapTexIdx;
+    ProceduralArena::buildEnvironment(false, false, outScene, lmIdx);
+    loadUrbanDistrict(platform, astcSupported, lmIdx, outScene, outManifest);
+
+    if (mapId == GameMapId::PortTemperaBlitz) {
+        applyPortTemperaBlitzOverrides(outManifest);
+        outScene.loadedMapName = "PORT_TEMPERA_BLZ";
+    }
+    return true;
 }
 
 bool MapLoader::loadUrbanDistrict(const PlatformServices& platform,
