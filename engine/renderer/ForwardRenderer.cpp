@@ -587,7 +587,7 @@ bool ForwardRenderer::uploadTexturesAndMaterials(const LoadedSceneData& sceneDat
 
     // Generate startup GGX-prefiltered HDR environment cubemap (6 faces x 5 mips RGBA16F)
     const CubemapData envCube = TextureLoader::makePrefilteredEnvCubemap(64);
-    const size_t envCubeBytes = envCube.halfPixels.size() * sizeof(u16);
+    const size_t envCubeBytes = envCube.bytes.size();
 
     // Pre-allocate one reusable staging buffer sized to the largest texture upload
     size_t maxBytes = std::max(fontImg.pixels.size(), envCubeBytes);
@@ -688,13 +688,13 @@ bool ForwardRenderer::uploadTexturesAndMaterials(const LoadedSceneData& sceneDat
             return false;
         }
 
-        std::memcpy(sRes.pMappedData, cube.halfPixels.data(), cube.halfPixels.size() * sizeof(u16));
+        std::memcpy(sRes.pMappedData, cube.bytes.data(), cube.bytes.size());
 
         std::vector<VkBufferImageCopy> regions;
         regions.reserve(static_cast<size_t>(mipLevels) * 6u);
         for (u32 m = 0; m < mipLevels; ++m) {
             const u32 dim = cube.mips[m].size;
-            const u32 faceBytes = cube.mips[m].faceByteStride;
+            const u32 faceBytes = cube.mips[m].faceByteSize;
             for (u32 face = 0; face < 6; ++face) {
                 VkBufferImageCopy r{};
                 r.bufferOffset = static_cast<VkDeviceSize>(cube.mips[m].byteOffset) +
