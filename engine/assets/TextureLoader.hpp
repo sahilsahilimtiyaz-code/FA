@@ -71,8 +71,16 @@ public:
     // Generates a full box-filtered RGBA8 mipmap chain in-place (sRGB-aware for SRGB images).
     static void generateRgba8Mips(ImageData& image);
 
-    // Procedural GGX-prefiltered HDR environment cubemap (6 faces x 5 mips, RGBA16F) built once at startup.
+    // Procedural GGX-prefiltered HDR environment cubemap (6 faces x 5 mips, RGBA16F) fallback.
     static CubemapData makePrefilteredEnvCubemap(u32 baseSize = 64);
+
+    // Loads a real Radiance .hdr equirectangular sky via stbi_loadf and prefilters it into a
+    // 6-face x 5-mip RGBA16F cubemap (mip 0 = crisp skybox, mips 1..4 = GGX specular + diffuse IBL).
+    // Automatically aligns the HDRI sun azimuth with targetSunAzimuthRad so real sky & sun shadows match.
+    static CubemapData loadPrefilteredEnvCubemapFromHdr(const PlatformServices& platform,
+                                                        const std::string& relativePath,
+                                                        u32 baseSize = 256,
+                                                        f32 targetSunAzimuthRad = 0.678f);
 
     // Procedural PBR & fallback lightmap textures (lightweight, mipmapped).
     static ImageData makeSolidColor(u8 r, u8 g, u8 b, u8 a, bool srgb);

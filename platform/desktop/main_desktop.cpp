@@ -20,9 +20,12 @@ struct DesktopInputContext {
     bool prevE = false;
     bool prev1 = false;
     bool prev2 = false;
+    bool prevF2 = false;
     bool prevF3 = false;
+    bool prevEsc = false;
     bool prevSpace = false;
     bool prevLmb = false;
+    bool prevSettingsOpen = false;
 };
 
 void onFramebufferResize(GLFWwindow* win, int width, int height) {
@@ -35,6 +38,12 @@ void onFramebufferResize(GLFWwindow* win, int width, int height) {
 void onCursorPos(GLFWwindow* win, double xpos, double ypos) {
     auto* ctx = static_cast<DesktopInputContext*>(glfwGetWindowUserPointer(win));
     if (!ctx || !ctx->input) {
+        return;
+    }
+    if (ctx->app && ctx->app->isSettingsOpen()) {
+        ctx->lastMouseX = xpos;
+        ctx->lastMouseY = ypos;
+        ctx->firstMouse = true;
         return;
     }
     if (ctx->firstMouse) {
@@ -112,9 +121,23 @@ int main(int argc, char** argv) {
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
-        if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS) {
-            glfwSetWindowShouldClose(window, GLFW_TRUE);
+        const bool escNow = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
+        if (escNow && !ctx.prevEsc) {
+            if (app.isSettingsOpen()) {
+                input.toggleSettingsPressed = true;
+            } else {
+                glfwSetWindowShouldClose(window, GLFW_TRUE);
+            }
         }
+        ctx.prevEsc = escNow;
+
+        const bool f2Now = glfwGetKey(window, GLFW_KEY_F2) == GLFW_PRESS ||
+                           glfwGetKey(window, GLFW_KEY_O) == GLFW_PRESS;
+        input.settingsBtnHeld = f2Now;
+        if (f2Now && !ctx.prevF2) {
+            input.toggleSettingsPressed = true;
+        }
+        ctx.prevF2 = f2Now;
 
         const bool w = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS;
         const bool s = glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS;
@@ -166,11 +189,31 @@ int main(int argc, char** argv) {
         }
         ctx.prevF3 = f3Now;
 
-        input.adsHeld = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
         const bool lmbNow = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-        input.fireHeld = lmbNow;
-        input.fireJustPressed = lmbNow && !ctx.prevLmb;
+        const bool lmbJustPressed = lmbNow && !ctx.prevLmb;
         ctx.prevLmb = lmbNow;
+
+        if (app.isSettingsOpen()) {
+            input.adsHeld = false;
+            input.fireHeld = false;
+            input.fireJustPressed = false;
+            if (lmbJustPressed) {
+                double mx = 0.0, my = 0.0;
+                int winW = 1, winH = 1;
+                glfwGetCursorPos(window, &mx, &my);
+                glfwGetWindowSize(window, &winW, &winH);
+                const auto logExt = app.logicalExtent();
+                const g68::f32 sx = (winW > 0) ? (static_cast<g68::f32>(logExt.width) / static_cast<g68::f32>(winW)) : 1.0f;
+                const g68::f32 sy = (winH > 0) ? (static_cast<g68::f32>(logExt.height) / static_cast<g68::f32>(winH)) : 1.0f;
+                input.uiTapJustPressed = true;
+                input.uiTapX = static_cast<g68::f32>(mx) * sx;
+                input.uiTapY = static_cast<g68::f32>(my) * sy;
+            }
+        } else {
+            input.adsHeld = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+            input.fireHeld = lmbNow;
+            input.fireJustPressed = lmbJustPressed;
+        }
 
         const auto now = std::chrono::steady_clock::now();
         const g68::f32 dt = std::chrono::duration<g68::f32>(now - prevTime).count();
@@ -189,6 +232,12 @@ int main(int argc, char** argv) {
                 input.reloadPressed = true; // Exercise tactical reload state machine & audio cues
             }
             app.tick(dt, input);
+            const bool settingsNow = app.isSettingsOpen();
+            if (settingsNow != ctx.prevSettingsOpen) {
+                glfwSetInputMode(window, GLFW_CURSOR, settingsNow ? GLFW_CURSOR_NORMAL : GLFW_CURSOR_DISABLED);
+                ctx.firstMouse = true;
+                ctx.prevSettingsOpen = settingsNow;
+            }
             ++renderedFrames;
             if (smokeFrames > 0 && renderedFrames >= smokeFrames) {
                 glfwSetWindowShouldClose(window, GLFW_TRUE);

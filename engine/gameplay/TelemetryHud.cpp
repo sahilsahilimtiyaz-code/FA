@@ -249,6 +249,37 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
     const f32 swapH = 66.0f * L.uiScale;
     L.swapBtn   = {L.reloadBtn.x - swapW - btnGap, L.reloadBtn.y + (btnSize - swapH) * 0.5f, swapW, swapH};
 
+    // Centered interactive Graphics Settings modal (fits phones & desktop cleanly)
+    const f32 modalW = std::min(L.screenWidth - 40.0f * L.uiScale, 520.0f * L.uiScale);
+    const f32 modalH = std::min(L.screenHeight - 44.0f * L.uiScale, 468.0f * L.uiScale);
+    L.settingsModal = {(L.screenWidth - modalW) * 0.5f, (L.screenHeight - modalH) * 0.5f, modalW, modalH};
+
+    const f32 headerH = std::clamp(modalH * 0.115f, 34.0f * L.uiScale, 48.0f * L.uiScale);
+    const f32 footerH = std::clamp(modalH * 0.075f, 22.0f * L.uiScale, 32.0f * L.uiScale);
+    const f32 closeW = 86.0f * L.uiScale;
+    const f32 closeH = std::max(22.0f * L.uiScale, headerH - 12.0f * L.uiScale);
+    L.settingsCloseBtn = {
+        L.settingsModal.x + L.settingsModal.w - closeW - 10.0f * L.uiScale,
+        L.settingsModal.y + (headerH - closeH) * 0.5f,
+        closeW,
+        closeH
+    };
+
+    const f32 rowPadX = 14.0f * L.uiScale;
+    const f32 rowsTop = L.settingsModal.y + headerH + 6.0f * L.uiScale;
+    const f32 rowsAvailH = std::max(80.0f, L.settingsModal.h - headerH - footerH - 12.0f * L.uiScale);
+    const f32 rowGap = 5.0f * L.uiScale;
+    const f32 rowH = std::max(16.0f, (rowsAvailH - rowGap * static_cast<f32>(HudLayout::kSettingsRowCount - 1u)) /
+                                     static_cast<f32>(HudLayout::kSettingsRowCount));
+    for (u32 i = 0; i < HudLayout::kSettingsRowCount; ++i) {
+        L.settingsRows[i] = {
+            L.settingsModal.x + rowPadX,
+            rowsTop + static_cast<f32>(i) * (rowH + rowGap),
+            L.settingsModal.w - rowPadX * 2.0f,
+            rowH
+        };
+    }
+
     return L;
 }
 
@@ -323,7 +354,32 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushText(tx, box.y + 9.0f * uiScale + rowStep * 4.0f, tScale * 0.86f, {0.72f, 0.84f, 0.96f, 1.0f}, lineBuf);
 
         pushText(tx, box.y + 9.0f * uiScale + rowStep * 5.0f, tScale * 0.80f, {0.62f, 0.68f, 0.76f, 1.0f},
-                 stats.isAndroid ? "TAP FPS TO HIDE | SWAP/RELOAD/ADS/FIRE" : "1/2=SWAP | R=RELOAD | F3=STATS | Q=QUALITY");
+                 stats.isAndroid ? "TAP FPS TO HIDE | SETTINGS FOR GRAPHICS" : "1/2=SWAP | R=RELOAD | F2=SETTINGS | F3=STATS");
+    }
+
+    // -------------------------------------------------------------------------
+    // 1B. Top-Right SETTINGS Button (visible on both Android and Desktop)
+    // -------------------------------------------------------------------------
+    {
+        const HudRect& sb = L.qualityBtn;
+        const bool active = stats.settingsOpen || input.settingsBtnHeld || input.qualityHeld;
+        const f32 hl = active ? 1.0f : std::clamp(stats.qualityFlash, 0.0f, 1.0f);
+        const glm::vec4 bg = glm::mix(
+            glm::vec4(0.04f, 0.06f, 0.09f, 0.72f),
+            glm::vec4(0.14f, 0.36f, 0.46f, 0.90f),
+            hl);
+        const glm::vec4 border = glm::mix(
+            glm::vec4(0.35f, 0.82f, 0.96f, 0.78f),
+            glm::vec4(1.0f, 1.0f, 1.0f, 0.98f),
+            hl * 0.65f);
+        pushSolidRect(sb.x, sb.y, sb.w, sb.h, bg);
+        pushRectOutline(sb.x, sb.y, sb.w, sb.h, glm::mix(1.5f, 2.6f, hl) * uiScale, border);
+
+        const char* sLabel = stats.isAndroid ? "SETTINGS" : "[F2] GFX";
+        const f32 ls = textScale * 0.88f;
+        const f32 lw = measureTextWidth(sLabel, ls);
+        pushText(sb.x + (sb.w - lw) * 0.5f, sb.y + (sb.h - 7.0f * ls) * 0.5f, ls,
+                 {0.96f, 0.98f, 1.0f, 0.98f}, sLabel);
     }
 
     // -------------------------------------------------------------------------
@@ -506,7 +562,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const f32 kfScale = textScale * 0.78f;
         const f32 rowH = 22.0f * uiScale;
         const f32 rowGap = 5.0f * uiScale;
-        f32 yCursor = (stats.isAndroid ? (L.qualityBtn.y + L.qualityBtn.h + 10.0f * uiScale) : L.margin);
+        f32 yCursor = L.qualityBtn.y + L.qualityBtn.h + 10.0f * uiScale;
         u32 shown = 0;
 
         for (u32 i = 0; i < stats.killFeedCount && shown < 4u; ++i) {
@@ -575,7 +631,6 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         drawButton(L.slideBtn,   "SLIDE",   {0.96f, 0.75f, 0.22f}, input.crouchOrSlide,  0.0f);
         drawButton(L.reloadBtn,  "RELOAD",  {0.34f, 0.92f, 0.52f}, input.reloadHeld,     stats.reloadFlash);
         drawButton(L.swapBtn,    "SWAP",    {0.78f, 0.62f, 0.98f}, input.swapWeaponHeld, stats.swapFlash);
-        drawButton(L.qualityBtn, "QUALITY", {0.35f, 0.88f, 0.96f}, input.qualityHeld,    stats.qualityFlash);
 
         // Left virtual joystick indicator
         const f32 stickBaseX = input.leftStickActive ? input.leftStickOriginX : (L.margin + 88.0f * uiScale);
@@ -586,6 +641,137 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const f32 knobY = input.leftStickActive ? input.leftStickCurrY : stickBaseY;
         const f32 knobR = 22.0f * uiScale;
         pushSolidRect(knobX - knobR, knobY - knobR, knobR * 2.0f, knobR * 2.0f, {0.85f, 0.92f, 1.0f, 0.44f});
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. Interactive Live Graphics Settings Modal (drawn last over dark scrim)
+    // -------------------------------------------------------------------------
+    if (stats.settingsOpen) {
+        // Fullscreen dark tactical scrim
+        pushSolidRect(0.0f, 0.0f, W, H, {0.02f, 0.03f, 0.05f, 0.72f});
+
+        const HudRect& m = L.settingsModal;
+        const f32 headerH = std::clamp(m.h * 0.115f, 34.0f * uiScale, 48.0f * uiScale);
+        const f32 footerH = std::clamp(m.h * 0.075f, 22.0f * uiScale, 32.0f * uiScale);
+
+        // Modal container & top tactical accent strip
+        pushSolidRect(m.x, m.y, m.w, m.h, {0.04f, 0.06f, 0.09f, 0.95f});
+        pushSolidRect(m.x, m.y, m.w, headerH, {0.07f, 0.11f, 0.16f, 0.96f});
+        pushSolidRect(m.x, m.y, m.w, 3.0f * uiScale, {0.28f, 0.84f, 0.98f, 0.96f});
+        pushRectOutline(m.x, m.y, m.w, m.h, 1.8f * uiScale, {0.30f, 0.78f, 0.94f, 0.88f});
+
+        // Header title
+        const f32 titleScale = textScale * 0.96f;
+        pushText(m.x + 16.0f * uiScale, m.y + (headerH - 7.0f * titleScale) * 0.5f + 1.0f * uiScale,
+                 titleScale, {0.94f, 0.98f, 1.0f, 1.0f}, "GRAPHICS SETTINGS");
+
+        // Close button
+        const HudRect& cb = L.settingsCloseBtn;
+        pushSolidRect(cb.x, cb.y, cb.w, cb.h, {0.42f, 0.12f, 0.12f, 0.86f});
+        pushRectOutline(cb.x, cb.y, cb.w, cb.h, 1.4f * uiScale, {0.98f, 0.36f, 0.32f, 0.90f});
+        const f32 closeScale = textScale * 0.78f;
+        const char* closeTxt = "X CLOSE";
+        pushText(cb.x + (cb.w - measureTextWidth(closeTxt, closeScale)) * 0.5f,
+                 cb.y + (cb.h - 7.0f * closeScale) * 0.5f, closeScale, {1.0f, 0.92f, 0.92f, 1.0f}, closeTxt);
+
+        // Live values from current GraphicsQualityProfile
+        const GraphicsQualityProfile& gp = stats.qualityProfile;
+        char resBuf[16];
+        char shdBuf[16];
+        char fpsBuf[16];
+        std::snprintf(resBuf, sizeof(resBuf), "%d%%", static_cast<int>(gp.resolutionScale * 100.0f + 0.5f));
+        std::snprintf(shdBuf, sizeof(shdBuf), "%u", gp.shadowMapResolution);
+        std::snprintf(fpsBuf, sizeof(fpsBuf), "%u FPS", gp.targetFrameRate);
+
+        const char* rowLabels[HudLayout::kSettingsRowCount] = {
+            "QUALITY PRESET",
+            "RENDER SCALE",
+            "SHADOW MAP",
+            "HORIZON SSAO",
+            "HDR BLOOM",
+            "FXAA 3.11",
+            "COLOR GRADE",
+            "TARGET FPS"
+        };
+        const char* rowValues[HudLayout::kSettingsRowCount] = {
+            gp.displayLabel(),
+            resBuf,
+            shdBuf,
+            gp.ssaoEnabled ? "ON" : "OFF",
+            gp.bloomEnabled ? "ON" : "OFF",
+            gp.fxaaEnabled ? "ON" : "OFF",
+            gp.colorGradeEnabled ? "TACTICAL" : "NEUTRAL",
+            fpsBuf
+        };
+        const bool rowActive[HudLayout::kSettingsRowCount] = {
+            !gp.isCustom && gp.tier == QualityTier::Ultra_Flagship_120FPS,
+            gp.resolutionScale >= 0.95f,
+            gp.shadowMapResolution >= 2048u,
+            gp.ssaoEnabled,
+            gp.bloomEnabled,
+            gp.fxaaEnabled,
+            gp.colorGradeEnabled,
+            gp.targetFrameRate >= 90u
+        };
+
+        for (u32 i = 0; i < HudLayout::kSettingsRowCount; ++i) {
+            const HudRect& r = L.settingsRows[i];
+            const bool flashed = (stats.settingsFlashRow == static_cast<i32>(i)) && (stats.settingsFlashTimer > 0.0f);
+            const f32 flashAmt = flashed ? std::clamp(stats.settingsFlashTimer * 4.0f, 0.0f, 1.0f) : 0.0f;
+
+            const glm::vec4 rowBg = glm::mix(
+                (i % 2u == 0u) ? glm::vec4(0.07f, 0.10f, 0.14f, 0.86f) : glm::vec4(0.05f, 0.08f, 0.11f, 0.86f),
+                glm::vec4(0.18f, 0.44f, 0.56f, 0.94f),
+                flashAmt);
+            const glm::vec4 rowBorder = glm::mix(
+                glm::vec4(0.24f, 0.34f, 0.44f, 0.52f),
+                glm::vec4(0.50f, 0.95f, 1.00f, 0.98f),
+                flashAmt);
+
+            pushSolidRect(r.x, r.y, r.w, r.h, rowBg);
+            pushRectOutline(r.x, r.y, r.w, r.h, 1.2f * uiScale, rowBorder);
+
+            const f32 rowTxtScale = std::min(textScale * 0.86f, (r.h - 6.0f * uiScale) / 7.5f);
+            const f32 textY = r.y + (r.h - 7.0f * rowTxtScale) * 0.5f;
+            pushText(r.x + 12.0f * uiScale, textY, rowTxtScale, {0.86f, 0.92f, 0.96f, 0.98f}, rowLabels[i]);
+
+            // Value pill badge on the right side of the row
+            const f32 badgeW = std::min(148.0f * uiScale, r.w * 0.36f);
+            const f32 badgeH = std::max(14.0f, r.h - 6.0f * uiScale);
+            const f32 badgeX = r.x + r.w - badgeW - 6.0f * uiScale;
+            const f32 badgeY = r.y + (r.h - badgeH) * 0.5f;
+
+            glm::vec4 badgeFill = rowActive[i]
+                ? glm::vec4(0.10f, 0.36f, 0.30f, 0.92f)
+                : glm::vec4(0.14f, 0.17f, 0.22f, 0.90f);
+            glm::vec4 badgeBorder = rowActive[i]
+                ? glm::vec4(0.32f, 0.92f, 0.66f, 0.90f)
+                : glm::vec4(0.46f, 0.54f, 0.64f, 0.72f);
+            glm::vec4 valCol = rowActive[i]
+                ? glm::vec4(0.84f, 1.0f, 0.92f, 1.0f)
+                : glm::vec4(0.86f, 0.90f, 0.94f, 0.95f);
+
+            if (i == 0u && gp.isCustom) {
+                badgeFill = {0.38f, 0.26f, 0.08f, 0.92f};
+                badgeBorder = {0.98f, 0.76f, 0.26f, 0.92f};
+                valCol = {1.0f, 0.92f, 0.64f, 1.0f};
+            }
+
+            pushSolidRect(badgeX, badgeY, badgeW, badgeH, badgeFill);
+            pushRectOutline(badgeX, badgeY, badgeW, badgeH, 1.2f * uiScale, badgeBorder);
+
+            const f32 valW = measureTextWidth(rowValues[i], rowTxtScale);
+            pushText(badgeX + (badgeW - valW) * 0.5f, textY, rowTxtScale, valCol, rowValues[i]);
+        }
+
+        // Subtle footer instruction bar
+        const f32 footScale = textScale * 0.72f;
+        const char* footTxt = stats.isAndroid
+            ? "TAP ANY ROW TO TOGGLE | CHANGES APPLY LIVE"
+            : "CLICK ANY ROW TO TOGGLE | F2 OR ESC TO CLOSE";
+        pushText(m.x + (m.w - measureTextWidth(footTxt, footScale)) * 0.5f,
+                 m.y + m.h - footerH + (footerH - 7.0f * footScale) * 0.5f,
+                 footScale, {0.60f, 0.72f, 0.82f, 0.90f}, footTxt);
     }
 }
 

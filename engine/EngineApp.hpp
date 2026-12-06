@@ -24,6 +24,7 @@ public:
 
     Extent2D logicalExtent() const noexcept { return m_renderer.logicalExtent(); }
     u32 targetFrameRate() const noexcept { return m_renderer.qualityProfile().targetFrameRate; }
+    bool isSettingsOpen() const noexcept { return m_settingsOpen; }
 
 private:
     MapManifest m_manifest{};
@@ -38,6 +39,9 @@ private:
     bool m_isAndroid = false;
     bool m_initialized = false;
     bool m_telemetryExpanded = false;
+    bool m_settingsOpen = false;
+    i32 m_settingsFlashRow = -1;
+    f32 m_settingsFlashTimer = 0.0f;
 
     // Player combat survival state (100 HP, 4.5s regen delay, smooth auto-respawn)
     static constexpr f32 kPlayerMaxHp = 100.0f;

@@ -143,6 +143,15 @@ struct LoadedSceneData {
     bool hasShellMesh = false;
 };
 
+struct PropPlacement {
+    glm::vec3 pos{0.0f};
+    f32 yawDeg = 0.0f;
+    f32 scale = 1.0f;
+    SurfaceMaterial surface = SurfaceMaterial::Concrete;
+    bool addCollision = true;
+    bool castsShadow = true;
+};
+
 class GltfLoader {
 public:
     // Loads a glTF 2.0 / GLB asset from PlatformServices.
@@ -155,6 +164,16 @@ public:
                               LoadedSceneData& outScene,
                               u32 weaponSlotIndex = 0,
                               f32 targetWeaponLength = 0.78f);
+
+    // Loads a scanned static prop .glb once and scatters N world-space instances
+    // (ground-aligned to y = 0 in local prop space) with lightweight 12-triangle box
+    // collision hulls tagged with each placement's SurfaceMaterial.
+    static bool loadPropInstances(const PlatformServices& platform,
+                                  const std::string& relativePath,
+                                  bool astcSupported,
+                                  i32 defaultLightmapTexIdx,
+                                  const std::vector<PropPlacement>& placements,
+                                  LoadedSceneData& outScene);
 };
 
 } // namespace g68

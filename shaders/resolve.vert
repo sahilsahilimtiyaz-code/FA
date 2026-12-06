@@ -2,7 +2,9 @@
 
 layout(push_constant) uniform ResolvePush {
     mat4 preTransform;
-    vec4 params; // x = encodeSrgb
+    vec4 params;       // x = encodeSrgb, y = shootBlur, z = damageVignette, w = damageAngleRad
+    vec4 postParams;   // x = fxaaEnabled, y = bloomStrength, z = ssaoStrength, w = colorGradeEnabled
+    vec4 invSceneSize; // x = 1/sceneW, y = 1/sceneH, z = exposure, w = vignetteStrength
 } pc;
 
 layout(location = 0) out vec2 outUv;

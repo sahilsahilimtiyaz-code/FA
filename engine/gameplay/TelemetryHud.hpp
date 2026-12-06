@@ -4,6 +4,7 @@
 #include "engine/core/InputState.hpp"
 #include "engine/core/LinearArena.hpp"
 #include "engine/gameplay/BotSystem.hpp"
+#include "engine/renderer/QualityProfile.hpp"
 #include <glm/glm.hpp>
 #include <vector>
 
@@ -40,6 +41,12 @@ struct HudLayout {
     HudRect reloadBtn{};
     HudRect swapBtn{};
     HudRect qualityBtn{};
+
+    // Interactive Graphics Settings modal layout (shared between HUD render & touch/mouse hit-test)
+    static constexpr u32 kSettingsRowCount = 8;
+    HudRect settingsModal{};
+    HudRect settingsCloseBtn{};
+    HudRect settingsRows[kSettingsRowCount]{};
 };
 
 struct TelemetrySnapshot {
@@ -87,6 +94,12 @@ struct TelemetrySnapshot {
     const KillFeedEntry* killFeed = nullptr;
     u32 killFeedCount = 0;
     f32 timeSec = 0.0f;
+
+    // Interactive Graphics Settings modal state
+    bool settingsOpen = false;
+    GraphicsQualityProfile qualityProfile{};
+    i32 settingsFlashRow = -1;
+    f32 settingsFlashTimer = 0.0f;
 };
 
 class TelemetryHud {

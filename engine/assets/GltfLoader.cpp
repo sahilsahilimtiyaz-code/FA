@@ -856,4 +856,317 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
     return true;
 }
 
+bool GltfLoader::loadPropInstances(const PlatformServices& platform,
+                                   const std::string& relativePath,
+                                   bool astcSupported,
+                                   i32 defaultLightmapTexIdx,
+                                   const std::vector<PropPlacement>& placements,
+                                   LoadedSceneData& outScene) {
+    if (placements.empty()) {
+        return false;
+    }
+
+    std::vector<u8> rawBytes;
+    if (!platform.readBinaryAsset(relativePath, rawBytes) || rawBytes.empty()) {
+        return false;
+    }
+
+    auto dataResult = fastgltf::GltfDataBuffer::FromBytes(
+        reinterpret_cast<const std::byte*>(rawBytes.data()), rawBytes.size());
+    if (dataResult.error() != fastgltf::Error::None) {
+        return false;
+    }
+
+    fastgltf::Parser parser;
+    constexpr auto kOptions = fastgltf::Options::LoadExternalBuffers |
+                              fastgltf::Options::DecomposeNodeMatrices;
+    auto assetResult = parser.loadGltf(dataResult.get(), ".", kOptions);
+    if (assetResult.error() != fastgltf::Error::None) {
+        return false;
+    }
+    const fastgltf::Asset& asset = assetResult.get();
+    const std::string baseDir = resolveParentDir(relativePath);
+
+    auto decodeImage = [&](const fastgltf::Image& img, bool srgb) -> ImageData {
+        ImageData decoded = TextureLoader::makeSolidColor(255, 255, 255, 255, srgb);
+        std::visit(Overloaded{
+            [&](const fastgltf::sources::Array& arr) {
+                const u8* ptr = reinterpret_cast<const u8*>(arr.bytes.data());
+                if (!TextureLoader::parseKtx2(ptr, arr.bytes.size(), srgb, decoded)) {
+                    TextureLoader::parseStb(ptr, arr.bytes.size(), srgb, decoded);
+                }
+            },
+            [&](const fastgltf::sources::Vector& vec) {
+                const u8* ptr = reinterpret_cast<const u8*>(vec.bytes.data());
+                if (!TextureLoader::parseKtx2(ptr, vec.bytes.size(), srgb, decoded)) {
+                    TextureLoader::parseStb(ptr, vec.bytes.size(), srgb, decoded);
+                }
+            },
+            [&](const fastgltf::sources::BufferView& view) {
+                const auto& bv = asset.bufferViews[view.bufferViewIndex];
+                const auto& buf = asset.buffers[bv.bufferIndex];
+                if (const auto* arr = std::get_if<fastgltf::sources::Array>(&buf.data)) {
+                    const u8* ptr = reinterpret_cast<const u8*>(arr->bytes.data()) + bv.byteOffset;
+                    if (!TextureLoader::parseKtx2(ptr, bv.byteLength, srgb, decoded)) {
+                        TextureLoader::parseStb(ptr, bv.byteLength, srgb, decoded);
+                    }
+                } else if (const auto* vec = std::get_if<fastgltf::sources::Vector>(&buf.data)) {
+                    const u8* ptr = reinterpret_cast<const u8*>(vec->bytes.data()) + bv.byteOffset;
+                    if (!TextureLoader::parseKtx2(ptr, bv.byteLength, srgb, decoded)) {
+                        TextureLoader::parseStb(ptr, bv.byteLength, srgb, decoded);
+                    }
+                }
+            },
+            [&](const fastgltf::sources::URI& uri) {
+                const std::string rel(uri.uri.path().begin(), uri.uri.path().end());
+                TextureLoader::loadFromAsset(platform, baseDir + rel, srgb, astcSupported, decoded);
+            },
+            [](const auto&) {}
+        }, img.data);
+        return decoded;
+    };
+
+    std::vector<bool> imageIsSrgb(asset.images.size(), false);
+    for (const auto& mat : asset.materials) {
+        if (mat.pbrData.baseColorTexture.has_value()) {
+            const auto& tex = asset.textures[mat.pbrData.baseColorTexture->textureIndex];
+            if (tex.imageIndex.has_value() && *tex.imageIndex < imageIsSrgb.size()) {
+                imageIsSrgb[*tex.imageIndex] = true;
+            }
+        }
+        if (mat.emissiveTexture.has_value()) {
+            const auto& tex = asset.textures[mat.emissiveTexture->textureIndex];
+            if (tex.imageIndex.has_value() && *tex.imageIndex < imageIsSrgb.size()) {
+                imageIsSrgb[*tex.imageIndex] = true;
+            }
+        }
+    }
+
+    const u32 texBase = static_cast<u32>(outScene.textures.size());
+    for (size_t i = 0; i < asset.images.size(); ++i) {
+        outScene.textures.push_back(decodeImage(asset.images[i], imageIsSrgb[i]));
+    }
+
+    auto resolveTex = [&](const auto& optTexInfo) -> i32 {
+        if (!optTexInfo.has_value()) {
+            return -1;
+        }
+        const auto& tex = asset.textures[optTexInfo->textureIndex];
+        if (!tex.imageIndex.has_value()) {
+            return -1;
+        }
+        return static_cast<i32>(texBase + *tex.imageIndex);
+    };
+
+    const u32 matBase = static_cast<u32>(outScene.materials.size());
+    for (const auto& mat : asset.materials) {
+        MaterialDesc md{};
+        const auto& pbr = mat.pbrData;
+        md.baseColorFactor = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
+                                       pbr.baseColorFactor[2], pbr.baseColorFactor[3]);
+        md.metallicFactor = pbr.metallicFactor;
+        md.roughnessFactor = pbr.roughnessFactor;
+        md.emissiveFactor = glm::vec3(mat.emissiveFactor[0], mat.emissiveFactor[1], mat.emissiveFactor[2]);
+        md.emissiveStrength = 1.0f;
+        md.alphaCutoff = mat.alphaCutoff;
+        md.albedoTexIndex = resolveTex(pbr.baseColorTexture);
+        md.normalTexIndex = resolveTex(mat.normalTexture);
+        md.mrTexIndex = resolveTex(pbr.metallicRoughnessTexture);
+        md.occlusionTexIndex = resolveTex(mat.occlusionTexture);
+        md.emissiveTexIndex = resolveTex(mat.emissiveTexture);
+        md.lightmapTexIndex = defaultLightmapTexIdx;
+        md.surfaceClass = 0;
+        md.detailStrength = 0.0f;
+        if (mat.occlusionTexture.has_value()) {
+            md.occlusionStrength = mat.occlusionTexture->strength;
+        }
+        outScene.materials.push_back(md);
+    }
+    if (outScene.materials.empty()) {
+        outScene.materials.push_back(MaterialDesc{});
+    }
+
+    std::vector<std::vector<u32>> meshToSubmeshes(asset.meshes.size());
+    for (size_t mIdx = 0; mIdx < asset.meshes.size(); ++mIdx) {
+        for (const auto& prim : asset.meshes[mIdx].primitives) {
+            if (prim.type != fastgltf::PrimitiveType::Triangles) {
+                continue;
+            }
+            const auto posIt = prim.findAttribute("POSITION");
+            if (posIt == prim.attributes.end()) {
+                continue;
+            }
+            const auto& posAcc = asset.accessors[posIt->accessorIndex];
+            const size_t vertCount = posAcc.count;
+            std::vector<Vertex> localVerts(vertCount);
+            for (auto& v : localVerts) {
+                v.normal = {0.0f, 1.0f, 0.0f};
+                v.uv0 = {0.0f, 0.0f};
+                v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
+                v.uv1 = {0.5f, 0.5f};
+            }
+
+            fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                asset, posAcc, [&](fastgltf::math::fvec3 p, size_t idx) {
+                    localVerts[idx].pos = {p.x(), p.y(), p.z()};
+                });
+
+            if (const auto normIt = prim.findAttribute("NORMAL"); normIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                    asset, asset.accessors[normIt->accessorIndex], [&](fastgltf::math::fvec3 n, size_t idx) {
+                        localVerts[idx].normal = {n.x(), n.y(), n.z()};
+                    });
+            }
+            if (const auto uvIt = prim.findAttribute("TEXCOORD_0"); uvIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec2>(
+                    asset, asset.accessors[uvIt->accessorIndex], [&](fastgltf::math::fvec2 uv, size_t idx) {
+                        localVerts[idx].uv0 = {uv.x(), uv.y()};
+                        localVerts[idx].uv1 = {0.5f, 0.5f};
+                    });
+            }
+
+            std::vector<u32> localIndices;
+            if (prim.indicesAccessor.has_value()) {
+                const auto& idxAcc = asset.accessors[*prim.indicesAccessor];
+                localIndices.reserve(idxAcc.count);
+                fastgltf::iterateAccessor<u32>(asset, idxAcc, [&](u32 indexVal) {
+                    localIndices.push_back(indexVal);
+                });
+            } else {
+                localIndices.resize(vertCount);
+                for (u32 i = 0; i < static_cast<u32>(vertCount); ++i) {
+                    localIndices[i] = i;
+                }
+            }
+
+            if (const auto tanIt = prim.findAttribute("TANGENT"); tanIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
+                    asset, asset.accessors[tanIt->accessorIndex], [&](fastgltf::math::fvec4 t, size_t idx) {
+                        localVerts[idx].tangent = {t.x(), t.y(), t.z(), t.w()};
+                    });
+            } else {
+                computeFallbackTangents(localVerts, localIndices, 0, static_cast<u32>(localIndices.size()));
+            }
+
+            const u32 matIdx = prim.materialIndex.has_value()
+                ? (matBase + static_cast<u32>(*prim.materialIndex))
+                : 0u;
+            const u32 baseVert = static_cast<u32>(outScene.vertices.size());
+            const u32 firstIndex = static_cast<u32>(outScene.indices.size());
+            outScene.vertices.insert(outScene.vertices.end(), localVerts.begin(), localVerts.end());
+            outScene.indices.insert(outScene.indices.end(), localIndices.begin(), localIndices.end());
+
+            MeshSubmesh sub{};
+            sub.firstIndex = firstIndex;
+            sub.indexCount = static_cast<u32>(localIndices.size());
+            sub.vertexOffset = static_cast<i32>(baseVert);
+            sub.materialIndex = matIdx;
+            sub.localBounds = computeLocalAABB(localVerts.data(), localVerts.size());
+            const u32 subIdx = static_cast<u32>(outScene.submeshes.size());
+            outScene.submeshes.push_back(sub);
+            meshToSubmeshes[mIdx].push_back(subIdx);
+        }
+    }
+
+    struct PropNodePart {
+        glm::mat4 localModel{1.0f};
+        u32 submeshIdx = 0;
+    };
+    std::vector<PropNodePart> parts;
+    AABB combined{};
+    combined.min[0] = combined.min[1] = combined.min[2] = std::numeric_limits<f32>::max();
+    combined.max[0] = combined.max[1] = combined.max[2] = std::numeric_limits<f32>::lowest();
+
+    const size_t sceneIdx = asset.defaultScene.value_or(0);
+    if (sceneIdx < asset.scenes.size()) {
+        fastgltf::iterateSceneNodes(asset, sceneIdx, fastgltf::math::fmat4x4(1.0f),
+            [&](const fastgltf::Node& node, const fastgltf::math::fmat4x4& matrix) {
+                if (!node.meshIndex.has_value()) {
+                    return;
+                }
+                glm::mat4 glmMat(1.0f);
+                for (int c = 0; c < 4; ++c) {
+                    for (int r = 0; r < 4; ++r) {
+                        glmMat[c][r] = matrix[c][r];
+                    }
+                }
+                for (const u32 subIdx : meshToSubmeshes[*node.meshIndex]) {
+                    parts.push_back({glmMat, subIdx});
+                    const AABB wb = transformAABB(outScene.submeshes[subIdx].localBounds, glmMat);
+                    for (int a = 0; a < 3; ++a) {
+                        combined.min[a] = std::min(combined.min[a], wb.min[a]);
+                        combined.max[a] = std::max(combined.max[a], wb.max[a]);
+                    }
+                }
+            });
+    }
+
+    if (parts.empty()) {
+        return false;
+    }
+
+    // Center X/Z at 0 and rest base flush at y = 0 so PropPlacement.pos sits directly on the ground
+    const glm::vec3 pivotShift(
+        -(combined.min[0] + combined.max[0]) * 0.5f,
+        -combined.min[1],
+        -(combined.min[2] + combined.max[2]) * 0.5f);
+    const glm::mat4 pivotMat = glm::translate(glm::mat4(1.0f), pivotShift);
+
+    const glm::vec3 halfExt(
+        (combined.max[0] - combined.min[0]) * 0.5f,
+        (combined.max[1] - combined.min[1]) * 0.5f,
+        (combined.max[2] - combined.min[2]) * 0.5f);
+    const glm::vec3 colMin(-halfExt.x * 0.96f, 0.0f, -halfExt.z * 0.96f);
+    const glm::vec3 colMax( halfExt.x * 0.96f, halfExt.y * 2.0f, halfExt.z * 0.96f);
+
+    for (const PropPlacement& pl : placements) {
+        glm::mat4 worldXform(1.0f);
+        worldXform = glm::translate(worldXform, pl.pos);
+        worldXform = glm::rotate(worldXform, glm::radians(pl.yawDeg), {0.0f, 1.0f, 0.0f});
+        worldXform = glm::scale(worldXform, glm::vec3(pl.scale));
+
+        const glm::mat4 propModel = worldXform * pivotMat;
+        for (const PropNodePart& p : parts) {
+            const MeshSubmesh& sub = outScene.submeshes[p.submeshIdx];
+            SceneInstance inst{};
+            inst.model = propModel * p.localModel;
+            inst.submeshIndex = p.submeshIdx;
+            inst.materialIndex = sub.materialIndex;
+            inst.worldBounds = transformAABB(sub.localBounds, inst.model);
+            inst.castsShadow = pl.castsShadow;
+            inst.useLightmap = false;
+            inst.isViewmodel = false;
+            outScene.instances.push_back(inst);
+        }
+
+        // Cook tight 12-triangle oriented bounding box collision hull in Jolt world space
+        if (pl.addCollision) {
+            auto xf = [&](f32 x, f32 y, f32 z) -> glm::vec3 {
+                return glm::vec3(worldXform * glm::vec4(x, y, z, 1.0f));
+            };
+            const glm::vec3 c000 = xf(colMin.x, colMin.y, colMin.z);
+            const glm::vec3 c100 = xf(colMax.x, colMin.y, colMin.z);
+            const glm::vec3 c110 = xf(colMax.x, colMax.y, colMin.z);
+            const glm::vec3 c010 = xf(colMin.x, colMax.y, colMin.z);
+            const glm::vec3 c001 = xf(colMin.x, colMin.y, colMax.z);
+            const glm::vec3 c101 = xf(colMax.x, colMin.y, colMax.z);
+            const glm::vec3 c111 = xf(colMax.x, colMax.y, colMax.z);
+            const glm::vec3 c011 = xf(colMin.x, colMax.y, colMax.z);
+
+            auto pushQuad = [&](const glm::vec3& a, const glm::vec3& b,
+                                const glm::vec3& c, const glm::vec3& d) {
+                outScene.collisionTriangles.push_back({a, b, c, pl.surface});
+                outScene.collisionTriangles.push_back({a, c, d, pl.surface});
+            };
+            pushQuad(c011, c111, c110, c010); // +Y top
+            pushQuad(c000, c100, c101, c001); // -Y bottom
+            pushQuad(c001, c101, c111, c011); // +Z front
+            pushQuad(c100, c000, c010, c110); // -Z back
+            pushQuad(c101, c100, c110, c111); // +X right
+            pushQuad(c000, c001, c011, c010); // -X left
+        }
+    }
+    return true;
+}
+
 } // namespace g68

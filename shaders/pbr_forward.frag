@@ -169,15 +169,6 @@ float SampleShadowPCF(vec4 shadowCoord, float NdotL) {
     return mix(sum, 1.0, frustumFade);
 }
 
-vec3 ACESFilm(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
-
 vec3 EvaluateBRDF(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseColor, float metallic, float roughness, vec3 F0) {
     vec3 H = normalize(V + L);
     float NDF = DistributionGGX(N, H, roughness);
@@ -195,14 +186,10 @@ vec3 EvaluateBRDF(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseColor, float m
 void main() {
     float surfaceClass = material.detailParams.x;
 
-    // Surface class 4: Unlit glowing holographic red-dot reticle (immune to shadows/fog)
+    // Surface class 4: Unlit glowing holographic red-dot reticle (linear HDR so Bloom gives crisp halo)
     if (surfaceClass > 3.5 && surfaceClass < 4.5) {
-        vec3 reticleCol = material.emissiveFactor.rgb * material.mrEmissive.z;
-        vec3 mapped = ACESFilm(reticleCol);
-        if (frame.shadowParams.w > 0.5) {
-            mapped = pow(mapped, vec3(1.0 / 2.2));
-        }
-        outColor = vec4(mapped, 1.0);
+        vec3 reticleCol = material.emissiveFactor.rgb * (material.mrEmissive.z * 0.45);
+        outColor = vec4(reticleCol, 1.0);
         return;
     }
 
@@ -212,11 +199,14 @@ void main() {
         discard;
     }
 
-    // glTF 2.0 spec: G = roughness, B = metallic
+    // glTF 2.0 / Poly Haven ARM spec: R = AO, G = roughness, B = metallic
     vec4 mrSample = texture(mrMap, inUv0);
     float metallic = clamp(mrSample.b * material.mrEmissive.x, 0.0, 1.0);
     float roughness = clamp(mrSample.g * material.mrEmissive.y, 0.045, 1.0);
     float ao = mix(1.0, texture(occlusionMap, inUv0).r, material.emissiveFactor.w);
+
+    bool useLightmap = (inFlags & 1u) != 0u;
+    bool isViewmodel = (inFlags & 2u) != 0u;
 
     vec3 geomN = normalize(inWorldNormal);
     vec3 N = geomN;
@@ -226,15 +216,41 @@ void main() {
         T = normalize(T - dot(T, geomN) * geomN);
         B = cross(geomN, T) * inWorldTangent.w;
         vec3 nSample = texture(normalMap, inUv0).xyz * 2.0 - 1.0;
-        N = normalize(T * nSample.x + B * nSample.y + geomN * nSample.z);
+        // Boost normal-map relief on world photoscanned surfaces so raking 22-deg sunlight catches masonry & asphalt grit
+        float normalScale = isViewmodel ? 1.05 : 1.48;
+        nSample.xy *= normalScale;
+        N = normalize(T * nSample.x + B * nSample.y + geomN * max(nSample.z, 0.05));
     } else {
         vec3 upRef = (abs(geomN.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         T = normalize(cross(upRef, geomN));
         B = cross(geomN, T);
     }
 
-    bool useLightmap = (inFlags & 1u) != 0u;
-    bool isViewmodel = (inFlags & 2u) != 0u;
+    // World-space macro weathering & grime breakup (eliminates repeating tile patterns on large walls & streets)
+    if (!isViewmodel && surfaceClass < 0.5) {
+        vec2 wUv = inWorldPos.xz * 0.16 + vec2(inWorldPos.y * 0.21, -inWorldPos.y * 0.13);
+        float macroA = valueNoise2D(wUv);
+        float macroB = valueNoise2D(wUv * 2.7 + vec2(17.3, -9.1));
+        float macro = macroA * 0.65 + macroB * 0.35;
+        float grimeDelta = (macro - 0.5);
+
+        // Subtle patchy weathering variation in albedo & roughness across multi-meter spans
+        baseColor.rgb *= (1.0 + grimeDelta * 0.28);
+        roughness = clamp(roughness - grimeDelta * 0.16, 0.08, 0.98);
+
+        // Street-level dampness / urban soot darkening near ground & curb contact
+        float verticality = 1.0 - abs(geomN.y);
+        float baseContact = mix(0.62, 1.0, smoothstep(0.0, 1.05, max(inWorldPos.y, 0.0)));
+        ao *= mix(1.0, baseContact, verticality * 0.88);
+
+        // Vertical rain-streak stains on weathered concrete & brick walls
+        float rainStreak = valueNoise2D(vec2((inWorldPos.x + inWorldPos.z) * 1.15, inWorldPos.y * 0.18));
+        float streakMask = verticality * smoothstep(0.56, 0.92, rainStreak) * 0.18;
+        baseColor.rgb *= (1.0 - streakMask);
+
+        float grimeMask = verticality * (1.0 - smoothstep(0.0, 1.35, max(inWorldPos.y, 0.0))) * (0.14 + 0.10 * macroB);
+        baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.60, 0.58, 0.54), grimeMask);
+    }
 
     // Procedural tri-planar micro-grain detail normal, roughness breakup & edge wear for weapons/hands
     float detailStrength = material.detailParams.y;
@@ -244,25 +260,20 @@ void main() {
         float gScale = max(material.detailParams.w, 16.0);
         sampleTriplanarMicroGrain(inObjPos, normalize(inObjNormal), gScale, surfaceClass, grain, grad);
 
-        // Micro-normal perturbation breaks up flat polygons so receivers never look like wet oil
         float bumpAmp = (surfaceClass < 1.5) ? 0.16 : ((surfaceClass < 2.5) ? 0.24 : 0.30);
         N = normalize(N + (T * grad.x + B * grad.y) * (bumpAmp * detailStrength));
 
-        // Roughness & subtle albedo micro-variation
         float grainDelta = (grain - 0.5);
         bool isAuthoredPbrTextured = (detailStrength < 0.32);
         if (surfaceClass < 1.5) {
             if (isAuthoredPbrTextured) {
-                // Preserve authored PBR metallicRoughness/baseColor maps with subtle micro-grain only
                 roughness = clamp(roughness + grainDelta * 0.08 * detailStrength, 0.06, 0.96);
                 baseColor.rgb *= (1.0 + grainDelta * 0.06 * detailStrength);
             } else {
-                // Matte anodized aluminum / parkerized gunmetal fallback
                 roughness = clamp(roughness + grainDelta * 0.18 * detailStrength, 0.32, 0.68);
                 baseColor.rgb *= (1.0 + grainDelta * 0.14 * detailStrength);
             }
 
-            // Screen-space curvature edge wear: subtle brushed steel catchlights on receiver bevels & rails
             float edgeWearAmt = material.detailParams.z;
             if (edgeWearAmt > 0.01) {
                 float curv = clamp(length(fwidth(geomN)) * 2.6, 0.0, 1.0);
@@ -276,16 +287,13 @@ void main() {
                 roughness = clamp(roughness + grainDelta * 0.08 * detailStrength, 0.08, 0.96);
                 baseColor.rgb *= (1.0 + grainDelta * 0.05 * detailStrength);
             } else {
-                // Matte stippled tactical polymer
                 roughness = clamp(roughness + grainDelta * 0.16 * detailStrength, 0.56, 0.86);
                 baseColor.rgb *= (1.0 + grainDelta * 0.10 * detailStrength);
             }
         } else if (surfaceClass < 3.5) {
-            // Tactical gloved hand leather & ripstop fabric
             roughness = clamp(roughness + grainDelta * 0.14 * detailStrength, 0.68, 0.92);
             baseColor.rgb *= (1.0 + grainDelta * 0.12 * detailStrength);
         } else if (surfaceClass > 4.5) {
-            // Brushed brass casing
             roughness = clamp(roughness + grainDelta * 0.10 * detailStrength, 0.16, 0.36);
         }
     }
@@ -296,16 +304,15 @@ void main() {
     float NdotV = max(dot(N, V), 0.001);
     float NdotL = max(dot(N, L), 0.0);
 
-    // Directional sunlight + 5-tap PCF shadow
+    // Directional late-afternoon sunlight + 5-tap PCF shadow
     float shadow = SampleShadowPCF(inShadowCoord, NdotL);
     if (isViewmodel) {
-        // Soften world shadow transitions on 1P weapon so it darkens smoothly under cover without jagged stripes
-        shadow = mix(0.48, 1.0, shadow);
+        shadow = mix(0.45, 1.0, shadow);
     }
     vec3 sunRadiance = frame.sunColor.rgb * frame.sunDir.w;
     vec3 Lo = EvaluateBRDF(N, V, L, sunRadiance, baseColor.rgb, metallic, roughness, F0) * shadow;
 
-    // Tuned muzzle flash point light: windowed inverse-square falloff (punchy on weapon + nearby walls, no blowout)
+    // Tuned muzzle flash point light
     if (frame.muzzleLightColorInt.w > 0.001) {
         vec3 toLight = frame.muzzleLightPosRadius.xyz - inWorldPos;
         float dist = length(toLight);
@@ -313,38 +320,25 @@ void main() {
         if (dist < radius) {
             float ratio = dist / radius;
             float win = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
-            float att = (win * win) / (1.0 + dist * dist * 2.4);
+            float att = (win * win) / (1.0 + dist * dist * 2.2);
             vec3 pL = toLight / max(dist, 0.001);
             vec3 pRad = frame.muzzleLightColorInt.rgb * (frame.muzzleLightColorInt.w * att);
             Lo += EvaluateBRDF(N, V, pL, pRad, baseColor.rgb, metallic, roughness, F0);
         }
     }
 
-    // World architectural contact darkening (grounded wall bases & subtle concrete crevices)
-    if (!isViewmodel) {
-        float verticality = 1.0 - abs(geomN.y);
-        float baseContact = mix(0.66, 1.0, smoothstep(0.0, 0.95, max(inWorldPos.y, 0.0)));
-        ao *= mix(1.0, baseContact, verticality * 0.85);
-        // Subtle lower-wall urban grime tint near street level
-        float grimeMask = verticality * (1.0 - smoothstep(0.0, 1.2, max(inWorldPos.y, 0.0))) * 0.16;
-        baseColor.rgb = mix(baseColor.rgb, baseColor.rgb * vec3(0.68, 0.66, 0.62), grimeMask);
-    }
-
-    // Indirect diffuse irradiance: linear baked lightmap (world) or 3-band hemisphere SH (viewmodel/dynamic)
+    // Real HDRI diffuse irradiance (mip 4 of prefiltered Poly Haven sky cubemap) blended with baked lightmap
+    vec3 hdrIrradiance = textureLod(envCubemap, N, MAX_ENV_LOD).rgb * (0.58 * frame.sunColor.a);
     vec3 envDiffuse;
     if (useLightmap) {
         vec4 lm = texture(lightmapTex, inUv1);
-        envDiffuse = lm.rgb * 1.10;
+        envDiffuse = mix(hdrIrradiance, lm.rgb * 0.92 + hdrIrradiance * 0.45, 0.55);
         ao *= lm.a;
     } else {
-        float hemi = N.y * 0.5 + 0.5;
-        vec3 skyCol = frame.shCoeffs[0].rgb;
-        vec3 groundCol = frame.shCoeffs[1].rgb;
-        vec3 horizonCol = frame.shCoeffs[2].rgb;
-        envDiffuse = (mix(groundCol, skyCol, hemi) + horizonCol * (1.0 - abs(N.y)) * 0.30) * frame.sunColor.a;
+        envDiffuse = hdrIrradiance * 1.15;
     }
 
-    // True prefiltered cubemap IBL + Karis split-sum BRDF LUT (accurate gunmetal sky/ground reflections)
+    // True prefiltered HDRI cubemap specular IBL + Karis split-sum BRDF LUT
     vec3 F_diff = FresnelSchlick(NdotV, F0);
     vec3 kD_amb = (vec3(1.0) - F_diff) * (1.0 - metallic);
     vec3 R = reflect(-V, N);
@@ -352,23 +346,20 @@ void main() {
     vec3 prefilteredEnv = textureLod(envCubemap, R, mipLod).rgb;
     vec2 envBrdf = EnvBRDFApprox(roughness, NdotV);
 
-    // Specular micro-occlusion for dark cavities
     float specOcc = clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
     vec3 envSpec = prefilteredEnv * (F0 * envBrdf.x + envBrdf.y) * specOcc;
 
     vec3 ambient = kD_amb * baseColor.rgb * envDiffuse * ao + envSpec;
 
-    // Clean subtle weapon rim-light & fabric cloth sheen so the rifle and gloved hands separate cleanly from walls
+    // Subtle weapon rim-light & fabric cloth sheen so rifles and gloves pop crisply against shadowed cover
     if (isViewmodel) {
         float fresnelRim = pow(clamp(1.0 - NdotV, 0.0, 1.0), 3.4);
         float skyFacing = smoothstep(-0.25, 0.65, N.y);
         if (surfaceClass > 2.5 && surfaceClass < 3.5) {
-            // Soft grazing fabric sheen on tactical gloves/sleeves
             ambient += baseColor.rgb * frame.shCoeffs[0].rgb * fresnelRim * 0.35;
         } else {
-            // Crisp cool sky rim highlight on anodized gunmetal & optic housing
             vec3 rimCol = mix(frame.shCoeffs[2].rgb, frame.shCoeffs[0].rgb, skyFacing);
-            ambient += rimCol * fresnelRim * mix(0.14, 0.30, metallic) * (0.55 + 0.45 * shadow);
+            ambient += rimCol * fresnelRim * mix(0.14, 0.32, metallic) * (0.55 + 0.45 * shadow);
         }
     }
 
@@ -377,22 +368,19 @@ void main() {
 
     vec3 color = ambient + Lo + emissive;
 
-    // Atmospheric aerial perspective fog (height-layered + warm sun Mie in-scattering, world only)
+    // Atmospheric aerial perspective haze (height-layered + warm golden-hour sun Mie scattering, world only)
     if (!isViewmodel) {
         vec3 toFrag = inWorldPos - frame.cameraPos.xyz;
         float dist = length(toFrag);
         vec3 viewDir = toFrag / max(dist, 1e-4);
         float heightDensity = exp(-max(inWorldPos.y, 0.0) * 0.055);
-        float fogDist = max(dist - 8.0, 0.0);
-        float fogFactor = (1.0 - exp(-fogDist * (0.0085 + 0.0055 * heightDensity)));
-        float sunScatter = pow(max(dot(viewDir, L), 0.0), 5.0);
-        vec3 fogColor = mix(frame.shCoeffs[3].rgb, frame.sunColor.rgb * vec3(0.88, 0.72, 0.56), sunScatter * 0.42);
-        color = mix(color, fogColor, clamp(fogFactor, 0.0, 0.68));
+        float fogDist = max(dist - 10.0, 0.0);
+        float fogFactor = (1.0 - exp(-fogDist * (0.0072 + 0.0045 * heightDensity)));
+        float sunScatter = pow(max(dot(viewDir, L), 0.0), 6.0);
+        vec3 fogColor = mix(frame.shCoeffs[3].rgb, frame.sunColor.rgb * vec3(0.95, 0.72, 0.48), sunScatter * 0.48);
+        color = mix(color, fogColor, clamp(fogFactor, 0.0, 0.62));
     }
 
-    color = ACESFilm(color);
-    if (frame.shadowParams.w > 0.5) {
-        color = pow(color, vec3(1.0 / 2.2));
-    }
-    outColor = vec4(color, 1.0);
+    // Output linear HDR directly to R16G16B16A16_SFLOAT offscreen buffer (SSAO, Bloom, FXAA & ACES run in resolve)
+    outColor = vec4(max(color, vec3(0.0)), 1.0);
 }

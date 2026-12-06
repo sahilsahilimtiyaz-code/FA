@@ -53,6 +53,9 @@ struct CombatRenderState {
     f32 swapFlash = 0.0f;
     f32 qualityFlash = 0.0f;
     bool telemetryExpanded = false;
+    bool settingsOpen = false;
+    i32 settingsFlashRow = -1;
+    f32 settingsFlashTimer = 0.0f;
 };
 
 class ForwardRenderer {
@@ -68,6 +71,7 @@ public:
     void shutdown(const PlatformServices& platform);
 
     void setQualityTier(QualityTier tier);
+    void setGraphicsProfile(const GraphicsQualityProfile& profile);
     QualityTier qualityTier() const noexcept { return m_quality.tier; }
     const GraphicsQualityProfile& qualityProfile() const noexcept { return m_quality; }
 
@@ -149,22 +153,31 @@ private:
     VkSampler m_colorSampler = VK_NULL_HANDLE;
     VkSampler m_shadowSampler = VK_NULL_HANDLE;
     VkSampler m_linearClampSampler = VK_NULL_HANDLE;
+    VkSampler m_nearestClampSampler = VK_NULL_HANDLE;
     VkSampler m_cubeSampler = VK_NULL_HANDLE;
 
     VkDescriptorPool m_descPool = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_globalSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_materialSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_singleTexSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_resolveSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet m_resolveSet = VK_NULL_HANDLE;
     VkDescriptorSet m_hudFontSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_ssaoSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_bloomDownSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_bloomBlurSet = VK_NULL_HANDLE;
 
     VkFormat m_depthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
     VkFormat m_shadowFormat = VK_FORMAT_D16_UNORM;
-    VkFormat m_offscreenFormat = VK_FORMAT_R8G8B8A8_SRGB;
-    bool m_offscreenIsSrgb = true;
+    VkFormat m_offscreenFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    VkFormat m_ssaoFormat = VK_FORMAT_R8_UNORM;
+    VkFormat m_bloomFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
 
     VkRenderPass m_shadowRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_offscreenRenderPass = VK_NULL_HANDLE;
+    VkRenderPass m_offscreenRenderPassStoreDepth = VK_NULL_HANDLE;
+    VkRenderPass m_ssaoRenderPass = VK_NULL_HANDLE;
+    VkRenderPass m_bloomRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_resolveRenderPass = VK_NULL_HANDLE;
 
     GpuTexture m_shadowTarget;
@@ -174,12 +187,26 @@ private:
     GpuTexture m_offscreenColor;
     VkExtent2D m_offscreenExtent{};
     VkFramebuffer m_offscreenFB = VK_NULL_HANDLE;
+    bool m_offscreenDepthStored = false;
+
+    GpuTexture m_ssaoColor;
+    VkExtent2D m_ssaoExtent{};
+    VkFramebuffer m_ssaoFB = VK_NULL_HANDLE;
+
+    GpuTexture m_bloomA;
+    GpuTexture m_bloomB;
+    VkExtent2D m_bloomExtent{};
+    VkFramebuffer m_bloomFB_A = VK_NULL_HANDLE;
+    VkFramebuffer m_bloomFB_B = VK_NULL_HANDLE;
+
     std::vector<VkFramebuffer> m_resolveFBs;
     std::vector<VkSemaphore> m_renderFinishedSemaphores;
 
     VkPipelineLayout m_shadowPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_pbrPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_tracerPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_ssaoPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_bloomPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_resolvePipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_hudPipeLayout = VK_NULL_HANDLE;
 
@@ -188,6 +215,9 @@ private:
     VkPipeline m_skyOffscreenPipeline = VK_NULL_HANDLE;
     VkPipeline m_tracerOffscreenPipeline = VK_NULL_HANDLE;
     VkPipeline m_particleOffscreenPipeline = VK_NULL_HANDLE;
+    VkPipeline m_ssaoPipeline = VK_NULL_HANDLE;
+    VkPipeline m_bloomDownPipeline = VK_NULL_HANDLE;
+    VkPipeline m_bloomBlurPipeline = VK_NULL_HANDLE;
     VkPipeline m_resolvePipeline = VK_NULL_HANDLE;
     VkPipeline m_hudResolvePipeline = VK_NULL_HANDLE;
 

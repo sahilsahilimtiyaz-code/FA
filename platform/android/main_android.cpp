@@ -88,15 +88,20 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             const g68::f32 x = GameActivityPointerAxes_getX(&ptr) * scaleX;
             const g68::f32 y = GameActivityPointerAxes_getY(&ptr) * scaleY;
 
-            // Always test button hitboxes FIRST before joystick or right-side camera-look zone
-            if (layout.telemetryPill.contains(x, y)) {
+            // When Graphics Settings modal is open, route all taps to UI hit-testing
+            if (rt.engine->isSettingsOpen()) {
+                rt.input.uiTapJustPressed = true;
+                rt.input.uiTapX = x;
+                rt.input.uiTapY = y;
+            } else if (layout.telemetryPill.contains(x, y)) {
                 rt.touch.telemetryPointerId = ptr.id;
                 rt.input.telemetryPillHeld = true;
                 rt.input.toggleTelemetryPressed = true;
             } else if (layout.qualityBtn.contains(x, y)) {
                 rt.touch.qualityPointerId = ptr.id;
                 rt.input.qualityHeld = true;
-                rt.input.cycleQualityPressed = true;
+                rt.input.settingsBtnHeld = true;
+                rt.input.toggleSettingsPressed = true;
             } else if (layout.fireBtn.contains(x, y)) {
                 rt.touch.firePointerId = ptr.id;
                 rt.input.fireHeld = true;
@@ -197,6 +202,7 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             if (id == rt.touch.qualityPointerId) {
                 rt.touch.qualityPointerId = -1;
                 rt.input.qualityHeld = false;
+                rt.input.settingsBtnHeld = false;
             }
             if (id == rt.touch.telemetryPointerId) {
                 rt.touch.telemetryPointerId = -1;

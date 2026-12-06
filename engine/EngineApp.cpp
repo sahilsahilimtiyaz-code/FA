@@ -67,6 +67,9 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     m_damageVignettePulse = 0.0f;
     m_damageVignetteAngle = 0.0f;
     m_telemetryExpanded = false;
+    m_settingsOpen = false;
+    m_settingsFlashRow = -1;
+    m_settingsFlashTimer = 0.0f;
 
     if (!m_renderer.initScene(platform, preferFifo, scene, m_manifest, m_hud)) {
         m_audio.shutdown();
@@ -131,10 +134,92 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_telemetryExpanded = !m_telemetryExpanded;
         input.toggleTelemetryPressed = false;
     }
+    if (input.toggleSettingsPressed) {
+        m_settingsOpen = !m_settingsOpen;
+        input.toggleSettingsPressed = false;
+        m_qualityFlash = 1.0f;
+        m_audio.play(SoundId::AdsClick, 0.42f, m_settingsOpen ? 1.08f : 0.90f);
+    }
 
     const Extent2D logExt = m_renderer.logicalExtent();
     input.screenWidth = static_cast<f32>(logExt.width);
     input.screenHeight = static_cast<f32>(logExt.height);
+
+    m_settingsFlashTimer = std::max(0.0f, m_settingsFlashTimer - dt);
+    if (m_settingsFlashTimer <= 0.0f) {
+        m_settingsFlashRow = -1;
+    }
+
+    // Handle live taps/clicks on the interactive Graphics Settings modal
+    if (m_settingsOpen && input.uiTapJustPressed) {
+        const HudLayout L = TelemetryHud::computeLayout(input.screenWidth, input.screenHeight);
+        const f32 tx = input.uiTapX;
+        const f32 ty = input.uiTapY;
+
+        if (L.settingsCloseBtn.contains(tx, ty) || L.qualityBtn.contains(tx, ty) || !L.settingsModal.contains(tx, ty)) {
+            m_settingsOpen = false;
+            m_qualityFlash = 0.8f;
+            m_audio.play(SoundId::AdsClick, 0.42f, 0.90f);
+        } else {
+            for (u32 row = 0; row < HudLayout::kSettingsRowCount; ++row) {
+                if (L.settingsRows[row].contains(tx, ty)) {
+                    GraphicsQualityProfile p = m_renderer.qualityProfile();
+                    switch (row) {
+                        case 0u: // Quality Preset
+                            p = GraphicsQualityProfile::fromTier(GraphicsQualityProfile::nextTier(p.tier));
+                            break;
+                        case 1u: // Render Scale: 100% -> 85% -> 70% -> 100%
+                            if (p.resolutionScale >= 0.95f) {
+                                p.resolutionScale = 0.85f;
+                            } else if (p.resolutionScale >= 0.78f) {
+                                p.resolutionScale = 0.70f;
+                            } else {
+                                p.resolutionScale = 1.00f;
+                            }
+                            p.isCustom = true;
+                            break;
+                        case 2u: // Shadow Map: 2048 -> 1024 -> 512 -> 2048
+                            if (p.shadowMapResolution >= 2048u) {
+                                p.shadowMapResolution = 1024u;
+                            } else if (p.shadowMapResolution >= 1024u) {
+                                p.shadowMapResolution = 512u;
+                            } else {
+                                p.shadowMapResolution = 2048u;
+                            }
+                            p.isCustom = true;
+                            break;
+                        case 3u: // Half-Res Horizon SSAO
+                            p.ssaoEnabled = !p.ssaoEnabled;
+                            p.isCustom = true;
+                            break;
+                        case 4u: // Quarter-Res HDR Bloom
+                            p.bloomEnabled = !p.bloomEnabled;
+                            p.isCustom = true;
+                            break;
+                        case 5u: // Single-pass FXAA 3.11
+                            p.fxaaEnabled = !p.fxaaEnabled;
+                            p.isCustom = true;
+                            break;
+                        case 6u: // Military Tactical Color Grade
+                            p.colorGradeEnabled = !p.colorGradeEnabled;
+                            p.isCustom = true;
+                            break;
+                        case 7u: // Target FPS: 120 <-> 60
+                            p.targetFrameRate = (p.targetFrameRate >= 90u) ? 60u : 120u;
+                            p.isCustom = true;
+                            break;
+                        default:
+                            break;
+                    }
+                    m_renderer.setGraphicsProfile(p);
+                    m_settingsFlashRow = static_cast<i32>(row);
+                    m_settingsFlashTimer = 0.28f;
+                    m_audio.play(SoundId::AdsClick, 0.45f, 1.06f);
+                    break;
+                }
+            }
+        }
+    }
 
     // Player auto-respawn countdown if eliminated
     const bool playerAlive = (m_playerHealth > 0.0f);
@@ -155,11 +240,16 @@ void EngineApp::tick(f32 dt, InputState& input) {
         }
     }
 
-    // Freeze combat inputs briefly during respawn transition
+    // Freeze combat inputs during respawn transition or while Settings modal is open
     InputState effectiveInput = input;
-    if (!playerAlive) {
+    if (!playerAlive || m_settingsOpen) {
         effectiveInput.moveX = 0.0f;
         effectiveInput.moveY = 0.0f;
+        effectiveInput.lookDeltaX = 0.0f;
+        effectiveInput.lookDeltaY = 0.0f;
+        effectiveInput.sprint = false;
+        effectiveInput.crouchOrSlide = false;
+        effectiveInput.jumpPressed = false;
         effectiveInput.fireHeld = false;
         effectiveInput.fireJustPressed = false;
         effectiveInput.adsHeld = false;
@@ -361,6 +451,9 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.swapFlash = m_swapFlash;
     combat.qualityFlash = m_qualityFlash;
     combat.telemetryExpanded = m_telemetryExpanded;
+    combat.settingsOpen = m_settingsOpen;
+    combat.settingsFlashRow = m_settingsFlashRow;
+    combat.settingsFlashTimer = m_settingsFlashTimer;
 
     // Consume single-frame input edges
     input.lookDeltaX = 0.0f;
@@ -371,6 +464,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
     input.swapWeaponPressed = false;
     input.selectWeaponSlot = -1;
     input.toggleTelemetryPressed = false;
+    input.toggleSettingsPressed = false;
+    input.uiTapJustPressed = false;
 
     m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_hud, input, combat,
                            m_totalTime, m_smoothedFps, m_smoothedFrameMs,

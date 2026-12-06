@@ -226,6 +226,148 @@ CubemapData TextureLoader::makePrefilteredEnvCubemap(u32 baseSize) {
     return cube;
 }
 
+CubemapData TextureLoader::loadPrefilteredEnvCubemapFromHdr(const PlatformServices& platform,
+                                                            const std::string& relativePath,
+                                                            u32 baseSize,
+                                                            f32 targetSunAzimuthRad) {
+    std::vector<u8> rawBytes;
+    if (!platform.readBinaryAsset(relativePath, rawBytes) || rawBytes.empty()) {
+        platform.logInfo("TextureLoader", "HDR sky '%s' not found; using procedural urban IBL cubemap", relativePath.c_str());
+        return makePrefilteredEnvCubemap(std::min(baseSize, 128u));
+    }
+
+    int w = 0, h = 0, comp = 0;
+    float* hdrPixels = stbi_loadf_from_memory(
+        rawBytes.data(), static_cast<int>(rawBytes.size()), &w, &h, &comp, 3);
+    if (!hdrPixels || w <= 0 || h <= 0) {
+        if (hdrPixels) {
+            stbi_image_free(hdrPixels);
+        }
+        platform.logError("TextureLoader", "stbi_loadf failed for '%s'; falling back to procedural IBL", relativePath.c_str());
+        return makePrefilteredEnvCubemap(std::min(baseSize, 128u));
+    }
+
+    constexpr f32 kPi = 3.14159265359f;
+    constexpr f32 kTwoPi = 6.28318530718f;
+
+    // Locate brightest upper-hemisphere texel azimuth in the HDRI so we can rotate the sky dome
+    // to align its real solar glow with our dramatic ~22 deg directional shadow caster.
+    f32 maxLum = -1.0f;
+    f32 sunU = 0.5f;
+    const int upperRows = std::max(1, h / 2);
+    for (int y = 0; y < upperRows; y += 2) {
+        for (int x = 0; x < w; x += 2) {
+            const size_t i = (static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)) * 3u;
+            const f32 lum = hdrPixels[i + 0] * 0.2126f + hdrPixels[i + 1] * 0.7152f + hdrPixels[i + 2] * 0.0722f;
+            if (lum > maxLum) {
+                maxLum = lum;
+                sunU = (static_cast<f32>(x) + 0.5f) / static_cast<f32>(w);
+            }
+        }
+    }
+    const f32 detectedAzimuth = (sunU - 0.5f) * kTwoPi;
+    const f32 yawOffsetRad = detectedAzimuth - targetSunAzimuthRad;
+
+    // Bilinear equirectangular HDR sampler with safe firefly clamping for smooth GGX prefiltering
+    auto sampleEquirect = [&](glm::vec3 dir, f32 maxClamp) noexcept -> glm::vec3 {
+        const f32 phi = std::atan2(dir.z, dir.x) + yawOffsetRad;
+        const f32 theta = std::asin(std::clamp(dir.y, -1.0f, 1.0f));
+        f32 u = phi / kTwoPi + 0.5f;
+        u = u - std::floor(u);
+        const f32 v = std::clamp(0.5f - theta / kPi, 0.0f, 1.0f);
+
+        const f32 fx = u * static_cast<f32>(w) - 0.5f;
+        const f32 fy = v * static_cast<f32>(h) - 0.5f;
+        const int x0 = ((static_cast<int>(std::floor(fx)) % w) + w) % w;
+        const int x1 = (x0 + 1) % w;
+        const int y0 = std::clamp(static_cast<int>(std::floor(fy)), 0, h - 1);
+        const int y1 = std::clamp(y0 + 1, 0, h - 1);
+        const f32 tx = fx - std::floor(fx);
+        const f32 ty = fy - std::floor(fy);
+
+        auto fetch = [&](int px, int py) noexcept -> glm::vec3 {
+            const size_t idx = (static_cast<size_t>(py) * static_cast<size_t>(w) + static_cast<size_t>(px)) * 3u;
+            glm::vec3 c(hdrPixels[idx + 0], hdrPixels[idx + 1], hdrPixels[idx + 2]);
+            if (!std::isfinite(c.r) || !std::isfinite(c.g) || !std::isfinite(c.b)) {
+                return glm::vec3(0.0f);
+            }
+            return glm::clamp(c, glm::vec3(0.0f), glm::vec3(maxClamp));
+        };
+
+        const glm::vec3 c00 = fetch(x0, y0);
+        const glm::vec3 c10 = fetch(x1, y0);
+        const glm::vec3 c01 = fetch(x0, y1);
+        const glm::vec3 c11 = fetch(x1, y1);
+        return glm::mix(glm::mix(c00, c10, tx), glm::mix(c01, c11, tx), ty);
+    };
+
+    baseSize = std::clamp(baseSize, 64u, 256u);
+    CubemapData cube;
+    cube.baseSize = baseSize;
+    cube.mipLevels = 5; // mip 0: sharp skybox + mirror, mips 1..3: GGX specular, mip 4: diffuse irradiance
+    cube.mips.resize(cube.mipLevels);
+
+    u32 totalBytes = 0;
+    for (u32 mip = 0; mip < cube.mipLevels; ++mip) {
+        const u32 sz = std::max(1u, baseSize >> mip);
+        const u32 faceBytes = sz * sz * 8u; // RGBA16F = 8 bytes/texel
+        cube.mips[mip] = {sz, totalBytes, faceBytes};
+        totalBytes += faceBytes * 6u;
+    }
+    cube.bytes.resize(totalBytes);
+
+    for (u32 mip = 0; mip < cube.mipLevels; ++mip) {
+        const u32 sz = cube.mips[mip].size;
+        const f32 roughness = static_cast<f32>(mip) / static_cast<f32>(cube.mipLevels - 1);
+        const u32 sampleCount = (mip == 0) ? 1u : ((mip == 1) ? 16u : ((mip == 2) ? 24u : ((mip == 3) ? 32u : 48u)));
+        const f32 clampVal = (mip == 0) ? 32.0f : 14.0f;
+
+        for (u32 face = 0; face < 6; ++face) {
+            u16* dst = reinterpret_cast<u16*>(
+                cube.bytes.data() + cube.mips[mip].byteOffset + face * cube.mips[mip].faceByteSize);
+
+            for (u32 y = 0; y < sz; ++y) {
+                const f32 v = ((static_cast<f32>(y) + 0.5f) / static_cast<f32>(sz)) * 2.0f - 1.0f;
+                for (u32 x = 0; x < sz; ++x) {
+                    const f32 u = ((static_cast<f32>(x) + 0.5f) / static_cast<f32>(sz)) * 2.0f - 1.0f;
+                    const glm::vec3 N = cubemapFaceDir(face, u, v);
+
+                    glm::vec3 prefiltered(0.0f);
+                    if (mip == 0) {
+                        prefiltered = sampleEquirect(N, clampVal);
+                    } else {
+                        const glm::vec3 V = N;
+                        f32 totalWeight = 0.0f;
+                        for (u32 s = 0; s < sampleCount; ++s) {
+                            const glm::vec2 xi(static_cast<f32>(s) / static_cast<f32>(sampleCount),
+                                               radicalInverseVdC(s));
+                            const glm::vec3 H = importanceSampleGGX(xi, N, std::max(roughness, 0.08f));
+                            const glm::vec3 L = glm::normalize(2.0f * glm::dot(V, H) * H - V);
+                            const f32 NdotL = std::max(glm::dot(N, L), 0.0f);
+                            if (NdotL > 0.0f) {
+                                prefiltered += sampleEquirect(L, clampVal) * NdotL;
+                                totalWeight += NdotL;
+                            }
+                        }
+                        prefiltered = (totalWeight > 1e-4f) ? (prefiltered / totalWeight) : sampleEquirect(N, clampVal);
+                    }
+
+                    const size_t idx = (static_cast<size_t>(y) * sz + x) * 4u;
+                    dst[idx + 0] = floatToHalf(prefiltered.r);
+                    dst[idx + 1] = floatToHalf(prefiltered.g);
+                    dst[idx + 2] = floatToHalf(prefiltered.b);
+                    dst[idx + 3] = floatToHalf(1.0f);
+                }
+            }
+        }
+    }
+
+    stbi_image_free(hdrPixels);
+    platform.logInfo("TextureLoader", "Loaded real HDRI '%s' (%dx%d) -> %ux%u x5 RGBA16F IBL cubemap (sun peak=%.1f)",
+                     relativePath.c_str(), w, h, baseSize, baseSize, maxLum);
+    return cube;
+}
+
 bool TextureLoader::loadFromAsset(const PlatformServices& platform,
                                   const std::string& relativePath,
                                   bool srgb,

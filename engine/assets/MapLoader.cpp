@@ -121,6 +121,8 @@ struct MapBuilder {
                     f32 roughness,
                     i32 albedoTex = -1,
                     i32 normalTex = -1,
+                    i32 mrTex = -1,
+                    i32 occlusionTex = -1,
                     glm::vec3 emissive = {0.0f, 0.0f, 0.0f},
                     f32 emissiveStrength = 1.0f,
                     bool useLightmap = true) {
@@ -130,6 +132,9 @@ struct MapBuilder {
         m.roughnessFactor = roughness;
         m.albedoTexIndex = albedoTex;
         m.normalTexIndex = normalTex;
+        m.mrTexIndex = mrTex;
+        m.occlusionTexIndex = occlusionTex;
+        m.occlusionStrength = (occlusionTex >= 0) ? 0.92f : 1.0f;
         m.emissiveFactor = emissive;
         m.emissiveStrength = emissiveStrength;
         m.emissiveTexIndex = (glm::dot(emissive, emissive) > 1e-4f) ? 0 : 2;
@@ -575,159 +580,281 @@ void MapLoader::populateDefaultUrbanManifest(MapManifest& outManifest) {
     };
 }
 
-void MapLoader::buildProceduralUrbanDistrict(i32 lightmapTexIdx,
+void MapLoader::buildProceduralUrbanDistrict(const PlatformServices& platform,
+                                             bool astcSupported,
+                                             i32 lightmapTexIdx,
                                              LoadedSceneData& outScene,
                                              MapManifest& outManifest) {
-    outScene.loadedMapName = "URBAN_DISTRICT_3LANE";
+    outScene.loadedMapName = "URBAN_DISTRICT_PBR";
     MapBuilder b{outScene, lightmapTexIdx};
 
-    // Synthesize distinct surface textures (128x128 tileable) once at map load
-    const i32 asphaltTex = b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {56, 58, 62}, 14);
-    const i32 concreteTex = b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {158, 154, 146}, 12);
-    const i32 facadeWarmTex = b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {178, 162, 138}, 10);
-    const i32 facadeCoolTex = b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {136, 142, 148}, 10);
-    const i32 metalOliveTex = b.makeSurfaceTexture(128, SurfaceMaterial::Metal, {74, 88, 68}, 10);
-    const i32 metalRustTex = b.makeSurfaceTexture(128, SurfaceMaterial::Metal, {136, 72, 56}, 12);
-    const i32 metalSteelTex = b.makeSurfaceTexture(128, SurfaceMaterial::Metal, {88, 94, 102}, 9);
-    const i32 woodTex = b.makeSurfaceTexture(128, SurfaceMaterial::Wood, {148, 114, 76}, 11);
-    const i32 dirtTex = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt, {104, 84, 62}, 16);
+    // Helper to load a real Poly Haven CC0 photoscanned PBR set (diffuse, normal GL, ARM / roughness / AO)
+    struct PbrSet {
+        i32 albedo = -1;
+        i32 normal = -1;
+        i32 mr = -1;
+        i32 ao = -1;
+        bool loaded = false;
+    };
+    auto loadPbrSet = [&](const std::string& folder) -> PbrSet {
+        PbrSet set{};
+        ImageData img{};
+        if (TextureLoader::loadFromAsset(platform, folder + "/diffuse.jpg", true, astcSupported, img)) {
+            outScene.textures.push_back(std::move(img));
+            set.albedo = static_cast<i32>(outScene.textures.size() - 1);
+            set.loaded = true;
+        }
+        img = ImageData{};
+        if (TextureLoader::loadFromAsset(platform, folder + "/normal.jpg", false, astcSupported, img)) {
+            outScene.textures.push_back(std::move(img));
+            set.normal = static_cast<i32>(outScene.textures.size() - 1);
+        }
+        // Poly Haven ARM packs R = AO, G = Roughness, B = Metallic (exact match for glTF mrMap + occlusionMap)
+        img = ImageData{};
+        if (TextureLoader::loadFromAsset(platform, folder + "/arm.jpg", false, astcSupported, img)) {
+            outScene.textures.push_back(std::move(img));
+            set.mr = static_cast<i32>(outScene.textures.size() - 1);
+            set.ao = set.mr;
+        } else {
+            img = ImageData{};
+            if (TextureLoader::loadFromAsset(platform, folder + "/roughness.jpg", false, astcSupported, img)) {
+                outScene.textures.push_back(std::move(img));
+                set.mr = static_cast<i32>(outScene.textures.size() - 1);
+            }
+            img = ImageData{};
+            if (TextureLoader::loadFromAsset(platform, folder + "/ao.jpg", false, astcSupported, img)) {
+                outScene.textures.push_back(std::move(img));
+                set.ao = static_cast<i32>(outScene.textures.size() - 1);
+            }
+        }
+        return set;
+    };
 
-    const u32 matAsphalt   = b.addMaterial({0.95f, 0.95f, 0.96f, 1.0f}, 0.04f, 0.90f, asphaltTex);
-    const u32 matConcrete  = b.addMaterial({0.96f, 0.95f, 0.92f, 1.0f}, 0.04f, 0.86f, concreteTex);
-    const u32 matFacadeA   = b.addMaterial({0.96f, 0.93f, 0.88f, 1.0f}, 0.05f, 0.84f, facadeWarmTex);
-    const u32 matFacadeB   = b.addMaterial({0.92f, 0.94f, 0.96f, 1.0f}, 0.06f, 0.82f, facadeCoolTex);
-    const u32 matMetalOlv  = b.addMaterial({0.94f, 0.96f, 0.92f, 1.0f}, 0.72f, 0.42f, metalOliveTex);
-    const u32 matMetalRust = b.addMaterial({0.96f, 0.92f, 0.90f, 1.0f}, 0.68f, 0.48f, metalRustTex);
-    const u32 matSteel     = b.addMaterial({0.92f, 0.94f, 0.96f, 1.0f}, 0.84f, 0.34f, metalSteelTex);
-    const u32 matWood      = b.addMaterial({0.98f, 0.94f, 0.88f, 1.0f}, 0.02f, 0.84f, woodTex);
-    const u32 matDirt      = b.addMaterial({0.96f, 0.92f, 0.86f, 1.0f}, 0.01f, 0.95f, dirtTex);
-    const u32 matGlass     = b.addMaterial({0.10f, 0.14f, 0.18f, 1.0f}, 0.88f, 0.16f, -1, -1, {0.0f, 0.0f, 0.0f}, 1.0f, false);
-    const u32 matLight     = b.addMaterial({1.0f, 0.92f, 0.78f, 1.0f}, 0.0f, 0.25f, -1, -1, {1.0f, 0.82f, 0.56f}, 4.5f, false);
+    const PbrSet pbrAsphalt  = loadPbrSet("textures/world/asphalt");
+    const PbrSet pbrConcrete = loadPbrSet("textures/world/concrete");
+    const PbrSet pbrBrick    = loadPbrSet("textures/world/brick");
+    const PbrSet pbrMetal    = loadPbrSet("textures/world/metal");
+
+    // Fallback procedural textures only if any photoscanned set is absent, plus wood/dirt accents
+    const i32 fbAsphalt  = pbrAsphalt.loaded  ? pbrAsphalt.albedo  : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {56, 58, 62}, 14);
+    const i32 fbConcrete = pbrConcrete.loaded ? pbrConcrete.albedo : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {158, 154, 146}, 12);
+    const i32 fbBrick    = pbrBrick.loaded    ? pbrBrick.albedo    : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {152, 114, 96}, 12);
+    const i32 fbMetal    = pbrMetal.loaded    ? pbrMetal.albedo    : b.makeSurfaceTexture(128, SurfaceMaterial::Metal, {88, 94, 102}, 10);
+    const i32 woodTex    = b.makeSurfaceTexture(128, SurfaceMaterial::Wood, {148, 114, 76}, 11);
+    const i32 dirtTex    = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt, {104, 84, 62}, 16);
+
+    // Photoscanned PBR world materials (ARM drives roughness/AO/metallic directly when loaded)
+    const u32 matAsphalt   = b.addMaterial({0.90f, 0.91f, 0.94f, 1.0f}, 0.02f, pbrAsphalt.mr >= 0 ? 1.0f : 0.88f,
+                                           fbAsphalt, pbrAsphalt.normal, pbrAsphalt.mr, pbrAsphalt.ao);
+    const u32 matConcrete  = b.addMaterial({0.95f, 0.94f, 0.92f, 1.0f}, 0.02f, pbrConcrete.mr >= 0 ? 1.0f : 0.86f,
+                                           fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
+    const u32 matFacadeA   = b.addMaterial({0.98f, 0.94f, 0.90f, 1.0f}, 0.02f, pbrBrick.mr >= 0 ? 1.0f : 0.84f,
+                                           fbBrick, pbrBrick.normal, pbrBrick.mr, pbrBrick.ao);
+    const u32 matFacadeB   = b.addMaterial({0.84f, 0.87f, 0.90f, 1.0f}, 0.03f, pbrConcrete.mr >= 0 ? 1.0f : 0.84f,
+                                           fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
+    const u32 matMetalOlv  = b.addMaterial({0.66f, 0.74f, 0.62f, 1.0f}, pbrMetal.mr >= 0 ? 0.95f : 0.74f, pbrMetal.mr >= 0 ? 0.92f : 0.42f,
+                                           fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
+    const u32 matMetalRust = b.addMaterial({0.96f, 0.92f, 0.90f, 1.0f}, pbrMetal.mr >= 0 ? 0.95f : 0.70f, pbrMetal.mr >= 0 ? 0.95f : 0.48f,
+                                           fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
+    const u32 matSteel     = b.addMaterial({0.78f, 0.82f, 0.86f, 1.0f}, pbrMetal.mr >= 0 ? 1.0f : 0.84f, pbrMetal.mr >= 0 ? 0.82f : 0.34f,
+                                           fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
+    const u32 matWood      = b.addMaterial({0.94f, 0.90f, 0.84f, 1.0f}, 0.02f, 0.84f, woodTex, pbrConcrete.normal);
+    const u32 matDirt      = b.addMaterial({0.92f, 0.88f, 0.82f, 1.0f}, 0.01f, 0.95f, dirtTex, pbrAsphalt.normal);
+    const u32 matGlass     = b.addMaterial({0.08f, 0.11f, 0.15f, 1.0f}, 0.92f, 0.12f, -1, -1, -1, -1, {0.0f, 0.0f, 0.0f}, 1.0f, false);
+    const u32 matLight     = b.addMaterial({1.0f, 0.94f, 0.82f, 1.0f}, 0.0f, 0.20f, -1, -1, -1, -1, {1.0f, 0.84f, 0.56f}, 5.5f, false);
 
     // -------------------------------------------------------------------------
-    // 1. Ground plane: Asphalt streets (East/West alleys & North/South avenues)
-    //    + raised concrete central courtyard plaza
+    // 1. Ground plane: Photoscanned cracked asphalt roads
+    //    + raised weathered concrete central courtyard plaza
     // -------------------------------------------------------------------------
-    b.addBox({-42.0f, -0.40f, -42.0f}, {42.0f, 0.0f, 42.0f}, matAsphalt, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 4.0f);
+    b.addBox({-42.0f, -0.40f, -42.0f}, {42.0f, 0.0f, 42.0f}, matAsphalt, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 4.2f);
     // Raised subtle curb plaza tile in the center courtyard (flush 0.04m curb so player walks seamlessly)
-    b.addBox({-12.5f, 0.0f, -18.0f}, {12.5f, 0.04f, 22.0f}, matConcrete, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 3.0f);
+    b.addBox({-12.5f, 0.0f, -18.0f}, {12.5f, 0.04f, 22.0f}, matConcrete, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 3.4f);
 
     // -------------------------------------------------------------------------
-    // 2. Center Courtyard: Planter Dirt Bed, Jersey Concrete Barriers & Wood Crates
+    // 2. Center Courtyard: Planter Dirt Bed, Monument & Fortifications
     // -------------------------------------------------------------------------
-    // Central urban planter with concrete rim + Dirt center bed
-    b.addBox({-3.6f, 0.0f, -3.2f}, {3.6f, 1.15f, -2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({-3.6f, 0.0f,  2.5f}, {3.6f, 1.15f,  3.2f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({-3.6f, 0.0f, -2.5f}, {-2.9f, 1.15f, 2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({ 2.9f, 0.0f, -2.5f}, { 3.6f, 1.15f, 2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({-2.9f, 0.0f, -2.5f}, { 2.9f, 0.88f, 2.5f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 2.0f);
-    // Central stone obelisk monument on the planter
-    b.addBox({-1.1f, 0.88f, -1.1f}, {1.1f, 3.4f, 1.1f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+    b.addBox({-3.6f, 0.0f, -3.2f}, {3.6f, 1.15f, -2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    b.addBox({-3.6f, 0.0f,  2.5f}, {3.6f, 1.15f,  3.2f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    b.addBox({-3.6f, 0.0f, -2.5f}, {-2.9f, 1.15f, 2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    b.addBox({ 2.9f, 0.0f, -2.5f}, { 3.6f, 1.15f, 2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    b.addBox({-2.9f, 0.0f, -2.5f}, { 2.9f, 0.88f, 2.5f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 2.2f);
+    // Central weathered concrete obelisk monument on the planter
+    b.addBox({-1.1f, 0.88f, -1.1f}, {1.1f, 3.4f, 1.1f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 2.8f);
 
-    // South Courtyard Jersey concrete barriers (player spawn cover & lane control)
-    b.addBox({-7.4f, 0.0f,  9.2f}, {-3.0f, 1.22f, 10.0f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({ 3.0f, 0.0f,  9.2f}, { 7.4f, 1.22f, 10.0f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    // North Courtyard Jersey barriers
-    b.addBox({-7.5f, 0.0f, -12.2f}, {-3.4f, 1.22f, -11.4f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({ 3.4f, 0.0f, -12.2f}, { 7.5f, 1.22f, -11.4f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-
-    // Tactical wooden pallet / supply crate stacks flanking center courtyard
-    b.addBox({-9.2f, 0.0f, -4.4f}, {-6.4f, 1.32f, -2.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
-    b.addBox({-8.8f, 1.32f, -4.1f}, {-7.1f, 2.25f, -2.7f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.2f);
-    b.addBox({ 6.4f, 0.0f, -4.4f}, { 9.2f, 1.32f, -2.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
-    b.addBox({ 7.1f, 1.32f, -4.1f}, { 8.8f, 2.25f, -2.7f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.2f);
+    // Tactical wooden supply crate stacks flanking center courtyard
+    b.addBox({-9.2f, 0.0f, -4.4f}, {-6.4f, 1.32f, -2.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.6f);
+    b.addBox({-8.8f, 1.32f, -4.1f}, {-7.1f, 2.25f, -2.7f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
+    b.addBox({ 6.4f, 0.0f, -4.4f}, { 9.2f, 1.32f, -2.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.6f);
+    b.addBox({ 7.1f, 1.32f, -4.1f}, { 8.8f, 2.25f, -2.7f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
 
     // Sandbag / dirt fortification berms near south spawn flanks
-    b.addBox({-10.5f, 0.0f, 18.0f}, {-6.2f, 1.10f, 19.6f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 1.5f);
-    b.addBox({  6.2f, 0.0f, 18.0f}, {10.5f, 1.10f, 19.6f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 1.5f);
+    b.addBox({-10.5f, 0.0f, 18.0f}, {-6.2f, 1.10f, 19.6f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 1.8f);
+    b.addBox({  6.2f, 0.0f, 18.0f}, {10.5f, 1.10f, 19.6f}, matDirt, SurfaceMaterial::Dirt, true, true, UINT32_MAX, false, 1.8f);
 
     // -------------------------------------------------------------------------
-    // 3. Lane Dividers (Separating Center Courtyard from West & East Alleys)
-    //    with wide connector breezeways at z = -15, z = 0, and z = +15
+    // 3. Lane Dividers (Brick & Concrete Urban Walls with 3 Breezeways)
     // -------------------------------------------------------------------------
-    // West divider walls (x in [-16.2, -13.0])
     b.addBox({-16.2f, 0.0f,   3.4f}, {-13.0f, 5.4f,  11.8f}, matFacadeA, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
     b.addBox({-16.2f, 0.0f, -11.8f}, {-13.0f, 5.4f,  -3.4f}, matFacadeA, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    // East divider walls (x in [13.0, 16.2])
-    b.addBox({ 13.0f, 0.0f,   3.4f}, { 16.2f, 5.4f,  11.8f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    b.addBox({ 13.0f, 0.0f, -11.8f}, { 16.2f, 5.4f,  -3.4f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    b.addBox({ 13.0f, 0.0f,   3.4f}, { 16.2f, 5.4f,  11.8f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+    b.addBox({ 13.0f, 0.0f, -11.8f}, { 16.2f, 5.4f,  -3.4f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
 
     // -------------------------------------------------------------------------
-    // 4. West & East Flanking Alleys: Steel Shipping Containers & Wood Barricades
+    // 4. West & East Flanking Alleys: Corrugated Metal Containers & Barricades
     // -------------------------------------------------------------------------
-    // West Alley containers (Metal) & crates (Wood)
-    b.addBox({-23.4f, 0.0f,  -9.2f}, {-20.4f, 2.75f,  -2.2f}, matMetalOlv, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.2f);
-    b.addBox({-29.8f, 0.0f,   2.2f}, {-26.8f, 2.75f,   8.8f}, matMetalRust, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.2f);
-    b.addBox({-26.6f, 0.0f,  10.2f}, {-23.8f, 1.32f,  12.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.3f);
-    b.addBox({-24.2f, 0.0f, -17.5f}, {-20.2f, 1.25f, -16.6f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+    b.addBox({-23.4f, 0.0f,  -9.2f}, {-20.4f, 2.75f,  -2.2f}, matMetalOlv, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.6f);
+    b.addBox({-29.8f, 0.0f,   2.2f}, {-26.8f, 2.75f,   8.8f}, matMetalRust, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.6f);
+    b.addBox({-26.6f, 0.0f,  10.2f}, {-23.8f, 1.32f,  12.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.5f);
 
-    // East Alley containers (Metal) & crates (Wood)
-    b.addBox({ 20.4f, 0.0f,  -9.2f}, { 23.4f, 2.75f,  -2.2f}, matMetalRust, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.2f);
-    b.addBox({ 26.8f, 0.0f,   2.2f}, { 29.8f, 2.75f,   8.8f}, matMetalOlv, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.2f);
-    b.addBox({ 23.8f, 0.0f,  10.2f}, { 26.6f, 1.32f,  12.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.3f);
-    b.addBox({ 20.2f, 0.0f, -17.5f}, { 24.2f, 1.25f, -16.6f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+    b.addBox({ 20.4f, 0.0f,  -9.2f}, { 23.4f, 2.75f,  -2.2f}, matMetalRust, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.6f);
+    b.addBox({ 26.8f, 0.0f,   2.2f}, { 29.8f, 2.75f,   8.8f}, matMetalOlv, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.6f);
+    b.addBox({ 23.8f, 0.0f,  10.2f}, { 26.6f, 1.32f,  12.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.5f);
 
     // -------------------------------------------------------------------------
     // 5. Elevated Overwatch Catwalk (y = 4.2m) + Steel Railings + Concrete Ramps
     // -------------------------------------------------------------------------
     const f32 catY = 4.2f;
-    // Main east-west steel catwalk deck spanning the north courtyard
-    b.addBox({-16.2f, catY - 0.30f, -21.8f}, {16.2f, catY, -18.2f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
-    // Steel support columns under catwalk
-    b.addBox({-12.4f, 0.0f, -21.6f}, {-11.7f, catY - 0.30f, -20.9f}, matSteel, SurfaceMaterial::Metal, true, true);
-    b.addBox({ 11.7f, 0.0f, -21.6f}, { 12.4f, catY - 0.30f, -20.9f}, matSteel, SurfaceMaterial::Metal, true, true);
-    // Catwalk chest-high metal guardrails with firing gaps
-    b.addBox({-11.5f, catY, -18.45f}, {-2.6f, catY + 1.05f, -18.20f}, matSteel, SurfaceMaterial::Metal, true, true);
-    b.addBox({  2.6f, catY, -18.45f}, {11.5f, catY + 1.05f, -18.20f}, matSteel, SurfaceMaterial::Metal, true, true);
-    b.addBox({ -2.6f, catY, -21.80f}, { 2.6f, catY + 1.05f, -21.55f}, matSteel, SurfaceMaterial::Metal, true, true);
+    b.addBox({-16.2f, catY - 0.30f, -21.8f}, {16.2f, catY, -18.2f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.4f);
+    b.addBox({-12.4f, 0.0f, -21.6f}, {-11.7f, catY - 0.30f, -20.9f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
+    b.addBox({ 11.7f, 0.0f, -21.6f}, { 12.4f, catY - 0.30f, -20.9f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
+    b.addBox({-11.5f, catY, -18.45f}, {-2.6f, catY + 1.05f, -18.20f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
+    b.addBox({  2.6f, catY, -18.45f}, {11.5f, catY + 1.05f, -18.20f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
+    b.addBox({ -2.6f, catY, -21.80f}, { 2.6f, catY + 1.05f, -21.55f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
 
-    // Elevated side balcony decks connecting ramps to main catwalk
-    b.addBox({-19.2f, catY - 0.30f, -21.8f}, {-16.2f, catY, -14.8f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
-    b.addBox({ 16.2f, catY - 0.30f, -21.8f}, { 19.2f, catY, -14.8f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
+    b.addBox({-19.2f, catY - 0.30f, -21.8f}, {-16.2f, catY, -14.8f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.4f);
+    b.addBox({ 16.2f, catY - 0.30f, -21.8f}, { 19.2f, catY, -14.8f}, matSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.4f);
 
-    // Walkable concrete access ramps (11m horizontal run for 4.2m rise -> ~20.9 deg slope)
     b.addRampZ(-19.2f, -16.4f, -3.8f, -14.8f, 0.0f, catY, matConcrete, SurfaceMaterial::Concrete);
     b.addRampZ( 16.4f,  19.2f, -3.8f, -14.8f, 0.0f, catY, matConcrete, SurfaceMaterial::Concrete);
 
     // -------------------------------------------------------------------------
     // 6. Indoor Concrete Underpass (z in [-33.0, -23.5], x in [-26.0, 26.0])
     // -------------------------------------------------------------------------
-    // Heavy reinforced concrete underpass roof slab (ceiling at y = 4.6m)
-    b.addBox({-26.0f, 4.6f, -33.2f}, {26.0f, 5.8f, -23.4f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    // Back north retaining wall of underpass
-    b.addBox({-26.0f, 0.0f, -33.4f}, {26.0f, 5.8f, -32.2f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
-    // Support concrete columns inside underpass providing tactical cover
-    b.addBox({-15.5f, 0.0f, -28.8f}, {-14.1f, 4.6f, -27.4f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({ -8.6f, 0.0f, -28.0f}, { -7.2f, 4.6f, -26.6f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({  7.2f, 0.0f, -28.0f}, {  8.6f, 4.6f, -26.6f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({ 14.1f, 0.0f, -28.8f}, { 15.5f, 4.6f, -27.4f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    // Warm overhead tactical fluorescent light strips inside the underpass
+    b.addBox({-26.0f, 4.6f, -33.2f}, {26.0f, 5.8f, -23.4f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+    b.addBox({-26.0f, 0.0f, -33.4f}, {26.0f, 5.8f, -32.2f}, matFacadeB, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+    b.addBox({-15.5f, 0.0f, -28.8f}, {-14.1f, 4.6f, -27.4f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    b.addBox({ -8.6f, 0.0f, -28.0f}, { -7.2f, 4.6f, -26.6f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    b.addBox({  7.2f, 0.0f, -28.0f}, {  8.6f, 4.6f, -26.6f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    b.addBox({ 14.1f, 0.0f, -28.8f}, { 15.5f, 4.6f, -27.4f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.0f);
+    // Warm overhead tactical fluorescent light strips inside the underpass (blooms in HDR)
     b.addBox({-12.0f, 4.46f, -28.4f}, {-6.0f, 4.60f, -28.0f}, matLight, SurfaceMaterial::Metal, false, false);
     b.addBox({  6.0f, 4.46f, -28.4f}, {12.0f, 4.60f, -28.0f}, matLight, SurfaceMaterial::Metal, false, false);
     b.addBox({ -3.0f, 4.46f, -25.4f}, { 3.0f, 4.60f, -25.0f}, matLight, SurfaceMaterial::Metal, false, false);
 
     // -------------------------------------------------------------------------
     // 7. Perimeter Multi-Story Urban Buildings (HLOD Clusters 0..7)
-    //    Swaps to single simplified proxy draw beyond 65m
     // -------------------------------------------------------------------------
-    // West Perimeter Buildings (North & South blocks)
     b.addBuildingCluster({-41.0f, 0.0f, -34.0f}, {-31.5f, 13.5f,  -4.0f}, matFacadeA, matConcrete, matSteel, matGlass, outManifest);
     b.addBuildingCluster({-41.0f, 0.0f,   2.0f}, {-31.5f, 11.0f,  34.0f}, matFacadeB, matConcrete, matSteel, matGlass, outManifest);
-    // East Perimeter Buildings (North & South blocks)
     b.addBuildingCluster({ 31.5f, 0.0f, -34.0f}, { 41.0f, 14.2f,  -4.0f}, matFacadeB, matConcrete, matSteel, matGlass, outManifest);
     b.addBuildingCluster({ 31.5f, 0.0f,   2.0f}, { 41.0f, 11.8f,  34.0f}, matFacadeA, matConcrete, matSteel, matGlass, outManifest);
-    // North Skyline Buildings rising behind the Underpass
     b.addBuildingCluster({-31.0f, 0.0f, -42.0f}, { -4.0f, 16.5f, -33.4f}, matFacadeA, matConcrete, matSteel, matGlass, outManifest);
     b.addBuildingCluster({  4.0f, 0.0f, -42.0f}, { 31.0f, 15.0f, -33.4f}, matFacadeB, matConcrete, matSteel, matGlass, outManifest);
-    // South Perimeter Buildings behind Player Spawn
     b.addBuildingCluster({-31.0f, 0.0f,  32.5f}, { -5.0f, 12.0f,  41.5f}, matFacadeB, matConcrete, matSteel, matGlass, outManifest);
     b.addBuildingCluster({  5.0f, 0.0f,  32.5f}, { 31.0f, 13.2f,  41.5f}, matFacadeA, matConcrete, matSteel, matGlass, outManifest);
 
     // Perimeter low security boundary walls plugging alley gaps so nobody leaves the arena
-    b.addBox({-32.0f, 0.0f,  32.0f}, { 32.0f, 4.5f,  32.8f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({ -5.0f, 0.0f, -34.0f}, {  5.0f, 9.5f, -33.0f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({-32.0f, 0.0f,  -4.5f}, {-31.2f, 4.5f,   2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true);
-    b.addBox({ 31.2f, 0.0f,  -4.5f}, { 32.0f, 4.5f,   2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+    b.addBox({-32.0f, 0.0f,  32.0f}, { 32.0f, 4.5f,  32.8f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+    b.addBox({ -5.0f, 0.0f, -34.0f}, {  5.0f, 9.5f, -33.0f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+    b.addBox({-32.0f, 0.0f,  -4.5f}, {-31.2f, 4.5f,   2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+    b.addBox({ 31.2f, 0.0f,  -4.5f}, { 32.0f, 4.5f,   2.5f}, matConcrete, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.4f);
+
+    // -------------------------------------------------------------------------
+    // 8. Real Scanned CC0 Poly Haven Urban Props (.glb) with Jolt OBB Collisions
+    //    Replaces flat cover silhouettes across the 3-lane courtyard, alleys & underpass
+    // -------------------------------------------------------------------------
+    const std::vector<PropPlacement> barrierPlacements = {
+        // South Courtyard tactical Jersey barriers (paired angled roadblocks)
+        { { -6.1f, 0.04f,  9.6f },  4.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { { -4.2f, 0.04f,  9.6f }, -3.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { {  4.2f, 0.04f,  9.6f },  3.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { {  6.1f, 0.04f,  9.6f }, -5.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        // North Courtyard roadblocks
+        { { -6.4f, 0.04f, -11.8f },  2.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { { -4.5f, 0.04f, -11.8f }, -4.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { {  4.5f, 0.04f, -11.8f },  4.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { {  6.4f, 0.04f, -11.8f }, -2.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        // West & East Alley north choke barriers
+        { {-22.8f, 0.00f, -17.0f },  6.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { {-21.0f, 0.00f, -17.0f }, -3.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { { 21.0f, 0.00f, -17.0f },  3.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        { { 22.8f, 0.00f, -17.0f }, -6.0f, 1.15f, SurfaceMaterial::Concrete, true, true },
+        // South spawn lane flank barriers
+        { { -3.6f, 0.04f,  20.6f }, 16.0f, 1.10f, SurfaceMaterial::Concrete, true, true },
+        { {  3.6f, 0.04f,  20.6f }, -16.0f, 1.10f, SurfaceMaterial::Concrete, true, true },
+    };
+    const bool loadedBarriers = GltfLoader::loadPropInstances(
+        platform, "props/concrete_barrier.glb", astcSupported, lightmapTexIdx, barrierPlacements, outScene);
+    if (!loadedBarriers) {
+        // Safe fallback boxes only if barrier GLB is missing
+        b.addBox({-7.4f, 0.0f,  9.2f}, {-3.0f, 1.22f, 10.0f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+        b.addBox({ 3.0f, 0.0f,  9.2f}, { 7.4f, 1.22f, 10.0f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+        b.addBox({-7.5f, 0.0f, -12.2f}, {-3.4f, 1.22f, -11.4f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+        b.addBox({ 3.4f, 0.0f, -12.2f}, { 7.5f, 1.22f, -11.4f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+        b.addBox({-24.2f, 0.0f, -17.5f}, {-20.2f, 1.25f, -16.6f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+        b.addBox({ 20.2f, 0.0f, -17.5f}, { 24.2f, 1.25f, -16.6f}, matConcrete, SurfaceMaterial::Concrete, true, true);
+    }
+
+    // Weathered industrial oil drums clustered by containers, walls, and underpass columns
+    const std::vector<PropPlacement> barrelPlacements = {
+        { { -12.2f, 0.04f,  11.0f },  15.0f, 1.10f, SurfaceMaterial::Metal, true, true },
+        { { -11.5f, 0.04f,  10.3f }, 125.0f, 1.10f, SurfaceMaterial::Metal, true, true },
+        { {  12.2f, 0.04f,  11.0f },  45.0f, 1.10f, SurfaceMaterial::Metal, true, true },
+        { {  11.5f, 0.04f,  10.2f }, 210.0f, 1.10f, SurfaceMaterial::Metal, true, true },
+        { { -19.6f, 0.00f,  -2.4f },  30.0f, 1.12f, SurfaceMaterial::Metal, true, true },
+        { { -19.6f, 0.00f,  -3.2f }, 165.0f, 1.12f, SurfaceMaterial::Metal, true, true },
+        { {  19.6f, 0.00f,  -2.4f },  72.0f, 1.12f, SurfaceMaterial::Metal, true, true },
+        { {  19.6f, 0.00f,  -3.2f }, 290.0f, 1.12f, SurfaceMaterial::Metal, true, true },
+        { {  -4.3f, 0.04f,   2.8f },  55.0f, 1.08f, SurfaceMaterial::Metal, true, true },
+        { {   4.3f, 0.04f,  -2.8f }, 190.0f, 1.08f, SurfaceMaterial::Metal, true, true },
+        { { -14.8f, 0.00f, -26.5f },  10.0f, 1.10f, SurfaceMaterial::Metal, true, true },
+        { {  14.8f, 0.00f, -26.5f }, 140.0f, 1.10f, SurfaceMaterial::Metal, true, true },
+    };
+    GltfLoader::loadPropInstances(
+        platform, "props/oil_barrel.glb", astcSupported, lightmapTexIdx, barrelPlacements, outScene);
+
+    // Scanned wooden supply crates scattered around courtyard cover & alleys
+    const std::vector<PropPlacement> cratePlacements = {
+        { { -8.3f, 0.04f,   9.7f },  14.0f, 1.45f, SurfaceMaterial::Wood, true, true },
+        { { -8.1f, 0.55f,   9.6f }, -22.0f, 1.35f, SurfaceMaterial::Wood, false, true },
+        { {  8.3f, 0.04f,   9.7f }, -18.0f, 1.45f, SurfaceMaterial::Wood, true, true },
+        { { -10.0f, 0.04f, -3.5f },  25.0f, 1.50f, SurfaceMaterial::Wood, true, true },
+        { {  10.0f, 0.04f, -3.5f }, -20.0f, 1.50f, SurfaceMaterial::Wood, true, true },
+        { { -25.2f, 0.00f,  13.2f },  12.0f, 1.55f, SurfaceMaterial::Wood, true, true },
+        { {  25.2f, 0.00f,  13.2f }, -14.0f, 1.55f, SurfaceMaterial::Wood, true, true },
+        { {  -5.4f, 0.00f, -31.2f },   8.0f, 1.55f, SurfaceMaterial::Wood, true, true },
+        { {   5.4f, 0.00f, -31.2f }, -11.0f, 1.55f, SurfaceMaterial::Wood, true, true },
+        { {  -6.8f, catY,  -20.8f },   6.0f, 1.45f, SurfaceMaterial::Wood, true, true },
+        { {   6.8f, catY,  -20.8f },  -9.0f, 1.45f, SurfaceMaterial::Wood, true, true },
+    };
+    GltfLoader::loadPropInstances(
+        platform, "props/wooden_crate.glb", astcSupported, lightmapTexIdx, cratePlacements, outScene);
+
+    // Urban street electrical utility cabinets against lane divider walls & building facades
+    const std::vector<PropPlacement> utilityPlacements = {
+        { { -12.6f, 0.04f,   6.8f },  90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
+        { {  12.6f, 0.04f,   6.8f }, -90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
+        { { -12.6f, 0.04f,  -7.5f },  90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
+        { {  12.6f, 0.04f,  -7.5f }, -90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
+        { { -30.8f, 0.00f,  -9.0f },  90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
+        { {  30.8f, 0.00f,  -9.0f }, -90.0f, 1.15f, SurfaceMaterial::Metal, true, true },
+    };
+    GltfLoader::loadPropInstances(
+        platform, "props/utility_box.glb", astcSupported, lightmapTexIdx, utilityPlacements, outScene);
+
+    // Tactical steel ammo cans resting on top of crates, planters, and catwalk positions
+    const std::vector<PropPlacement> ammoPlacements = {
+        { {  -2.2f, 1.15f,   2.85f },  28.0f, 1.6f, SurfaceMaterial::Metal, false, true },
+        { {   2.2f, 1.15f,  -2.85f }, 145.0f, 1.6f, SurfaceMaterial::Metal, false, true },
+        { {  -7.8f, 2.25f,  -3.4f  }, -35.0f, 1.6f, SurfaceMaterial::Metal, false, true },
+        { {   7.8f, 2.25f,  -3.4f  },  42.0f, 1.6f, SurfaceMaterial::Metal, false, true },
+        { {   0.0f, catY,  -19.1f  },  12.0f, 1.7f, SurfaceMaterial::Metal, false, true },
+        { {  -8.1f, 0.04f,  17.4f  },  18.0f, 1.7f, SurfaceMaterial::Metal, false, true },
+        { {   8.1f, 0.04f,  17.4f  }, -24.0f, 1.7f, SurfaceMaterial::Metal, false, true },
+    };
+    GltfLoader::loadPropInstances(
+        platform, "props/ammo_box.glb", astcSupported, lightmapTexIdx, ammoPlacements, outScene);
 
     populateDefaultUrbanManifest(outManifest);
 }
@@ -773,8 +900,8 @@ bool MapLoader::loadUrbanDistrict(const PlatformServices& platform,
         return true;
     }
 
-    // Build upgraded 3-lane procedural urban district exporting the exact same MapManifest
-    buildProceduralUrbanDistrict(mapLightmapIdx, outScene, outManifest);
+    // Build upgraded 3-lane urban district with real Poly Haven PBR textures & scanned .glb props
+    buildProceduralUrbanDistrict(platform, astcSupported, mapLightmapIdx, outScene, outManifest);
     return true;
 }
 

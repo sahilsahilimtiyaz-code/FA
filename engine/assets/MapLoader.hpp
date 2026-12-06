@@ -44,7 +44,9 @@ public:
 private:
     static bool parseManifestJson(const std::string& jsonText, MapManifest& outManifest);
     static void populateDefaultUrbanManifest(MapManifest& outManifest);
-    static void buildProceduralUrbanDistrict(i32 lightmapTexIdx,
+    static void buildProceduralUrbanDistrict(const PlatformServices& platform,
+                                             bool astcSupported,
+                                             i32 lightmapTexIdx,
                                              LoadedSceneData& outScene,
                                              MapManifest& outManifest);
 };

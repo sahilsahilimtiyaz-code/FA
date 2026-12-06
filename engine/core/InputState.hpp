@@ -28,8 +28,13 @@ struct InputState {
     bool toggleTelemetryPressed = false;
     bool telemetryPillHeld = false;
 
-    // Cycle quality profile debug trigger
+    // Cycle quality profile debug trigger & interactive Graphics Settings menu
     bool cycleQualityPressed = false;
+    bool toggleSettingsPressed = false;
+    bool settingsBtnHeld = false;
+    bool uiTapJustPressed = false;
+    f32 uiTapX = 0.0f;
+    f32 uiTapY = 0.0f;
 
     // Logical screen dimensions (in pixels, post-orientation) for touch HUD
     f32 screenWidth = 1280.0f;
