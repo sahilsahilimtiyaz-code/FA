@@ -71,6 +71,7 @@ struct CombatRenderState {
     f32 fireFlash = 0.0f;
     f32 reloadFlash = 0.0f;
     f32 swapFlash = 0.0f;
+    f32 inspectFlash = 0.0f;
     f32 qualityFlash = 0.0f;
     const DamageIndicatorArc* damageArcs = nullptr;
     u32 damageArcCount = 0;

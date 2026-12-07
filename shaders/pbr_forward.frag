@@ -186,8 +186,60 @@ vec3 EvaluateBRDF(vec3 N, vec3 V, vec3 L, vec3 radiance, vec3 baseColor, float m
 void main() {
     float surfaceClass = material.detailParams.x;
 
-    // Surface class 4: Unlit glowing holographic red-dot reticle (linear HDR so Bloom gives crisp halo)
+    // Surface class 4: Holographic/AR-coated optic lens (detailStrength > 0.5) or unlit glowing dot/dial
     if (surfaceClass > 3.5 && surfaceClass < 4.5) {
+        if (material.detailParams.y > 0.5) {
+            vec2 lensUv = inUv0 * 2.0 - 1.0;
+            float r = length(lensUv);
+            if (r > 1.0) {
+                discard;
+            }
+
+            vec3 geomN = normalize(inWorldNormal);
+            vec3 V = normalize(frame.cameraPos.xyz - inWorldPos);
+            vec3 T = inWorldTangent.xyz;
+            vec3 B = vec3(0.0, 1.0, 0.0);
+            if (dot(T, T) > 1e-4) {
+                T = normalize(T - dot(T, geomN) * geomN);
+                B = cross(geomN, T) * inWorldTangent.w;
+            } else {
+                vec3 upRef = (abs(geomN.y) < 0.99) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+                T = normalize(cross(upRef, geomN));
+                B = cross(geomN, T);
+            }
+
+            // Outer anti-reflective optical bezel ring
+            if (r >= 0.87) {
+                vec3 reflDir = reflect(-V, geomN);
+                vec3 envRefl = textureLod(envCubemap, reflDir, 0.35).rgb;
+                float rimFresnel = pow(clamp(1.0 - max(dot(geomN, V), 0.0), 0.0, 1.0), 3.0);
+                vec3 arTint = vec3(0.03, 0.14, 0.12) + envRefl * (0.28 + 0.42 * rimFresnel);
+                outColor = vec4(arTint, 1.0);
+                return;
+            }
+
+            // Parallax-collimated holographic reticle on transparent optical aperture
+            vec2 parallax = vec2(dot(T, V), dot(B, V)) * 0.14;
+            vec2 rp = lensUv + parallax;
+            float rr = length(rp);
+
+            float dotCore = 1.0 - smoothstep(0.016, 0.044, rr);
+            float ringDist = abs(rr - 0.34);
+            float outerRing = 1.0 - smoothstep(0.012, 0.030, ringDist);
+            float ticks = (step(0.16, rr) * (1.0 - step(0.42, rr))) *
+                          max(1.0 - smoothstep(0.008, 0.022, abs(rp.x)),
+                              1.0 - smoothstep(0.008, 0.022, abs(rp.y)));
+            float centerGap = smoothstep(0.08, 0.15, rr);
+            float reticleMask = clamp(max(dotCore, max(outerRing * 0.82, ticks * centerGap * 0.78)), 0.0, 1.0);
+
+            if (reticleMask < 0.14) {
+                discard;
+            }
+
+            vec3 retCol = material.emissiveFactor.rgb * (material.mrEmissive.z * 0.65 * reticleMask);
+            outColor = vec4(retCol, 1.0);
+            return;
+        }
         vec3 reticleCol = material.emissiveFactor.rgb * (material.mrEmissive.z * 0.45);
         outColor = vec4(reticleCol, 1.0);
         return;
@@ -216,8 +268,8 @@ void main() {
         T = normalize(T - dot(T, geomN) * geomN);
         B = cross(geomN, T) * inWorldTangent.w;
         vec3 nSample = texture(normalMap, inUv0).xyz * 2.0 - 1.0;
-        // Boost normal-map relief on world photoscanned surfaces so raking 22-deg sunlight catches masonry & asphalt grit
-        float normalScale = isViewmodel ? 1.05 : 1.48;
+        // Boost normal-map relief on guns (machining marks/knurling) and world photoscanned surfaces
+        float normalScale = isViewmodel ? 1.28 : 1.48;
         nSample.xy *= normalScale;
         N = normalize(T * nSample.x + B * nSample.y + geomN * max(nSample.z, 0.05));
     } else {
@@ -344,15 +396,30 @@ void main() {
 
     vec3 ambient = kD_amb * baseColor.rgb * envDiffuse * ao + envSpec;
 
-    // Subtle weapon rim-light & fabric cloth sheen so rifles and gloves pop crisply against shadowed cover
+    // Viewmodel gun-oil / anodized clearcoat GGX + HDRI cubemap reflections + fabric rim sheen
     if (isViewmodel) {
+        if (surfaceClass > 0.5 && surfaceClass < 2.5) {
+            float coatWeight = (surfaceClass < 1.5) ? 0.54 : 0.24;
+            float coatRough = clamp(roughness * 0.40, 0.07, 0.22);
+            vec3 H_sun = normalize(V + L);
+            float coatNdf = DistributionGGX(N, H_sun, coatRough);
+            float coatG = GeometrySmith(N, V, L, coatRough);
+            float coatF_sun = 0.045 + (1.0 - 0.045) * pow(clamp(1.0 - max(dot(H_sun, V), 0.0), 0.0, 1.0), 5.0);
+            float sunCoatSpec = (coatNdf * coatG * coatF_sun) / max(4.0 * NdotV * max(NdotL, 0.001), 0.001);
+            Lo += sunRadiance * (sunCoatSpec * NdotL * shadow * coatWeight);
+
+            float coatF_env = 0.045 + (1.0 - 0.045) * pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
+            vec3 coatEnv = textureLod(envCubemap, R, coatRough * MAX_ENV_LOD).rgb;
+            ambient += coatEnv * (coatF_env * coatWeight * specOcc * 0.92);
+        }
+
         float fresnelRim = pow(clamp(1.0 - NdotV, 0.0, 1.0), 3.4);
         float skyFacing = smoothstep(-0.25, 0.65, N.y);
         if (surfaceClass > 2.5 && surfaceClass < 3.5) {
             ambient += baseColor.rgb * frame.shCoeffs[0].rgb * fresnelRim * 0.35;
         } else {
             vec3 rimCol = mix(frame.shCoeffs[2].rgb, frame.shCoeffs[0].rgb, skyFacing);
-            ambient += rimCol * fresnelRim * mix(0.14, 0.32, metallic) * (0.55 + 0.45 * shadow);
+            ambient += rimCol * fresnelRim * mix(0.14, 0.34, metallic) * (0.55 + 0.45 * shadow);
         }
     }
 

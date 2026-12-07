@@ -98,6 +98,8 @@ struct SmokePuff {
     f32 growth = 0.14f;
     f32 life = 0.0f;
     f32 maxLife = 1.0f;
+    f32 heat = 1.0f;
+    f32 phaseSeed = 0.0f;
 };
 
 struct BulletDecal {
@@ -115,10 +117,10 @@ public:
     static constexpr f32 kFixedDt = 1.0f / 60.0f;
     static constexpr size_t kMaxBotSlots = 16;
     static constexpr size_t kMaxTracers = 48;
-    static constexpr size_t kMaxSparks = 112;
+    static constexpr size_t kMaxSparks = 80;
     static constexpr size_t kMaxFlashes = 24;
     static constexpr size_t kMaxShells = 48;
-    static constexpr size_t kMaxSmoke = 72;
+    static constexpr size_t kMaxSmoke = 128;
     static constexpr size_t kMaxDecals = 72;
     static constexpr size_t kMaxTracerVertices = (kMaxTracers + kMaxSparks + kMaxFlashes * 3) * 6 + 1024;
     static constexpr size_t kMaxParticleVertices = (kMaxSmoke + kMaxDecals) * 6;
@@ -164,7 +166,7 @@ public:
     void spawnImpactDecal(glm::vec3 point, glm::vec3 normal,
                           SurfaceMaterial surface = SurfaceMaterial::Concrete) noexcept;
     void spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept;
-    void spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize) noexcept;
+    void spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize, f32 initialHeat = 1.0f) noexcept;
     void spawnEjectedShell(glm::vec3 portPos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept;
 
     void updateEffects(f32 dt, glm::vec3 cameraPos) noexcept;

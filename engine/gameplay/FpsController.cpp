@@ -14,6 +14,7 @@ void FpsController::reset(glm::vec3 spawnPos, f32 yawRadians) noexcept {
     m_pitch = 0.0f;
     m_eyeHeight = 1.68f;
     m_currentFovDeg = 75.0f;
+    m_adsFovTarget = 52.0f;
     m_walkPhase = 0.0f;
     m_prevStepBucket = 0.0f;
     m_slideTimer = 0.0f;
@@ -135,7 +136,7 @@ void FpsController::update(f32 dt, const InputState& input, PhysicsWorld& physic
     const f32 targetEye = (m_slideTimer > 0.0f) ? 0.88f : (m_crouching ? 1.00f : 1.66f);
     m_eyeHeight = glm::mix(m_eyeHeight, targetEye, 1.0f - std::exp(-14.0f * dt));
 
-    const f32 targetFov = input.adsHeld ? 52.0f : (m_slideTimer > 0.0f ? 82.0f : 75.0f);
+    const f32 targetFov = input.adsHeld ? m_adsFovTarget : (m_slideTimer > 0.0f ? 82.0f : 75.0f);
     m_currentFovDeg = glm::mix(m_currentFovDeg, targetFov, 1.0f - std::exp(-16.0f * dt));
 
     if (m_grounded && m_slideTimer <= 0.0f) {

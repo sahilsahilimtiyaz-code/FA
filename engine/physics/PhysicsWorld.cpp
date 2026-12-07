@@ -731,7 +731,7 @@ void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceM
         const f32 r2 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
         const f32 r3 = 0.5f + nextRandFloat(m_rngState) * 1.4f;
         const glm::vec3 vel = (normal * r3 + t1 * r1 + t2 * r2) * speedScale;
-        const ImpactSpark sp{point + normal * 0.02f, vel, sparkCol, 0.24f, 0.24f};
+        const ImpactSpark sp{point + normal * 0.02f, vel, sparkCol, 0.22f, 0.22f};
 
         if (m_sparks.size() >= kMaxSparks) {
             for (size_t i = 1; i < m_sparks.size(); ++i) {
@@ -748,15 +748,15 @@ void PhysicsWorld::spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool hea
     const glm::vec3 up = (std::abs(normal.y) < 0.99f) ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0);
     const glm::vec3 t1 = glm::normalize(glm::cross(up, normal));
     const glm::vec3 t2 = glm::cross(normal, t1);
-    const glm::vec3 sparkCol = headshot ? glm::vec3(1.0f, 0.26f, 0.16f) : glm::vec3(0.85f, 0.14f, 0.12f);
+    const glm::vec3 col = headshot ? glm::vec3(1.0f, 0.26f, 0.16f) : glm::vec3(0.85f, 0.14f, 0.12f);
     const int count = headshot ? 9 : 6;
 
     for (int s = 0; s < count; ++s) {
         const f32 r1 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
         const f32 r2 = nextRandFloat(m_rngState) * 2.0f - 1.0f;
-        const f32 r3 = 0.4f + nextRandFloat(m_rngState) * 1.3f;
-        const glm::vec3 vel = (normal * r3 + t1 * r1 + t2 * r2) * (headshot ? 5.2f : 3.8f);
-        const ImpactSpark sp{point + normal * 0.02f, vel, sparkCol, 0.24f, 0.24f};
+        const f32 r3 = 0.4f + nextRandFloat(m_rngState) * 1.2f;
+        const glm::vec3 vel = (normal * r3 + t1 * r1 + t2 * r2) * (headshot ? 4.6f : 3.2f);
+        const ImpactSpark sp{point + normal * 0.02f, vel, col, 0.20f, 0.20f};
         if (m_sparks.size() >= kMaxSparks) {
             for (size_t i = 1; i < m_sparks.size(); ++i) {
                 m_sparks[i - 1] = m_sparks[i];
@@ -800,8 +800,7 @@ void PhysicsWorld::spawnImpactDecal(glm::vec3 point, glm::vec3 normal, SurfaceMa
 void PhysicsWorld::spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept {
     const f32 roll = nextRandFloat(m_rngState) * 6.2831853f;
     const f32 sz = 0.13f + nextRandFloat(m_rngState) * 0.06f;
-    MuzzleFlashBurst f{pos, glm::normalize(forward), glm::normalize(right), glm::normalize(up),
-                       roll, sz, 0.040f, 0.040f};
+    MuzzleFlashBurst f{pos, glm::normalize(forward), glm::normalize(right), glm::normalize(up), roll, sz, 0.038f, 0.038f};
     if (m_flashes.size() >= kMaxFlashes) {
         for (size_t i = 1; i < m_flashes.size(); ++i) {
             m_flashes[i - 1] = m_flashes[i];
@@ -812,14 +811,16 @@ void PhysicsWorld::spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 
     }
 }
 
-void PhysicsWorld::spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize) noexcept {
-    const f32 maxLife = 0.85f + nextRandFloat(m_rngState) * 0.55f;
+void PhysicsWorld::spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize, f32 initialHeat) noexcept {
+    const f32 h = std::clamp(initialHeat, 0.15f, 2.2f);
+    const f32 maxLife = (0.95f + nextRandFloat(m_rngState) * 0.65f) * (0.85f + 0.35f * h);
     const glm::vec3 jitter(
-        (nextRandFloat(m_rngState) - 0.5f) * 0.18f,
-        0.32f + nextRandFloat(m_rngState) * 0.25f,
-        (nextRandFloat(m_rngState) - 0.5f) * 0.18f);
-    SmokePuff p{pos, initialVel + jitter, initialSize,
-                0.15f + nextRandFloat(m_rngState) * 0.08f, maxLife, maxLife};
+        (nextRandFloat(m_rngState) - 0.5f) * 0.16f,
+        0.24f + nextRandFloat(m_rngState) * 0.22f + 0.16f * h,
+        (nextRandFloat(m_rngState) - 0.5f) * 0.16f);
+    const f32 seed = nextRandFloat(m_rngState) * 6.2831853f;
+    const f32 growth = (0.12f + nextRandFloat(m_rngState) * 0.08f) * (0.85f + 0.25f * h);
+    SmokePuff p{pos, initialVel + jitter, initialSize, growth, maxLife, maxLife, h, seed};
     if (m_smoke.size() >= kMaxSmoke) {
         for (size_t i = 1; i < m_smoke.size(); ++i) {
             m_smoke[i - 1] = m_smoke[i];
@@ -925,7 +926,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             sp.vel.y -= 14.0f * dt;
             sp.pos += sp.vel * dt;
             const f32 alpha = std::clamp(sp.life / sp.maxLife, 0.0f, 1.0f);
-            emitQuad(prevPos, sp.pos + sp.vel * 0.014f, 0.018f * alpha,
+            emitQuad(prevPos, sp.pos + sp.vel * 0.012f, 0.018f * alpha,
                      {sp.color.r, sp.color.g, sp.color.b, alpha});
             m_sparks[sWrite++] = sp;
         }
@@ -940,8 +941,8 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         if (fl.life > 0.0f) {
             const f32 alpha = std::clamp(fl.life / fl.maxLife, 0.0f, 1.0f);
             const f32 len = fl.size * (0.65f + 0.55f * alpha);
-            const glm::vec4 coreCol(1.0f, 0.88f, 0.48f, alpha * 0.96f);
-            const glm::vec4 petalCol(1.0f, 0.52f, 0.14f, alpha * 0.82f);
+            const glm::vec4 coreCol(1.0f, 0.88f, 0.48f, alpha * 0.95f);
+            const glm::vec4 petalCol(1.0f, 0.52f, 0.14f, alpha * 0.78f);
 
             emitQuad(fl.pos, fl.pos + fl.forward * (len * 1.45f), len * 0.24f, coreCol);
             const glm::vec3 d1 = fl.right * std::cos(fl.roll) + fl.up * std::sin(fl.roll);
@@ -1012,18 +1013,38 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
     }
     m_decals.truncate(dWrite);
 
-    // Drifting gunsmoke wisps (mode = 0)
+    // Drifting buoyant gunsmoke wisps with lazy heat curl (mode = 0)
     size_t smWrite = 0;
     for (size_t i = 0; i < m_smoke.size(); ++i) {
         SmokePuff& sm = m_smoke[i];
         sm.life -= dt;
         if (sm.life > 0.0f) {
+            const f32 ageFrac = 1.0f - std::clamp(sm.life / std::max(sm.maxLife, 1e-4f), 0.0f, 1.0f);
+            // Buoyant heat updraft + sinusoidal vortex curl
+            const f32 curlPhase = sm.phaseSeed + ageFrac * 7.5f;
+            const glm::vec3 curlForce(
+                std::sin(curlPhase) * 0.34f,
+                (0.28f + 0.30f * sm.heat) * (1.0f - ageFrac * 0.65f),
+                std::cos(curlPhase * 0.85f + 1.1f) * 0.34f);
+            sm.vel += curlForce * dt;
+            sm.vel.x *= std::exp(-2.8f * dt);
+            sm.vel.y *= std::exp(-0.9f * dt);
+            sm.vel.z *= std::exp(-2.8f * dt);
             sm.pos += sm.vel * dt;
-            sm.vel.x *= std::exp(-2.2f * dt);
-            sm.vel.z *= std::exp(-2.2f * dt);
             sm.size += sm.growth * dt;
-            const f32 t = 1.0f - std::clamp(sm.life / sm.maxLife, 0.0f, 1.0f);
-            const f32 alpha = (1.0f - t) * (1.0f - t) * 0.34f;
+
+            // Smooth fade-in from barrel opening + lingering slow fade-out
+            const f32 fadeIn = std::clamp(ageFrac / 0.12f, 0.35f, 1.0f);
+            const f32 fadeOut = (1.0f - ageFrac) * (1.0f - ageFrac * 0.72f);
+            const f32 baseAlpha = (0.28f + 0.16f * std::clamp(sm.heat, 0.0f, 1.5f));
+            const f32 alpha = std::clamp(fadeIn * fadeOut * baseAlpha, 0.0f, 0.58f);
+
+            // Young superheated wisps carry subtle warm sulfur-ember undertone cooling to silver-blue gunsmoke
+            const f32 warm = std::max(0.0f, 1.0f - ageFrac * 3.8f) * std::clamp(sm.heat * 0.55f, 0.0f, 0.85f);
+            const glm::vec3 coolCol(0.78f, 0.82f, 0.88f);
+            const glm::vec3 hotCol(0.96f, 0.84f, 0.72f);
+            const glm::vec3 tint = glm::mix(coolCol, hotCol, warm);
+
             const glm::vec3 toCam = glm::normalize(cameraPos - sm.pos);
             glm::vec3 r = glm::cross(glm::vec3(0, 1, 0), toCam);
             r = (glm::dot(r, r) < 1e-4f) ? glm::vec3(1, 0, 0) : glm::normalize(r);
@@ -1031,7 +1052,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             const glm::vec3 rx = r * sm.size;
             const glm::vec3 uy = u * sm.size;
             emitParticleQuad(sm.pos - rx - uy, sm.pos + rx - uy, sm.pos + rx + uy, sm.pos - rx + uy,
-                             {0.82f, 0.84f, 0.87f, alpha}, 0.0f);
+                             {tint.r, tint.g, tint.b, alpha}, 0.0f);
             m_smoke[smWrite++] = sm;
         }
     }

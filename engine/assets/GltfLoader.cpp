@@ -346,10 +346,19 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 }
             } else {
                 // Textured PBR viewmodel (verified baseColor + normal + metallicRoughness maps):
-                // preserve authored PBR textures and apply only subtle high-frequency micro-grain.
-                md.surfaceClass = (md.metallicFactor >= 0.35f || md.mrTexIndex >= 0) ? 1u : 2u;
-                md.detailStrength = (md.normalTexIndex >= 0) ? 0.14f : 0.28f;
-                md.edgeWear = 0.08f;
+                // preserve authored PBR textures and elevate anodized/gunmetal scope & receiver reflections.
+                const bool isScopeMat = (mname.find("scope") != std::string::npos || mname.find("optic") != std::string::npos);
+                if (isScopeMat) {
+                    md.metallicFactor = std::max(md.metallicFactor, 0.72f);
+                    md.roughnessFactor = std::min(md.roughnessFactor, 0.36f);
+                    md.surfaceClass = 1u;
+                    md.detailStrength = 0.20f;
+                    md.edgeWear = 0.24f;
+                } else {
+                    md.surfaceClass = (md.metallicFactor >= 0.35f || md.mrTexIndex >= 0) ? 1u : 2u;
+                    md.detailStrength = (md.normalTexIndex >= 0) ? 0.20f : 0.30f;
+                    md.edgeWear = 0.14f;
+                }
                 md.grainScale = 260.0f;
             }
         }
@@ -410,6 +419,13 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         WeaponPartRole role = WeaponPartRole::Body;
     };
     std::vector<std::vector<PrimMeta>> meshToSubmeshes(asset.meshes.size());
+
+    struct RawScopeInfo {
+        bool valid = false;
+        size_t meshIdx = 0;
+        glm::vec3 localCenter{0.0f};
+        f32 apertureRadius = 0.018f;
+    } rawScopeInfo{};
 
     for (size_t mIdx = 0; mIdx < asset.meshes.size(); ++mIdx) {
         for (const auto& prim : asset.meshes[mIdx].primitives) {
@@ -473,6 +489,74 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 }
             }
 
+            // Detect weapon's authored scope primitive (e.g. "scope" material in rifle.glb),
+            // compute optical bore center & open opaque end-cap faces inside the inner lens aperture.
+            if (asViewmodel && prim.materialIndex.has_value() && *prim.materialIndex < asset.materials.size()) {
+                const auto& primMat = asset.materials[*prim.materialIndex];
+                const std::string matLower = toLowerAscii(std::string(primMat.name.begin(), primMat.name.end()));
+                if ((matLower.find("scope") != std::string::npos || matLower.find("optic") != std::string::npos) &&
+                    !localVerts.empty()) {
+                    f32 yMin = std::numeric_limits<f32>::max();
+                    f32 yMax = std::numeric_limits<f32>::lowest();
+                    for (const auto& lv : localVerts) {
+                        yMin = std::min(yMin, lv.pos.y);
+                        yMax = std::max(yMax, lv.pos.y);
+                    }
+                    const f32 yThresh = glm::mix(yMin, yMax, 0.36f);
+                    glm::vec3 sumPos(0.0f);
+                    u32 sumCnt = 0;
+                    for (const auto& lv : localVerts) {
+                        if (lv.pos.y >= yThresh) {
+                            sumPos += lv.pos;
+                            ++sumCnt;
+                        }
+                    }
+                    if (sumCnt > 0) {
+                        const glm::vec3 tubeCenter = sumPos / static_cast<f32>(sumCnt);
+                        f32 outerR = 0.0f;
+                        for (const auto& lv : localVerts) {
+                            if (lv.pos.y >= yThresh) {
+                                const f32 dx = lv.pos.x - tubeCenter.x;
+                                const f32 dy = lv.pos.y - tubeCenter.y;
+                                outerR = std::max(outerR, std::sqrt(dx * dx + dy * dy));
+                            }
+                        }
+                        const f32 cullR = outerR * 0.58f;
+                        std::vector<u32> openIndices;
+                        openIndices.reserve(localIndices.size());
+                        for (size_t i = 0; i + 2 < localIndices.size(); i += 3) {
+                            const u32 i0 = localIndices[i + 0];
+                            const u32 i1 = localIndices[i + 1];
+                            const u32 i2 = localIndices[i + 2];
+                            if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount) {
+                                continue;
+                            }
+                            const glm::vec3& p0 = localVerts[i0].pos;
+                            const glm::vec3& p1 = localVerts[i1].pos;
+                            const glm::vec3& p2 = localVerts[i2].pos;
+                            const glm::vec3 triC = (p0 + p1 + p2) * (1.0f / 3.0f);
+                            const glm::vec3 nrm = glm::cross(p1 - p0, p2 - p0);
+                            const f32 nLen = glm::length(nrm);
+                            const f32 absNz = (nLen > 1e-8f) ? std::abs(nrm.z) / nLen : 0.0f;
+                            const f32 r = std::hypot(triC.x - tubeCenter.x, triC.y - tubeCenter.y);
+                            if (r < cullR && absNz > 0.55f) {
+                                continue; // Hollow opaque lens cap so ADS looks cleanly through scope
+                            }
+                            openIndices.push_back(i0);
+                            openIndices.push_back(i1);
+                            openIndices.push_back(i2);
+                        }
+                        if (!openIndices.empty()) {
+                            localIndices = std::move(openIndices);
+                        }
+                        rawScopeInfo.valid = true;
+                        rawScopeInfo.meshIdx = mIdx;
+                        rawScopeInfo.localCenter = tubeCenter;
+                        rawScopeInfo.apertureRadius = std::max(outerR * 0.56f, 0.012f);
+                    }
+                }
+            }
+
             if (const auto tanIt = prim.findAttribute("TANGENT"); tanIt != prim.attributes.end()) {
                 fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
                     asset, asset.accessors[tanIt->accessorIndex], [&](fastgltf::math::fvec4 t, size_t idx) {
@@ -516,10 +600,6 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 std::vector<i32> remap(vertCount, -1);
                 for (size_t rIdx = 0; rIdx < kBucketCount; ++rIdx) {
                     if (bucketTris[rIdx].empty()) {
-                        continue;
-                    }
-                    // Suppress blocky iron sights on skinned weapons so the tactical holographic optic is unobstructed
-                    if (static_cast<WeaponPartRole>(rIdx) == WeaponPartRole::IronSights) {
                         continue;
                     }
                     std::fill(remap.begin(), remap.end(), -1);
@@ -580,6 +660,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         glm::vec3 bottomRailPos{0.0f};
         glm::vec3 magPos{0.0f};
         glm::vec3 chargingHandlePos{0.0f};
+        glm::mat4 scopeNodeModel{1.0f};
     } rawAnchors{};
 
     WeaponModelData& slot = outScene.weaponSlots[weaponSlotIndex];
@@ -624,6 +705,10 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
 
                 if (!node.meshIndex.has_value()) {
                     return;
+                }
+
+                if (asViewmodel && rawScopeInfo.valid && *node.meshIndex == rawScopeInfo.meshIdx) {
+                    rawAnchors.scopeNodeModel = glmMat;
                 }
 
                 const bool isCollisionOnlyNode = (!asViewmodel) && (lname.rfind("col_", 0) == 0);
@@ -775,17 +860,96 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             };
         }
 
-        // Top rail mount for holographic optic
-        if (rawAnchors.hasScope) {
-            slot.opticMountLocalPos = xformPoint(rawAnchors.scopePos);
-            slot.hasOpticMount = true;
+        // Weapon-specific optical bore & ADS alignment (authored scope vs iron sights)
+        slot.isProceduralFallback = false;
+        if (rawScopeInfo.valid) {
+            const glm::vec3 optCenter = xformPoint(glm::vec3(rawAnchors.scopeNodeModel * glm::vec4(rawScopeInfo.localCenter, 1.0f)));
+            const f32 apertureR = rawScopeInfo.apertureRadius * normScale;
+
+            slot.opticMountLocalPos = optCenter;
+            slot.hasAuthoredScope = true;
+            slot.hasOpticMount = false;
+            slot.adsFovDeg = 46.0f;
+            slot.adsPose = {-optCenter.x, -optCenter.y, -0.235f - optCenter.z};
+            slot.hasCustomAdsPose = true;
+
+            // Append a circular collimated reticle + AR-coated lens ring directly inside the gun's own scope tube
+            const i32 whiteTex = outScene.textures.empty() ? -1 : 0;
+            const i32 flatNorm = (outScene.textures.size() > 1) ? 1 : whiteTex;
+            MaterialDesc lensMat{};
+            lensMat.baseColorFactor = {1.0f, 1.0f, 1.0f, 1.0f};
+            lensMat.emissiveFactor = {1.0f, 0.16f, 0.10f};
+            lensMat.emissiveStrength = 10.5f;
+            lensMat.metallicFactor = 0.0f;
+            lensMat.roughnessFactor = 0.08f;
+            lensMat.albedoTexIndex = whiteTex;
+            lensMat.normalTexIndex = flatNorm;
+            lensMat.mrTexIndex = whiteTex;
+            lensMat.occlusionTexIndex = whiteTex;
+            lensMat.emissiveTexIndex = whiteTex;
+            lensMat.lightmapTexIndex = -1;
+            lensMat.surfaceClass = 4u;
+            lensMat.detailStrength = 1.0f; // Signals pbr_forward.frag to render circular AR rim + parallax EOTech reticle
+            lensMat.edgeWear = 0.0f;
+            lensMat.grainScale = 1.0f;
+            const u32 lensMatIdx = static_cast<u32>(outScene.materials.size());
+            outScene.materials.push_back(lensMat);
+
+            const u32 baseVert = static_cast<u32>(outScene.vertices.size());
+            const u32 firstIndex = static_cast<u32>(outScene.indices.size());
+            constexpr u32 kDiscSegs = 32;
+            const glm::vec3 nrm(0.0f, 0.0f, 1.0f);
+            const glm::vec4 tang(1.0f, 0.0f, 0.0f, 1.0f);
+            outScene.vertices.push_back({{0.0f, 0.0f, 0.0f}, nrm, {0.5f, 0.5f}, tang, {0.5f, 0.5f}});
+            for (u32 s = 0; s <= kDiscSegs; ++s) {
+                const f32 ang = (static_cast<f32>(s) / static_cast<f32>(kDiscSegs)) * 6.283185307f;
+                const f32 ca = std::cos(ang);
+                const f32 sa = std::sin(ang);
+                outScene.vertices.push_back({
+                    {ca * apertureR, sa * apertureR, 0.0f},
+                    nrm,
+                    {0.5f + ca * 0.5f, 0.5f + sa * 0.5f},
+                    tang,
+                    {0.5f, 0.5f}
+                });
+            }
+            for (u32 s = 0; s < kDiscSegs; ++s) {
+                outScene.indices.push_back(0u);
+                outScene.indices.push_back(1u + s);
+                outScene.indices.push_back(2u + s);
+            }
+            MeshSubmesh lensSub{};
+            lensSub.firstIndex = firstIndex;
+            lensSub.indexCount = kDiscSegs * 3;
+            lensSub.vertexOffset = static_cast<i32>(baseVert);
+            lensSub.materialIndex = lensMatIdx;
+            lensSub.localBounds = computeLocalAABB(outScene.vertices.data() + baseVert, static_cast<size_t>(kDiscSegs + 2));
+            const u32 lensSubIdx = static_cast<u32>(outScene.submeshes.size());
+            outScene.submeshes.push_back(lensSub);
+
+            SceneInstance lensInst{};
+            lensInst.model = glm::translate(glm::mat4(1.0f), optCenter);
+            lensInst.submeshIndex = lensSubIdx;
+            lensInst.materialIndex = lensMatIdx;
+            lensInst.worldBounds = transformAABB(lensSub.localBounds, lensInst.model);
+            lensInst.castsShadow = false;
+            lensInst.useLightmap = false;
+            lensInst.isViewmodel = true;
+            lensInst.partRole = WeaponPartRole::Body;
+            slot.parts.push_back(lensInst);
         } else {
-            slot.opticMountLocalPos = {
-                centerX,
-                finalBounds.max[1] - 0.004f,
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.48f)
-            };
-            slot.hasOpticMount = true;
+            // Iron-sighted firearm (e.g. MP5-9MM): no artificial bolted-on scope, align camera over top iron sights
+            slot.hasAuthoredScope = false;
+            slot.hasOpticMount = false;
+            slot.adsFovDeg = 56.0f;
+            const glm::vec3 ironSightPt = rawAnchors.hasScope
+                ? xformPoint(rawAnchors.scopePos)
+                : glm::vec3(centerX,
+                            glm::mix(finalBounds.min[1], finalBounds.max[1], 0.86f),
+                            glm::mix(finalBounds.max[2], finalBounds.min[2], 0.52f));
+            slot.opticMountLocalPos = ironSightPt;
+            slot.adsPose = {-ironSightPt.x, -ironSightPt.y - 0.006f, -0.220f - ironSightPt.z};
+            slot.hasCustomAdsPose = true;
         }
 
         // Right-hand pistol grip anchor
@@ -1167,6 +1331,440 @@ bool GltfLoader::loadPropInstances(const PlatformServices& platform,
         }
     }
     return true;
+}
+
+bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
+                                          const std::string& relativePath,
+                                          bool astcSupported,
+                                          LoadedSceneData& outScene) {
+    if (outScene.botMeshes.valid) {
+        return true;
+    }
+
+    std::vector<u8> rawBytes;
+    if (!platform.readBinaryAsset(relativePath, rawBytes) || rawBytes.empty()) {
+        return false;
+    }
+
+    auto dataResult = fastgltf::GltfDataBuffer::FromBytes(
+        reinterpret_cast<const std::byte*>(rawBytes.data()), rawBytes.size());
+    if (dataResult.error() != fastgltf::Error::None) {
+        return false;
+    }
+
+    fastgltf::Parser parser;
+    constexpr auto kOptions = fastgltf::Options::LoadExternalBuffers |
+                              fastgltf::Options::DecomposeNodeMatrices;
+    auto assetResult = parser.loadGltf(dataResult.get(), ".", kOptions);
+    if (assetResult.error() != fastgltf::Error::None) {
+        return false;
+    }
+    const fastgltf::Asset& asset = assetResult.get();
+    const std::string baseDir = resolveParentDir(relativePath);
+
+    auto decodeImage = [&](const fastgltf::Image& img, bool srgb) -> ImageData {
+        ImageData decoded = TextureLoader::makeSolidColor(255, 255, 255, 255, srgb);
+        std::visit(Overloaded{
+            [&](const fastgltf::sources::Array& arr) {
+                const u8* ptr = reinterpret_cast<const u8*>(arr.bytes.data());
+                if (!TextureLoader::parseKtx2(ptr, arr.bytes.size(), srgb, decoded)) {
+                    TextureLoader::parseStb(ptr, arr.bytes.size(), srgb, decoded);
+                }
+            },
+            [&](const fastgltf::sources::Vector& vec) {
+                const u8* ptr = reinterpret_cast<const u8*>(vec.bytes.data());
+                if (!TextureLoader::parseKtx2(ptr, vec.bytes.size(), srgb, decoded)) {
+                    TextureLoader::parseStb(ptr, vec.bytes.size(), srgb, decoded);
+                }
+            },
+            [&](const fastgltf::sources::BufferView& view) {
+                const auto& bv = asset.bufferViews[view.bufferViewIndex];
+                const auto& buf = asset.buffers[bv.bufferIndex];
+                if (const auto* arr = std::get_if<fastgltf::sources::Array>(&buf.data)) {
+                    const u8* ptr = reinterpret_cast<const u8*>(arr->bytes.data()) + bv.byteOffset;
+                    if (!TextureLoader::parseKtx2(ptr, bv.byteLength, srgb, decoded)) {
+                        TextureLoader::parseStb(ptr, bv.byteLength, srgb, decoded);
+                    }
+                } else if (const auto* vec = std::get_if<fastgltf::sources::Vector>(&buf.data)) {
+                    const u8* ptr = reinterpret_cast<const u8*>(vec->bytes.data()) + bv.byteOffset;
+                    if (!TextureLoader::parseKtx2(ptr, bv.byteLength, srgb, decoded)) {
+                        TextureLoader::parseStb(ptr, bv.byteLength, srgb, decoded);
+                    }
+                }
+            },
+            [&](const fastgltf::sources::URI& uri) {
+                const std::string rel(uri.uri.path().begin(), uri.uri.path().end());
+                TextureLoader::loadFromAsset(platform, baseDir + rel, srgb, astcSupported, decoded);
+            },
+            [](const auto&) {}
+        }, img.data);
+        return decoded;
+    };
+
+    std::vector<bool> imageIsSrgb(asset.images.size(), false);
+    for (const auto& mat : asset.materials) {
+        if (mat.pbrData.baseColorTexture.has_value()) {
+            const auto& tex = asset.textures[mat.pbrData.baseColorTexture->textureIndex];
+            if (tex.imageIndex.has_value() && *tex.imageIndex < imageIsSrgb.size()) {
+                imageIsSrgb[*tex.imageIndex] = true;
+            }
+        }
+        if (mat.emissiveTexture.has_value()) {
+            const auto& tex = asset.textures[mat.emissiveTexture->textureIndex];
+            if (tex.imageIndex.has_value() && *tex.imageIndex < imageIsSrgb.size()) {
+                imageIsSrgb[*tex.imageIndex] = true;
+            }
+        }
+    }
+
+    const u32 texBase = static_cast<u32>(outScene.textures.size());
+    for (size_t i = 0; i < asset.images.size(); ++i) {
+        outScene.textures.push_back(decodeImage(asset.images[i], imageIsSrgb[i]));
+    }
+
+    auto resolveTex = [&](const auto& optTexInfo) -> i32 {
+        if (!optTexInfo.has_value()) {
+            return -1;
+        }
+        const auto& tex = asset.textures[optTexInfo->textureIndex];
+        if (!tex.imageIndex.has_value()) {
+            return -1;
+        }
+        return static_cast<i32>(texBase + *tex.imageIndex);
+    };
+
+    const u32 matBase = static_cast<u32>(outScene.materials.size());
+    i32 visorMatIdx = -1;
+    i32 bodyMatIdx = -1;
+    for (size_t mi = 0; mi < asset.materials.size(); ++mi) {
+        const auto& mat = asset.materials[mi];
+        const std::string mlower = toLowerAscii(std::string(mat.name.begin(), mat.name.end()));
+        const bool isVisor = (mlower.find("visor") != std::string::npos || mlower.find("glass") != std::string::npos);
+
+        MaterialDesc md{};
+        const auto& pbr = mat.pbrData;
+        md.baseColorFactor = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
+                                       pbr.baseColorFactor[2], pbr.baseColorFactor[3]);
+        md.albedoTexIndex = resolveTex(pbr.baseColorTexture);
+        md.normalTexIndex = resolveTex(mat.normalTexture);
+        md.mrTexIndex = resolveTex(pbr.metallicRoughnessTexture);
+        md.occlusionTexIndex = resolveTex(mat.occlusionTexture);
+        md.emissiveTexIndex = resolveTex(mat.emissiveTexture);
+        md.lightmapTexIndex = -1;
+        md.alphaCutoff = mat.alphaCutoff;
+
+        if (isVisor) {
+            // Smoked reflective ballistic visor with subtle amber-crimson tactical rim cue
+            md.baseColorFactor = {0.22f, 0.14f, 0.10f, 1.0f};
+            md.metallicFactor = 0.86f;
+            md.roughnessFactor = 0.14f;
+            md.emissiveFactor = {0.92f, 0.24f, 0.08f};
+            md.emissiveStrength = 1.10f;
+            md.emissiveTexIndex = (outScene.textures.size() > 0) ? 0 : -1;
+            md.surfaceClass = 1u;
+            md.detailStrength = 0.05f;
+            md.edgeWear = 0.0f;
+            md.grainScale = 120.0f;
+        } else {
+            // Calibrate PBR armor plates & tactical combat uniform (avoid flat metallic=0/roughness=1 export)
+            md.baseColorFactor = {0.88f, 0.88f, 0.86f, 1.0f};
+            md.metallicFactor = 0.24f;
+            md.roughnessFactor = 0.54f;
+            md.surfaceClass = 3u;
+            md.detailStrength = 0.24f;
+            md.edgeWear = 0.22f;
+            md.grainScale = 180.0f;
+        }
+
+        const u32 idx = static_cast<u32>(outScene.materials.size());
+        outScene.materials.push_back(md);
+        if (isVisor && visorMatIdx < 0) {
+            visorMatIdx = static_cast<i32>(idx);
+        } else if (!isVisor && bodyMatIdx < 0) {
+            bodyMatIdx = static_cast<i32>(idx);
+        }
+    }
+    if (bodyMatIdx < 0) {
+        bodyMatIdx = static_cast<i32>(matBase);
+    }
+    if (visorMatIdx < 0) {
+        visorMatIdx = bodyMatIdx;
+    }
+
+    // Joint classification into 6 articulated operator body groups
+    enum class OpGroup : u8 { Torso = 0, Head = 1, LeftArm = 2, RightArm = 3, LeftLeg = 4, RightLeg = 5, Visor = 6 };
+    std::vector<OpGroup> jointGroups;
+    if (!asset.skins.empty()) {
+        const auto& joints = asset.skins[0].joints;
+        jointGroups.resize(joints.size(), OpGroup::Torso);
+        for (size_t ji = 0; ji < joints.size(); ++ji) {
+            const size_t nid = joints[ji];
+            if (nid >= asset.nodes.size()) {
+                continue;
+            }
+            const std::string jn = toLowerAscii(std::string(asset.nodes[nid].name.begin(), asset.nodes[nid].name.end()));
+            if (jn.find("head") != std::string::npos || jn.find("neck") != std::string::npos) {
+                jointGroups[ji] = OpGroup::Head;
+            } else if (jn.find("leftarm") != std::string::npos || jn.find("leftforearm") != std::string::npos ||
+                       jn.find("lefthand") != std::string::npos) {
+                jointGroups[ji] = OpGroup::LeftArm;
+            } else if (jn.find("rightarm") != std::string::npos || jn.find("rightforearm") != std::string::npos ||
+                       jn.find("righthand") != std::string::npos) {
+                jointGroups[ji] = OpGroup::RightArm;
+            } else if (jn.find("leftupleg") != std::string::npos || jn.find("leftleg") != std::string::npos ||
+                       jn.find("leftfoot") != std::string::npos || jn.find("lefttoe") != std::string::npos) {
+                jointGroups[ji] = OpGroup::LeftLeg;
+            } else if (jn.find("rightupleg") != std::string::npos || jn.find("rightleg") != std::string::npos ||
+                       jn.find("rightfoot") != std::string::npos || jn.find("righttoe") != std::string::npos) {
+                jointGroups[ji] = OpGroup::RightLeg;
+            } else {
+                jointGroups[ji] = OpGroup::Torso;
+            }
+        }
+    }
+
+    // Compute world transform of the first mesh node and rotate 180 deg around Y so operator faces -Z
+    glm::mat4 meshNodeMat(1.0f);
+    const size_t sceneIdx = asset.defaultScene.value_or(0);
+    if (sceneIdx < asset.scenes.size()) {
+        bool found = false;
+        fastgltf::iterateSceneNodes(asset, sceneIdx, fastgltf::math::fmat4x4(1.0f),
+            [&](const fastgltf::Node& node, const fastgltf::math::fmat4x4& matrix) {
+                if (!found && node.meshIndex.has_value()) {
+                    for (int c = 0; c < 4; ++c) {
+                        for (int r = 0; r < 4; ++r) {
+                            meshNodeMat[c][r] = matrix[c][r];
+                        }
+                    }
+                    found = true;
+                }
+            });
+    }
+    const glm::mat4 faceNegZMat = glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), {0.0f, 1.0f, 0.0f}) * meshNodeMat;
+    const glm::mat3 normMat = glm::transpose(glm::inverse(glm::mat3(faceNegZMat)));
+
+    // Anatomical pivots in upright -Z-facing space (height 1.83m)
+    static constexpr glm::vec3 kGroupPivots[7] = {
+        { 0.00f, 0.92f, 0.00f}, // Torso (pelvis/waist)
+        { 0.00f, 1.54f, 0.00f}, // Head (neck)
+        {-0.20f, 1.48f, 0.02f}, // LeftArm (shoulder)
+        { 0.20f, 1.48f, 0.02f}, // RightArm (shoulder)
+        {-0.10f, 0.96f, 0.00f}, // LeftLeg (hip)
+        { 0.10f, 0.96f, 0.00f}, // RightLeg (hip)
+        { 0.00f, 1.54f, 0.00f}, // Visor (neck)
+    };
+
+    std::vector<Vertex> groupVerts[7];
+    std::vector<u32> groupIndices[7];
+
+    for (size_t mIdx = 0; mIdx < asset.meshes.size(); ++mIdx) {
+        for (const auto& prim : asset.meshes[mIdx].primitives) {
+            if (prim.type != fastgltf::PrimitiveType::Triangles) {
+                continue;
+            }
+            const auto posIt = prim.findAttribute("POSITION");
+            if (posIt == prim.attributes.end()) {
+                continue;
+            }
+            const auto& posAcc = asset.accessors[posIt->accessorIndex];
+            const size_t vertCount = posAcc.count;
+            std::vector<Vertex> localVerts(vertCount);
+            for (auto& v : localVerts) {
+                v.normal = {0.0f, 1.0f, 0.0f};
+                v.uv0 = {0.0f, 0.0f};
+                v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
+                v.uv1 = {0.5f, 0.5f};
+            }
+
+            fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                asset, posAcc, [&](fastgltf::math::fvec3 p, size_t idx) {
+                    localVerts[idx].pos = glm::vec3(faceNegZMat * glm::vec4(p.x(), p.y(), p.z(), 1.0f));
+                });
+
+            if (const auto normIt = prim.findAttribute("NORMAL"); normIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                    asset, asset.accessors[normIt->accessorIndex], [&](fastgltf::math::fvec3 n, size_t idx) {
+                        localVerts[idx].normal = glm::normalize(normMat * glm::vec3(n.x(), n.y(), n.z()));
+                    });
+            }
+            if (const auto uvIt = prim.findAttribute("TEXCOORD_0"); uvIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec2>(
+                    asset, asset.accessors[uvIt->accessorIndex], [&](fastgltf::math::fvec2 uv, size_t idx) {
+                        localVerts[idx].uv0 = {uv.x(), uv.y()};
+                    });
+            }
+
+            std::vector<u32> localIndices;
+            if (prim.indicesAccessor.has_value()) {
+                const auto& idxAcc = asset.accessors[*prim.indicesAccessor];
+                localIndices.reserve(idxAcc.count);
+                fastgltf::iterateAccessor<u32>(asset, idxAcc, [&](u32 indexVal) {
+                    localIndices.push_back(indexVal);
+                });
+            } else {
+                localIndices.resize(vertCount);
+                for (u32 i = 0; i < static_cast<u32>(vertCount); ++i) {
+                    localIndices[i] = i;
+                }
+            }
+
+            computeFallbackTangents(localVerts, localIndices, 0, static_cast<u32>(localIndices.size()));
+
+            const u32 primMat = prim.materialIndex.has_value()
+                ? (matBase + static_cast<u32>(*prim.materialIndex))
+                : static_cast<u32>(bodyMatIdx);
+            const bool isVisorPrim = (static_cast<i32>(primMat) == visorMatIdx);
+
+            std::vector<OpGroup> vertGroups(vertCount, OpGroup::Torso);
+            const auto jointsIt = prim.findAttribute("JOINTS_0");
+            const auto weightsIt = prim.findAttribute("WEIGHTS_0");
+            if (!isVisorPrim && !jointGroups.empty() && jointsIt != prim.attributes.end()) {
+                std::vector<fastgltf::math::fvec4> weights(vertCount, fastgltf::math::fvec4(1, 0, 0, 0));
+                if (weightsIt != prim.attributes.end()) {
+                    fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
+                        asset, asset.accessors[weightsIt->accessorIndex], [&](fastgltf::math::fvec4 w4, size_t idx) {
+                            weights[idx] = w4;
+                        });
+                }
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::u16vec4>(
+                    asset, asset.accessors[jointsIt->accessorIndex], [&](fastgltf::math::u16vec4 j4, size_t idx) {
+                        u32 bestJoint = j4.x();
+                        f32 bestW = weights[idx].x();
+                        if (weights[idx].y() > bestW) { bestW = weights[idx].y(); bestJoint = j4.y(); }
+                        if (weights[idx].z() > bestW) { bestW = weights[idx].z(); bestJoint = j4.z(); }
+                        if (weights[idx].w() > bestW) { bestJoint = j4.w(); }
+                        if (bestJoint < jointGroups.size()) {
+                            vertGroups[idx] = jointGroups[bestJoint];
+                        }
+                    });
+            }
+
+            for (size_t i = 0; i + 2 < localIndices.size(); i += 3) {
+                const u32 i0 = localIndices[i + 0];
+                const u32 i1 = localIndices[i + 1];
+                const u32 i2 = localIndices[i + 2];
+                if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount) {
+                    continue;
+                }
+                const size_t gIdx = isVisorPrim ? 6u : static_cast<size_t>(vertGroups[i0]);
+                const glm::vec3 pivot = kGroupPivots[gIdx];
+                const u32 outBase = static_cast<u32>(groupVerts[gIdx].size());
+                for (u32 vi : {i0, i1, i2}) {
+                    Vertex v = localVerts[vi];
+                    v.pos -= pivot;
+                    groupVerts[gIdx].push_back(v);
+                }
+                groupIndices[gIdx].push_back(outBase + 0);
+                groupIndices[gIdx].push_back(outBase + 1);
+                groupIndices[gIdx].push_back(outBase + 2);
+            }
+        }
+    }
+
+    auto commitGroupSubmesh = [&](size_t gIdx, u32 matIdx) -> u32 {
+        if (groupVerts[gIdx].empty() || groupIndices[gIdx].empty()) {
+            return 0u;
+        }
+        const u32 baseVert = static_cast<u32>(outScene.vertices.size());
+        const u32 firstIndex = static_cast<u32>(outScene.indices.size());
+        outScene.vertices.insert(outScene.vertices.end(), groupVerts[gIdx].begin(), groupVerts[gIdx].end());
+        outScene.indices.insert(outScene.indices.end(), groupIndices[gIdx].begin(), groupIndices[gIdx].end());
+        MeshSubmesh sub{};
+        sub.firstIndex = firstIndex;
+        sub.indexCount = static_cast<u32>(groupIndices[gIdx].size());
+        sub.vertexOffset = static_cast<i32>(baseVert);
+        sub.materialIndex = matIdx;
+        sub.localBounds = computeLocalAABB(groupVerts[gIdx].data(), groupVerts[gIdx].size());
+        outScene.submeshes.push_back(sub);
+        return static_cast<u32>(outScene.submeshes.size() - 1);
+    };
+
+    BotMeshIndices bm{};
+    bm.torsoMat    = static_cast<u32>(bodyMatIdx);
+    bm.helmetMat   = static_cast<u32>(bodyMatIdx);
+    bm.visorMat    = static_cast<u32>(visorMatIdx);
+    bm.vestMat     = static_cast<u32>(bodyMatIdx);
+    bm.leftArmMat  = static_cast<u32>(bodyMatIdx);
+    bm.rightArmMat = static_cast<u32>(bodyMatIdx);
+    bm.armMat      = static_cast<u32>(bodyMatIdx);
+    bm.leftLegMat  = static_cast<u32>(bodyMatIdx);
+    bm.legMat      = static_cast<u32>(bodyMatIdx);
+
+    bm.torsoSub    = commitGroupSubmesh(0, bm.torsoMat);
+    bm.helmetSub   = commitGroupSubmesh(1, bm.helmetMat);
+    bm.leftArmSub  = commitGroupSubmesh(2, bm.leftArmMat);
+    bm.rightArmSub = commitGroupSubmesh(3, bm.rightArmMat);
+    bm.armSub      = bm.rightArmSub;
+    bm.leftLegSub  = commitGroupSubmesh(4, bm.leftLegMat);
+    bm.legSub      = commitGroupSubmesh(5, bm.legMat);
+    bm.visorSub    = commitGroupSubmesh(6, bm.visorMat);
+    bm.vestSub     = bm.torsoSub;
+
+    // Give each tactical operator a real 3D M4A1 carbine baked from loaded slot 0 (or clean dark steel fallback)
+    const auto& primarySlot = outScene.weaponSlots[0];
+    if (!primarySlot.parts.empty()) {
+        std::vector<Vertex> rifleVerts;
+        std::vector<u32> rifleIndices;
+        u32 chosenMat = primarySlot.parts[0].materialIndex;
+        for (const SceneInstance& part : primarySlot.parts) {
+            if (part.partRole == WeaponPartRole::RightHand || part.partRole == WeaponPartRole::LeftHand) {
+                continue;
+            }
+            if (part.submeshIndex >= outScene.submeshes.size()) {
+                continue;
+            }
+            const MeshSubmesh& srcSub = outScene.submeshes[part.submeshIndex];
+            // Skip additive reticle disc on bots
+            if (srcSub.materialIndex < outScene.materials.size() &&
+                outScene.materials[srcSub.materialIndex].surfaceClass == 4u) {
+                continue;
+            }
+            if (part.partRole == WeaponPartRole::Body && srcSub.indexCount > 1500) {
+                chosenMat = srcSub.materialIndex;
+            }
+            const glm::mat3 nrmM = glm::transpose(glm::inverse(glm::mat3(part.model)));
+            const u32 dstBase = static_cast<u32>(rifleVerts.size());
+            // Collect unique vertices in this submesh span
+            u32 maxLocalIdx = 0;
+            for (u32 ii = 0; ii < srcSub.indexCount; ++ii) {
+                maxLocalIdx = std::max(maxLocalIdx, outScene.indices[srcSub.firstIndex + ii]);
+            }
+            const u32 srcVertStart = static_cast<u32>(srcSub.vertexOffset);
+            for (u32 vi = 0; vi <= maxLocalIdx && (srcVertStart + vi) < outScene.vertices.size(); ++vi) {
+                Vertex v = outScene.vertices[srcVertStart + vi];
+                v.pos = glm::vec3(part.model * glm::vec4(v.pos, 1.0f));
+                v.normal = glm::normalize(nrmM * v.normal);
+                const glm::vec3 t = glm::normalize(nrmM * glm::vec3(v.tangent));
+                v.tangent = glm::vec4(t, v.tangent.w);
+                rifleVerts.push_back(v);
+            }
+            for (u32 ii = 0; ii < srcSub.indexCount; ++ii) {
+                rifleIndices.push_back(dstBase + outScene.indices[srcSub.firstIndex + ii]);
+            }
+        }
+        if (!rifleVerts.empty() && !rifleIndices.empty()) {
+            const u32 baseVert = static_cast<u32>(outScene.vertices.size());
+            const u32 firstIndex = static_cast<u32>(outScene.indices.size());
+            outScene.vertices.insert(outScene.vertices.end(), rifleVerts.begin(), rifleVerts.end());
+            outScene.indices.insert(outScene.indices.end(), rifleIndices.begin(), rifleIndices.end());
+            MeshSubmesh rSub{};
+            rSub.firstIndex = firstIndex;
+            rSub.indexCount = static_cast<u32>(rifleIndices.size());
+            rSub.vertexOffset = static_cast<i32>(baseVert);
+            rSub.materialIndex = chosenMat;
+            rSub.localBounds = computeLocalAABB(rifleVerts.data(), rifleVerts.size());
+            outScene.submeshes.push_back(rSub);
+            bm.rifleSub = static_cast<u32>(outScene.submeshes.size() - 1);
+            bm.rifleMat = chosenMat;
+        }
+    }
+
+    bm.isArticulatedOperator = true;
+    bm.valid = (bm.torsoSub != 0 && bm.helmetSub != 0);
+    if (bm.valid) {
+        outScene.botMeshes = bm;
+    }
+    return bm.valid;
 }
 
 } // namespace g68

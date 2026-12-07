@@ -499,6 +499,8 @@ void ProceduralArena::buildFallbackWeaponSlot(u32 slotIdx, LoadedSceneData& outS
     slot.magAnchor = {0.0f, -0.092f, -0.04f * lenScale};
     slot.chargingHandleAnchor = {0.0f, 0.036f, 0.10f * lenScale};
     slot.hasOpticMount = true;
+    slot.isProceduralFallback = true;
+    slot.adsFovDeg = (slotIdx == 0) ? 50.0f : 56.0f;
 }
 
 void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slotIdx) {
@@ -552,8 +554,8 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
     const u32 matWatchDial = makeAttachMat({0.20f, 0.95f, 0.55f, 1.0f}, 0.0f, 0.2f, 1.8f, {0.22f, 0.95f, 0.52f},
                                            4u, 0.0f, 0.0f, 1.0f);
 
-    // 1. Tactical Holographic / EOTech-Style Red-Dot Optic Housing + Reticle
-    if (slot.hasOpticMount) {
+    // 1. Slim reflex sight ONLY for procedural fallback weapons (never bolt fake boxes onto authored .glb guns)
+    if (slot.isProceduralFallback && slot.hasOpticMount && !slot.hasAuthoredScope) {
         const glm::vec3 M = slot.opticMountLocalPos;
 
         addViewmodelBox(outScene, slotIdx, M + glm::vec3(0.0f, 0.0055f, -0.004f), {0.0145f, 0.0055f, 0.036f},

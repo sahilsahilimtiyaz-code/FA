@@ -390,6 +390,71 @@ void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& ph
         m_renderParts.push_back({partMat, sub, mat, approxBoxBounds(partMat, rad)});
     };
 
+    if (m_meshes.isArticulatedOperator) {
+        const f32 pelvisY = 0.92f - crouchOffset * 0.65f;
+        glm::mat4 upperBody = glm::translate(root, glm::vec3(0.0f, pelvisY, 0.0f));
+        upperBody = glm::rotate(upperBody, flinchPitch + bot.crouchBlend * 0.18f + glm::radians(-4.0f) * bot.aimBlend,
+                                glm::vec3(1.0f, 0.0f, 0.0f));
+
+        // 1. Articulated Upper Torso / Tactical Plate Carrier & Pouches
+        emitPart(upperBody, m_meshes.torsoSub, m_meshes.torsoMat, 0.55f);
+
+        // 2. Head / Helmet / NVG + Illuminated Tactical Visor (neck pivot at +0.62m above pelvis)
+        const f32 scanYaw = std::sin(bot.walkPhase * 0.35f) * 0.08f * (1.0f - bot.aimBlend);
+        glm::mat4 headM = glm::translate(upperBody, glm::vec3(0.0f, 0.62f, 0.0f));
+        headM = glm::rotate(headM, scanYaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        headM = glm::rotate(headM, flinchPitch * 0.65f, glm::vec3(1.0f, 0.0f, 0.0f));
+        emitPart(headM, m_meshes.helmetSub, m_meshes.helmetMat, 0.25f);
+        if (m_meshes.visorSub != 0) {
+            emitPart(headM, m_meshes.visorSub, m_meshes.visorMat, 0.18f);
+        }
+
+        // 3. Left & Right Arms rotating smoothly from T-pose around exact shoulder pivots
+        const f32 armLiftX = glm::mix(glm::radians(6.0f), glm::radians(16.0f), bot.aimBlend);
+        const f32 armYawL  = glm::mix(glm::radians(-54.0f), glm::radians(-72.0f), bot.aimBlend) + armSwing * 0.45f;
+        const f32 armDropL = glm::mix(glm::radians(52.0f), glm::radians(34.0f), bot.aimBlend);
+
+        glm::mat4 lArm = glm::translate(upperBody, glm::vec3(-0.20f, 0.56f, 0.02f));
+        lArm = glm::rotate(lArm, armLiftX, glm::vec3(1.0f, 0.0f, 0.0f));
+        lArm = glm::rotate(lArm, armYawL, glm::vec3(0.0f, 1.0f, 0.0f));
+        lArm = glm::rotate(lArm, armDropL, glm::vec3(0.0f, 0.0f, 1.0f));
+        emitPart(lArm, m_meshes.leftArmSub, m_meshes.leftArmMat, 0.42f);
+
+        const f32 armYawR  = glm::mix(glm::radians(44.0f), glm::radians(66.0f), bot.aimBlend) - armSwing * 0.45f;
+        const f32 armDropR = glm::mix(glm::radians(-58.0f), glm::radians(-36.0f), bot.aimBlend);
+
+        glm::mat4 rArm = glm::translate(upperBody, glm::vec3(0.20f, 0.56f, 0.02f));
+        rArm = glm::rotate(rArm, armLiftX, glm::vec3(1.0f, 0.0f, 0.0f));
+        rArm = glm::rotate(rArm, armYawR, glm::vec3(0.0f, 1.0f, 0.0f));
+        rArm = glm::rotate(rArm, armDropR, glm::vec3(0.0f, 0.0f, 1.0f));
+        emitPart(rArm, m_meshes.rightArmSub, m_meshes.rightArmMat, 0.42f);
+
+        // 4. Real Carried M4A1 Carbine across chest (low-ready -> shouldered aim)
+        if (m_meshes.rifleSub != 0) {
+            glm::mat4 rifleM = glm::translate(upperBody, glm::vec3(
+                glm::mix(0.14f, 0.10f, bot.aimBlend),
+                glm::mix(0.24f, 0.38f, bot.aimBlend),
+                glm::mix(-0.24f, -0.36f, bot.aimBlend)));
+            rifleM = glm::rotate(rifleM, glm::mix(glm::radians(22.0f), 0.0f, bot.aimBlend), glm::vec3(0.0f, 1.0f, 0.0f));
+            rifleM = glm::rotate(rifleM, glm::mix(glm::radians(-16.0f), 0.0f, bot.aimBlend), glm::vec3(1.0f, 0.0f, 0.0f));
+            emitPart(rifleM, m_meshes.rifleSub, m_meshes.rifleMat, 0.45f);
+        }
+
+        // 5. Left & Right Legs rotating cleanly at anatomical hip sockets (+0.96m)
+        const f32 hipY = 0.96f - crouchOffset * 0.45f;
+        const f32 legScaleY = 1.0f - bot.crouchBlend * 0.24f;
+        glm::mat4 lLeg = glm::translate(root, glm::vec3(-0.10f, hipY, 0.0f));
+        lLeg = glm::rotate(lLeg, legSwing, glm::vec3(1.0f, 0.0f, 0.0f));
+        lLeg = glm::scale(lLeg, glm::vec3(1.0f, legScaleY, 1.0f));
+        emitPart(lLeg, m_meshes.leftLegSub, m_meshes.leftLegMat, 0.55f);
+
+        glm::mat4 rLeg = glm::translate(root, glm::vec3(0.10f, hipY, 0.0f));
+        rLeg = glm::rotate(rLeg, -legSwing, glm::vec3(1.0f, 0.0f, 0.0f));
+        rLeg = glm::scale(rLeg, glm::vec3(1.0f, legScaleY, 1.0f));
+        emitPart(rLeg, m_meshes.legSub, m_meshes.legMat, 0.55f);
+        return;
+    }
+
     const f32 pelvisY = 0.80f - crouchOffset * 0.65f;
     glm::mat4 upperBody = glm::translate(root, glm::vec3(0.0f, pelvisY, 0.0f));
     upperBody = glm::rotate(upperBody, flinchPitch + bot.crouchBlend * 0.16f, glm::vec3(1.0f, 0.0f, 0.0f));

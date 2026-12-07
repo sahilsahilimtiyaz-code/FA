@@ -30,8 +30,8 @@ enum class SoundId : u32 {
     KillConfirm = 17,
     BotShot = 18,
     PlayerHurt = 19,
-    ArmorHit = 20,
-    ArmorBreak = 21,
+    InspectLift = 20,
+    InspectBolt = 21,
     Count = 22,
 };
 

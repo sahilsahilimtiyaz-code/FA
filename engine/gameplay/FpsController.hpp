@@ -14,6 +14,7 @@ public:
 
     void addCameraKick(f32 pitchRad, f32 yawRad, f32 rollRad) noexcept;
     void notifyWeaponFired() noexcept { m_fireShakeTimer = 0.09f; }
+    void setAdsFovTarget(f32 fovDeg) noexcept { m_adsFovTarget = std::clamp(fovDeg, 35.0f, 70.0f); }
 
     glm::vec3 eyePosition() const noexcept;
     glm::vec3 forwardDir() const noexcept;
@@ -43,6 +44,7 @@ private:
     f32 m_pitch = 0.0f;
     f32 m_eyeHeight = 1.68f;
     f32 m_currentFovDeg = 75.0f;
+    f32 m_adsFovTarget = 52.0f;
     f32 m_walkPhase = 0.0f;
     f32 m_prevStepBucket = 0.0f;
     f32 m_slideTimer = 0.0f;

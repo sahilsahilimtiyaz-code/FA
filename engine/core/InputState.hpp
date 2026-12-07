@@ -24,7 +24,8 @@ struct InputState {
     bool qualityHeld = false;
     bool swapWeaponPressed = false;
     bool swapWeaponHeld = false;
-    bool toggleTemperedPerkPressed = false;
+    bool inspectPressed = false;
+    bool inspectHeld = false;
     i32 selectWeaponSlot = -1; // -1 = none, 0 = primary, 1 = secondary
     bool toggleTelemetryPressed = false;
     bool telemetryPillHeld = false;

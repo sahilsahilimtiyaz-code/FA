@@ -100,6 +100,7 @@ private:
     f32 m_fireFlash = 0.0f;
     f32 m_reloadFlash = 0.0f;
     f32 m_swapFlash = 0.0f;
+    f32 m_inspectFlash = 0.0f;
     f32 m_qualityFlash = 0.0f;
     u32 m_audioRng = 0x9E3779B9u;
 };

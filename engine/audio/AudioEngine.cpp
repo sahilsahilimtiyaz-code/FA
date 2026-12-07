@@ -314,37 +314,42 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // ArmorHit: ballistic ceramic plate thud + crisp Kevlar impact ping (140 ms)
+    // InspectLift: tactile glove/cordura sweep + anodized sling swivel click (260 ms)
     {
-        auto& s = m_clips[static_cast<size_t>(SoundId::ArmorHit)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.14f);
+        auto& s = m_clips[static_cast<size_t>(SoundId::InspectLift)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.26f);
         s.resize(n);
+        f32 lp = 0.0f;
         for (size_t i = 0; i < n; ++i) {
             const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 thud = std::exp(-t * 36.0f) * std::sin(2.0f * 3.14159265f * (165.0f * std::exp(-t * 14.0f) + 68.0f) * t);
-            const f32 platePing = std::exp(-t * 48.0f) * (
-                std::sin(2.0f * 3.14159265f * 1120.0f * t) * 0.42f +
-                std::sin(2.0f * 3.14159265f * 1840.0f * t) * 0.24f);
-            const f32 snap = std::exp(-t * 95.0f) * pseudoNoise(rng) * 0.55f;
-            s[i] = std::tanh((thud * 0.68f + platePing + snap) * 1.35f) * 0.78f;
+            const f32 sweepEnv = std::sin(std::min(1.0f, t / 0.24f) * 3.14159265f);
+            lp = lp * 0.84f + pseudoNoise(rng) * 0.16f;
+            const f32 swivel = (t > 0.09f)
+                ? std::exp(-(t - 0.09f) * 115.0f) * std::sin(2.0f * 3.14159265f * 1880.0f * t) * 0.34f
+                : 0.0f;
+            s[i] = (lp * sweepEnv * 0.58f + swivel) * 0.62f;
         }
     }
 
-    // ArmorBreak: sharp Warzone ceramic plate shatter + metallic crack (320 ms)
+    // InspectBolt: crisp metallic charging-handle press-check pull + release snap (280 ms)
     {
-        auto& s = m_clips[static_cast<size_t>(SoundId::ArmorBreak)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.32f);
+        auto& s = m_clips[static_cast<size_t>(SoundId::InspectBolt)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.28f);
         s.resize(n);
         for (size_t i = 0; i < n; ++i) {
             const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 crack = std::exp(-t * 55.0f) * pseudoNoise(rng) * 0.92f;
-            const f32 thump = std::exp(-t * 24.0f) * std::sin(2.0f * 3.14159265f * (135.0f * std::exp(-t * 9.0f) + 52.0f) * t) * 0.58f;
-            const f32 shardEnv = std::exp(-t * 12.0f);
-            const f32 shards = (std::sin(2.0f * 3.14159265f * 2650.0f * t) * 0.34f +
-                                std::sin(2.0f * 3.14159265f * 3920.0f * t) * 0.26f +
-                                std::sin(2.0f * 3.14159265f * 5180.0f * t) * 0.20f) *
-                               (0.55f + 0.45f * std::sin(2.0f * 3.14159265f * 42.0f * t)) * shardEnv;
-            s[i] = std::tanh((crack + thump + shards) * 1.45f) * 0.84f;
+            const f32 pullClick = std::exp(-t * 88.0f) *
+                (std::sin(2.0f * 3.14159265f * 2340.0f * t) * 0.45f + pseudoNoise(rng) * 0.35f);
+            const f32 slideScuff = (t > 0.03f && t < 0.18f)
+                ? std::sin(((t - 0.03f) / 0.15f) * 3.14159265f) * pseudoNoise(rng) * 0.16f
+                : 0.0f;
+            const f32 lockSnap = (t > 0.17f)
+                ? std::exp(-(t - 0.17f) * 95.0f) *
+                    (std::sin(2.0f * 3.14159265f * 1680.0f * t) * 0.52f +
+                     std::sin(2.0f * 3.14159265f * 3180.0f * t) * 0.24f +
+                     pseudoNoise(rng) * 0.28f)
+                : 0.0f;
+            s[i] = (pullClick * 0.55f + slideScuff + lockSnap * 0.72f) * 0.65f;
         }
     }
 }
@@ -452,6 +457,8 @@ bool AudioEngine::init(const PlatformServices& platform) {
     tryLoadClip(platform, "audio/kill_confirm.wav", SoundId::KillConfirm);
     tryLoadClip(platform, "audio/bot_shot.wav", SoundId::BotShot);
     tryLoadClip(platform, "audio/player_hurt.wav", SoundId::PlayerHurt);
+    tryLoadClip(platform, "audio/inspect_lift.wav", SoundId::InspectLift);
+    tryLoadClip(platform, "audio/inspect_bolt.wav", SoundId::InspectBolt);
 
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_f32;

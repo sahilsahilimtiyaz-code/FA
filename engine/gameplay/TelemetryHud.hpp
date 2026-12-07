@@ -50,6 +50,7 @@ struct HudLayout {
     HudRect slideBtn{};
     HudRect reloadBtn{};
     HudRect swapBtn{};
+    HudRect inspectBtn{};
     HudRect qualityBtn{};
 
     // Interactive Graphics & Combat HUD Settings modal layout (shared between HUD render & touch/mouse hit-test)
@@ -104,7 +105,9 @@ struct TelemetrySnapshot {
     f32 fireFlash = 0.0f;
     f32 reloadFlash = 0.0f;
     f32 swapFlash = 0.0f;
+    f32 inspectFlash = 0.0f;
     f32 qualityFlash = 0.0f;
+    bool inspecting = false;
     f32 adsBlend = 0.0f;
     f32 moveSpeedNorm = 0.0f;
     f32 recoilBloom = 0.0f;

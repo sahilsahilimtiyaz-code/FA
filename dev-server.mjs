@@ -68,18 +68,18 @@ function listAudioAssets() {
     });
 }
 
-function inspectRifleGlb() {
-  const glbPath = path.join(ROOT, 'assets', 'weapons', 'rifle.glb');
-  if (!fs.existsSync(glbPath)) return { exists: false };
+function inspectGlbFile(relPath) {
+  const glbPath = path.join(ROOT, relPath);
+  if (!fs.existsSync(glbPath)) return { path: relPath, exists: false };
   const buf = fs.readFileSync(glbPath);
   if (buf.length < 20 || buf.toString('ascii', 0, 4) !== 'glTF') {
-    return { exists: true, valid: false, bytes: buf.length };
+    return { path: relPath, exists: true, valid: false, bytes: buf.length };
   }
   const version = buf.readUInt32LE(4);
   const jsonLen = buf.readUInt32LE(12);
   const jsonType = buf.readUInt32LE(16);
   if (jsonType !== 0x4e4f534a || 20 + jsonLen > buf.length) {
-    return { exists: true, valid: false, bytes: buf.length };
+    return { path: relPath, exists: true, valid: false, bytes: buf.length };
   }
   const gltf = JSON.parse(buf.toString('utf8', 20, 20 + jsonLen));
   const materials = (gltf.materials || []).map((m) => ({
@@ -101,6 +101,7 @@ function inspectRifleGlb() {
     }
   }
   return {
+    path: relPath,
     exists: true,
     valid: true,
     version,
@@ -112,6 +113,18 @@ function inspectRifleGlb() {
     imageCount: (gltf.images || []).length,
     materials,
     nodes
+  };
+}
+
+function inspectAllGlbs() {
+  const primary = inspectGlbFile('assets/weapons/rifle.glb');
+  return {
+    ...primary,
+    assets: [
+      primary,
+      inspectGlbFile('assets/weapons/smg.glb'),
+      inspectGlbFile('assets/characters/operator.glb')
+    ]
   };
 }
 
@@ -313,6 +326,11 @@ const HTML = `<!doctype html>
         <div class="pane-head"><span>Live Asset & Build Inspector</span></div>
         <div class="right-scroll">
           <div class="section">
+            <h3>3D GLB Weapon & Operator Assets</h3>
+            <div id="glbAssetList"></div>
+          </div>
+
+          <div class="section">
             <h3>assets/weapons/rifle.glb</h3>
             <div id="glbSummary" class="kv"></div>
             <div id="glbMaterials" style="margin-top: 8px;"></div>
@@ -422,6 +440,21 @@ cmake --build build-desktop</div>
       await loadFile(currentFile);
 
       const glb = await glbRes.json();
+      const assetListWrap = document.getElementById('glbAssetList');
+      assetListWrap.textContent = '';
+      for (const a of (glb.assets || [glb])) {
+        const r = document.createElement('div');
+        r.className = 'mat-row';
+        const left = document.createElement('span');
+        left.textContent = a.path || 'assets/weapons/rifle.glb';
+        const right = document.createElement('span');
+        right.style.color = a.valid ? 'var(--ok)' : 'var(--accent)';
+        right.textContent = a.valid ? (a.triangles + ' tris · ' + fmtBytes(a.bytes)) : 'MISSING';
+        r.appendChild(left);
+        r.appendChild(right);
+        assetListWrap.appendChild(r);
+      }
+
       const glbSum = document.getElementById('glbSummary');
       glbSum.textContent = '';
       if (glb.exists && glb.valid) {
@@ -505,7 +538,7 @@ const server = http.createServer((req, res) => {
 
   if (req.method === 'GET' && url.pathname === '/api/glb') {
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-    res.end(JSON.stringify(inspectRifleGlb()));
+    res.end(JSON.stringify(inspectAllGlbs()));
     return;
   }
 

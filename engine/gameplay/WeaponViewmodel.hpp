@@ -16,6 +16,7 @@ enum class WeaponState : u8 {
     ReloadEmpty = 3,
     SwappingOut = 4,
     SwappingIn = 5,
+    Inspecting = 6,
 };
 
 struct SpringVec3 {
@@ -60,11 +61,11 @@ struct WeaponSpec {
     f32 limbDamage = 22.0f;
     f32 falloffStartDist = 35.0f;
     f32 falloffEndDist = 85.0f;
+    f32 adsFovDeg = 52.0f;
     glm::vec3 hipPose{0.19f, -0.175f, -0.33f};
     glm::vec3 adsPose{0.0f, -0.165f, -0.10f};
     glm::vec3 muzzleLocalPos{0.0f, 0.012f, -0.45f};
     glm::vec3 ejectionPortLocalPos{0.025f, 0.015f, -0.02f};
-    glm::vec3 opticMountLocalPos{0.0f, 0.038f, -0.02f};
     glm::vec3 leftHandAnchor{0.0f, 0.085f, -0.32f};
     glm::vec3 magAnchor{0.0f, 0.040f, -0.155f};
     glm::vec3 chargingHandleAnchor{0.0f, 0.135f, 0.0f};
@@ -74,6 +75,7 @@ class WeaponViewmodel {
 public:
     static constexpr u32 kSlotCount = LoadedSceneData::kMaxWeaponSlots;
     static constexpr f32 kSwapHalfDurationSec = 0.18f; // 0.36s total drop/raise
+    static constexpr f32 kInspectDurationSec = 4.80f;
 
     WeaponViewmodel() noexcept;
 
@@ -97,10 +99,14 @@ public:
     const char* activeWeaponName() const noexcept { return m_slots[m_activeSlot].nameBuf; }
 
     f32 fovDegrees() const noexcept { return m_config.viewmodelFovDeg; }
+    f32 adsFovDegrees() const noexcept { return m_slots[m_activeSlot].spec.adsFovDeg; }
     f32 adsBlend() const noexcept { return m_adsBlend; }
     f32 muzzleFlashIntensity() const noexcept { return m_muzzleFlash; }
     f32 shootBlurIntensity() const noexcept { return m_shootBlur; }
     f32 recoilBloom() const noexcept { return m_recoilBloom; }
+    f32 barrelHeat() const noexcept { return m_barrelHeat; }
+    bool postShotSmokeActive() const noexcept { return m_postShotSmokeTimer > 0.0f && m_barrelHeat > 0.05f; }
+    bool sampleLingeringSmoke(f32 dt, u32& outCount, f32& outHeat) noexcept;
 
     WeaponState state() const noexcept { return m_state; }
     bool isReloading() const noexcept {
@@ -109,8 +115,9 @@ public:
     bool isSwapping() const noexcept {
         return m_state == WeaponState::SwappingOut || m_state == WeaponState::SwappingIn;
     }
+    bool isInspecting() const noexcept { return m_state == WeaponState::Inspecting; }
     f32 reloadProgress() const noexcept;
-
+    f32 inspectProgress() const noexcept;
     u32 magAmmo() const noexcept { return m_slots[m_activeSlot].magAmmo; }
     u32 magCapacity() const noexcept { return m_slots[m_activeSlot].spec.magCapacity; }
     u32 reserveAmmo() const noexcept { return m_slots[m_activeSlot].reserveAmmo; }
@@ -121,6 +128,8 @@ public:
     bool reloadMagInJustTriggered() const noexcept { return m_reloadMagInTriggered; }
     bool reloadBoltJustTriggered() const noexcept { return m_reloadBoltTriggered; }
     bool weaponSwapJustTriggered() const noexcept { return m_weaponSwapTriggered; }
+    bool inspectLiftJustTriggered() const noexcept { return m_inspectLiftTriggered; }
+    bool inspectBoltJustTriggered() const noexcept { return m_inspectBoltTriggered; }
 
 private:
     struct SlotRuntime {
@@ -131,6 +140,7 @@ private:
     };
 
     void beginReload(bool emptyReload) noexcept;
+    void beginInspect() noexcept;
 
     ViewmodelAlignmentConfig m_config{};
     std::array<SlotRuntime, kSlotCount> m_slots{};
@@ -146,11 +156,15 @@ private:
     f32 m_slideBlend = 0.0f;
     f32 m_reloadTimer = 0.0f;
     f32 m_reloadDuration = 1.95f;
+    f32 m_inspectTimer = 0.0f;
     f32 m_swapTimer = 0.0f;
     f32 m_fireCooldown = 0.0f;
     f32 m_muzzleFlash = 0.0f;
     f32 m_shootBlur = 0.0f;
     f32 m_recoilBloom = 0.0f;
+    f32 m_barrelHeat = 0.0f;
+    f32 m_postShotSmokeTimer = 0.0f;
+    f32 m_lingerSmokeAccum = 0.0f;
     f32 m_boltCycle = 0.0f;
     f32 m_triggerPull = 0.0f;
     f32 m_swayX = 0.0f;
@@ -165,9 +179,14 @@ private:
     bool m_reloadMagInTriggered = false;
     bool m_reloadBoltTriggered = false;
     bool m_weaponSwapTriggered = false;
+    bool m_inspectLiftTriggered = false;
+    bool m_inspectBoltTriggered = false;
+    bool m_emptyLockOpen = false;
     bool m_cueOutPlayed = false;
     bool m_cueInPlayed = false;
     bool m_cueBoltPlayed = false;
+    bool m_cueInspectBoltPlayed = false;
+    bool m_cueInspectMagPlayed = false;
 };
 
 } // namespace g68

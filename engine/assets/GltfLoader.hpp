@@ -101,7 +101,10 @@ struct WeaponModelData {
     glm::vec3 adsPose{0.0f, -0.125f, -0.25f};
     bool hasOpticMount = false;
     bool hasCustomAdsPose = false;
+    bool hasAuthoredScope = false;
+    bool isProceduralFallback = false;
     bool hasTexturedPbr = false;
+    f32 adsFovDeg = 52.0f;
 };
 
 struct BotMeshIndices {
@@ -117,8 +120,15 @@ struct BotMeshIndices {
     u32 armMat = 0;
     u32 legSub = 0;
     u32 legMat = 0;
+    u32 leftArmSub = 0;
+    u32 leftArmMat = 0;
+    u32 rightArmSub = 0;
+    u32 rightArmMat = 0;
+    u32 leftLegSub = 0;
+    u32 leftLegMat = 0;
     u32 rifleSub = 0;
     u32 rifleMat = 0;
+    bool isArticulatedOperator = false;
     bool valid = false;
 };
 
@@ -174,6 +184,14 @@ public:
                                   i32 defaultLightmapTexIdx,
                                   const std::vector<PropPlacement>& placements,
                                   LoadedSceneData& outScene);
+
+    // Loads an articulated humanoid tactical operator .glb (e.g. Mixamo Vanguard soldier),
+    // splits joints around anatomical pivots for smooth procedural locomotion & aim,
+    // and attaches a realistic M4A1 carbine mesh for Warzone-style combat bots.
+    static bool loadBotOperatorFromAsset(const PlatformServices& platform,
+                                         const std::string& relativePath,
+                                         bool astcSupported,
+                                         LoadedSceneData& outScene);
 };
 
 } // namespace g68

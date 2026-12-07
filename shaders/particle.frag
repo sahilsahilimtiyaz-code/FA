@@ -47,24 +47,32 @@ void main() {
         col = mix(col, coreCol, core);
         outColor = vec4(col, alpha);
     } else {
-        // Soft alpha-feathered gunsmoke wisp in linear HDR (warm-lit by muzzle flash + HDRI sky/sun)
+        // Dual-octave curling gunsmoke wisp in linear HDR (warm-lit by muzzle flash + sunlit rim)
         float angle = atan(p.y, p.x);
-        float wisp = 0.78 + 0.14 * sin(angle * 3.0 + inWorldPos.x * 7.0)
-                          + 0.08 * cos(angle * 5.0 - inWorldPos.z * 9.0);
-        float radial = clamp(1.0 - r / max(wisp, 0.25), 0.0, 1.0);
-        float feather = radial * radial * (3.0 - 2.0 * radial);
+        float tPhase = frame.cameraPos.w * 1.45;
+        vec2 swirl = vec2(
+            sin(p.y * 4.2 + inWorldPos.x * 6.5 + tPhase) * 0.14,
+            cos(p.x * 3.9 - inWorldPos.z * 7.2 - tPhase * 0.8) * 0.14);
+        float warpedR = length(p + swirl);
+        float wisp = 0.74 + 0.15 * sin(angle * 3.0 + inWorldPos.x * 8.0 + tPhase * 0.6)
+                          + 0.09 * cos(angle * 5.0 - inWorldPos.z * 10.5 - tPhase)
+                          + 0.06 * sin(angle * 7.0 + inWorldPos.y * 12.0);
+        float radial = clamp(1.0 - warpedR / max(wisp, 0.24), 0.0, 1.0);
+        float billow = 0.78 + 0.22 * sin(p.x * 5.5 + inWorldPos.z * 9.0) * cos(p.y * 5.5 - inWorldPos.x * 9.0);
+        float feather = pow(radial * radial * (3.0 - 2.0 * radial), 1.15) * billow;
 
-        vec3 skyAmb = mix(frame.shCoeffs[1].rgb, frame.shCoeffs[0].rgb, 0.65) * 0.90;
-        vec3 sunLit = frame.sunColor.rgb * 0.50;
+        float topScatter = clamp(p.y * 0.5 + 0.55, 0.25, 1.15);
+        vec3 skyAmb = mix(frame.shCoeffs[1].rgb, frame.shCoeffs[0].rgb, 0.68) * 0.92;
+        vec3 sunLit = frame.sunColor.rgb * (0.58 * topScatter);
         vec3 smokeLit = inColor.rgb * (skyAmb + sunLit);
 
         // Warm golden-orange forward scatter from active muzzle flash (pushes into HDR Bloom)
         if (frame.muzzleLightColorInt.w > 0.001) {
             float mDist = length(frame.muzzleLightPosRadius.xyz - inWorldPos);
             float mAtt = 1.0 / (1.0 + mDist * mDist * 5.5);
-            smokeLit += frame.muzzleLightColorInt.rgb * (frame.muzzleLightColorInt.w * mAtt * 0.55);
+            smokeLit += frame.muzzleLightColorInt.rgb * (frame.muzzleLightColorInt.w * mAtt * 0.58);
         }
 
-        outColor = vec4(smokeLit, inColor.a * feather);
+        outColor = vec4(smokeLit, clamp(inColor.a * feather, 0.0, 0.92));
     }
 }

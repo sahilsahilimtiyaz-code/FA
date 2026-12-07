@@ -2494,7 +2494,9 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.fireFlash = combat.fireFlash;
     snap.reloadFlash = combat.reloadFlash;
     snap.swapFlash = combat.swapFlash;
+    snap.inspectFlash = combat.inspectFlash;
     snap.qualityFlash = combat.qualityFlash;
+    snap.inspecting = viewmodel.isInspecting();
     snap.adsBlend = viewmodel.adsBlend();
     snap.moveSpeedNorm = fps.speedNormalized();
     snap.recoilBloom = viewmodel.recoilBloom();
