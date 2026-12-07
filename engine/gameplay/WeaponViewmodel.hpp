@@ -66,6 +66,7 @@ struct WeaponSpec {
     glm::vec3 adsPose{0.0f, -0.165f, -0.10f};
     glm::vec3 muzzleLocalPos{0.0f, 0.012f, -0.45f};
     glm::vec3 ejectionPortLocalPos{0.025f, 0.015f, -0.02f};
+    glm::vec3 opticMountLocalPos{0.0f, 0.044f, -0.02f};
     glm::vec3 leftHandAnchor{0.0f, 0.085f, -0.32f};
     glm::vec3 magAnchor{0.0f, 0.040f, -0.155f};
     glm::vec3 chargingHandleAnchor{0.0f, 0.135f, 0.0f};

@@ -4,6 +4,7 @@
 #include "engine/core/InputState.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include <glm/glm.hpp>
+#include <algorithm>
 
 namespace g68 {
 
