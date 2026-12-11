@@ -67,16 +67,19 @@ struct WeaponSpec {
     glm::vec3 muzzleLocalPos{0.0f, 0.012f, -0.45f};
     glm::vec3 ejectionPortLocalPos{0.025f, 0.015f, -0.02f};
     glm::vec3 opticMountLocalPos{0.0f, 0.044f, -0.02f};
+    glm::vec3 rightHandAnchor{0.0f, -0.045f, 0.04f};
     glm::vec3 leftHandAnchor{0.0f, 0.085f, -0.32f};
     glm::vec3 magAnchor{0.0f, 0.040f, -0.155f};
     glm::vec3 chargingHandleAnchor{0.0f, 0.135f, 0.0f};
+    f32 inspectDurationSec = 5.10f;
 };
 
 class WeaponViewmodel {
 public:
     static constexpr u32 kSlotCount = LoadedSceneData::kMaxWeaponSlots;
     static constexpr f32 kSwapHalfDurationSec = 0.18f; // 0.36s total drop/raise
-    static constexpr f32 kInspectDurationSec = 4.80f;
+    static constexpr f32 kRifleInspectDurationSec = 5.10f;
+    static constexpr f32 kSmgInspectDurationSec = 4.65f;
 
     WeaponViewmodel() noexcept;
 
@@ -131,6 +134,8 @@ public:
     bool weaponSwapJustTriggered() const noexcept { return m_weaponSwapTriggered; }
     bool inspectLiftJustTriggered() const noexcept { return m_inspectLiftTriggered; }
     bool inspectBoltJustTriggered() const noexcept { return m_inspectBoltTriggered; }
+    bool inspectSlapJustTriggered() const noexcept { return m_inspectSlapTriggered; }
+    bool inspectSettleJustTriggered() const noexcept { return m_inspectSettleTriggered; }
 
 private:
     struct SlotRuntime {
@@ -158,6 +163,7 @@ private:
     f32 m_reloadTimer = 0.0f;
     f32 m_reloadDuration = 1.95f;
     f32 m_inspectTimer = 0.0f;
+    f32 m_inspectDuration = kRifleInspectDurationSec;
     f32 m_swapTimer = 0.0f;
     f32 m_fireCooldown = 0.0f;
     f32 m_muzzleFlash = 0.0f;
@@ -182,12 +188,17 @@ private:
     bool m_weaponSwapTriggered = false;
     bool m_inspectLiftTriggered = false;
     bool m_inspectBoltTriggered = false;
+    bool m_inspectSlapTriggered = false;
+    bool m_inspectSettleTriggered = false;
     bool m_emptyLockOpen = false;
     bool m_cueOutPlayed = false;
     bool m_cueInPlayed = false;
     bool m_cueBoltPlayed = false;
+    bool m_cueInspectMagOutPlayed = false;
+    bool m_cueInspectMagInPlayed = false;
     bool m_cueInspectBoltPlayed = false;
-    bool m_cueInspectMagPlayed = false;
+    bool m_cueInspectSlapPlayed = false;
+    bool m_cueInspectSettlePlayed = false;
 };
 
 } // namespace g68

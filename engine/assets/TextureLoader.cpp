@@ -870,4 +870,356 @@ ImageData TextureLoader::makeProceduralLightmap(u32 size) {
     return img;
 }
 
+ImageData TextureLoader::makeSkinAlbedo(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_SRGB;
+    img.pixels.resize(size * size * 4);
+
+    for (u32 y = 0; y < size; ++y) {
+        const f32 v = static_cast<f32>(y) / static_cast<f32>(size);
+        for (u32 x = 0; x < size; ++x) {
+            const f32 u = static_cast<f32>(x) / static_cast<f32>(size);
+            // Smooth multi-scale dermal perfusion & natural freckle/melanin micro-variation
+            const f32 nFine = (static_cast<f32>(hash2D(x, y) & 255u) / 255.0f - 0.5f);
+            const f32 nMed  = (static_cast<f32>(hash2D(x >> 2, y >> 2) & 255u) / 255.0f - 0.5f);
+            const f32 nCoarse = (static_cast<f32>(hash2D(x >> 4, y >> 4) & 255u) / 255.0f - 0.5f);
+
+            // Subtle anatomical redness near finger joints / knuckles (periodic bands along V)
+            const f32 jointBand = std::pow(0.5f + 0.5f * std::sin(v * 6.2831853f * 2.0f + std::sin(u * 6.2831853f) * 0.45f), 3.0f);
+            // Very fine skin fold shading inside knuckle creases
+            const f32 crease = std::exp(-std::pow(std::fmod(v * 8.0f + 0.5f, 1.0f) - 0.5f, 2.0f) * 140.0f) * 0.12f;
+
+            // Natural sun-weathered tactical operator skin tone (warm peach-tan with subtle subsurface blush)
+            const f32 baseR = 196.0f + jointBand * 12.0f + nCoarse * 11.0f + nMed * 7.0f + nFine * 5.0f - crease * 28.0f;
+            const f32 baseG = 148.0f + jointBand * 3.0f  + nCoarse * 9.0f  + nMed * 6.0f + nFine * 4.0f - crease * 24.0f;
+            const f32 baseB = 118.0f - jointBand * 2.0f  + nCoarse * 7.0f  + nMed * 5.0f + nFine * 3.0f - crease * 18.0f;
+
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = clampU8(static_cast<i32>(baseR));
+            img.pixels[idx + 1] = clampU8(static_cast<i32>(baseG));
+            img.pixels[idx + 2] = clampU8(static_cast<i32>(baseB));
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeSkinNormal(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_UNORM;
+    img.pixels.resize(size * size * 4);
+
+    auto heightAt = [size](u32 x, u32 y) -> f32 {
+        x %= size;
+        y %= size;
+        const f32 u = static_cast<f32>(x) / static_cast<f32>(size);
+        const f32 v = static_cast<f32>(y) / static_cast<f32>(size);
+        // Dermal micro-pores + fine criss-cross skin grain + knuckle flexion creases
+        const f32 pore = ((hash2D(x * 3u, y * 3u) & 31u) == 0u) ? -0.18f : 0.0f;
+        const f32 grain = (static_cast<f32>(hash2D(x, y) & 255u) / 255.0f) * 0.14f;
+        const f32 ridge = std::sin((u * 28.0f + v * 14.0f) * 3.14159f) * 0.05f +
+                          std::cos((u * 18.0f - v * 26.0f) * 3.14159f) * 0.04f;
+        const f32 creaseWave = std::sin(v * 6.2831853f * 4.0f + std::sin(u * 6.2831853f * 2.0f) * 0.35f);
+        const f32 crease = (creaseWave > 0.82f) ? -((creaseWave - 0.82f) * 1.45f) : 0.0f;
+        return grain + pore + ridge + crease;
+    };
+
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            const f32 dx = heightAt(x + 1, y) - heightAt((x + size - 1) % size, y);
+            const f32 dy = heightAt(x, y + 1) - heightAt(x, (y + size - 1) % size);
+            f32 nx = -dx * 1.45f;
+            f32 ny = -dy * 1.45f;
+            f32 nz = 1.0f;
+            const f32 inv = 1.0f / std::sqrt(nx * nx + ny * ny + nz * nz);
+            nx *= inv;
+            ny *= inv;
+            nz *= inv;
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = clampU8(static_cast<i32>((nx * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 1] = clampU8(static_cast<i32>((ny * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 2] = clampU8(static_cast<i32>((nz * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeSkinORM(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_UNORM;
+    img.pixels.resize(size * size * 4);
+
+    for (u32 y = 0; y < size; ++y) {
+        const f32 v = static_cast<f32>(y) / static_cast<f32>(size);
+        for (u32 x = 0; x < size; ++x) {
+            const i32 micro = static_cast<i32>(hash2D(x >> 1, y >> 1) & 31u) - 16;
+            const f32 creaseAO = (std::sin(v * 6.2831853f * 4.0f) > 0.84f) ? 210.0f : 255.0f;
+            // Realistic human skin roughness (~0.48..0.60 -> 122..154), metallic = 0
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = clampU8(static_cast<i32>(creaseAO));
+            img.pixels[idx + 1] = clampU8(138 + micro);
+            img.pixels[idx + 2] = 0;
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeTacticalGloveAlbedo(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_SRGB;
+    img.pixels.resize(size * size * 4);
+
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            // Mechanix M-Pact ballistic nylon / synthetic suede weave + subtle double stitching seams
+            const bool weaveA = (((x >> 1) + (y >> 1)) & 1u) == 0u;
+            const i32 fiber = weaveA ? 5 : -5;
+            const i32 suede = static_cast<i32>(hash2D(x, y) & 15u) - 8;
+            const i32 wear = static_cast<i32>(hash2D(x >> 3, y >> 3) & 15u) - 8;
+
+            const u32 lx = x % 64;
+            const u32 ly = y % 64;
+            const bool seamGroove = (lx == 31 || ly == 31);
+            const bool stitch = ((lx == 28 || lx == 34) && ((y % 8) < 4)) ||
+                                ((ly == 28 || ly == 34) && ((x % 8) < 4));
+
+            // Deep tactical charcoal-coyote suede palette (reads crisp under sunlight & shadow)
+            i32 r = 46 + fiber + suede / 2 + wear / 2;
+            i32 g = 45 + fiber + suede / 2 + wear / 2;
+            i32 b = 42 + fiber + suede / 2 + wear / 2;
+            if (seamGroove) {
+                r -= 16; g -= 16; b -= 15;
+            } else if (stitch) {
+                // Coyote tan reinforced nylon thread
+                r = 104 + suede / 2;
+                g = 92 + suede / 2;
+                b = 68 + suede / 2;
+            }
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = clampU8(r);
+            img.pixels[idx + 1] = clampU8(g);
+            img.pixels[idx + 2] = clampU8(b);
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeTacticalGloveNormal(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_UNORM;
+    img.pixels.resize(size * size * 4);
+
+    auto heightAt = [size](u32 x, u32 y) -> f32 {
+        x %= size;
+        y %= size;
+        const f32 weave = ((((x >> 1) + (y >> 1)) & 1u) == 0u) ? 0.16f : -0.16f;
+        const f32 micro = (static_cast<f32>(hash2D(x, y) & 255u) / 255.0f - 0.5f) * 0.20f;
+        const u32 lx = x % 64;
+        const u32 ly = y % 64;
+        const f32 seam = (lx == 31 || ly == 31) ? -0.58f : 0.0f;
+        const bool stitch = ((lx == 28 || lx == 34) && ((y % 8) < 4)) ||
+                            ((ly == 28 || ly == 34) && ((x % 8) < 4));
+        return weave + micro + seam + (stitch ? 0.36f : 0.0f);
+    };
+
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            const f32 dx = heightAt(x + 1, y) - heightAt((x + size - 1) % size, y);
+            const f32 dy = heightAt(x, y + 1) - heightAt(x, (y + size - 1) % size);
+            f32 nx = -dx * 1.9f;
+            f32 ny = -dy * 1.9f;
+            f32 nz = 1.0f;
+            const f32 inv = 1.0f / std::sqrt(nx * nx + ny * ny + nz * nz);
+            nx *= inv; ny *= inv; nz *= inv;
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = clampU8(static_cast<i32>((nx * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 1] = clampU8(static_cast<i32>((ny * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 2] = clampU8(static_cast<i32>((nz * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeTacticalGloveORM(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_UNORM;
+    img.pixels.resize(size * size * 4);
+
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            const u32 lx = x % 64;
+            const u32 ly = y % 64;
+            const bool seam = (lx == 31 || ly == 31);
+            const i32 jitter = static_cast<i32>(hash2D(x >> 1, y >> 1) & 31u) - 16;
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = seam ? 165 : 245;
+            img.pixels[idx + 1] = clampU8(192 + jitter); // Matte ballistic suede (~0.75 roughness)
+            img.pixels[idx + 2] = 6;
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeCarbonKnuckleNormal(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_UNORM;
+    img.pixels.resize(size * size * 4);
+
+    // 2x2 diagonal twill carbon-fiber weave heightfield
+    auto heightAt = [size](u32 x, u32 y) -> f32 {
+        x %= size;
+        y %= size;
+        const u32 tx = (x / 4u) & 3u;
+        const u32 ty = (y / 4u) & 3u;
+        const bool warp = ((tx + ty) & 3u) < 2u;
+        const f32 fx = static_cast<f32>(x % 4u) / 4.0f;
+        const f32 fy = static_cast<f32>(y % 4u) / 4.0f;
+        const f32 dome = warp ? std::sin(fx * 3.14159f) : std::sin(fy * 3.14159f);
+        return (warp ? 0.35f : -0.35f) * dome;
+    };
+
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            const f32 dx = heightAt(x + 1, y) - heightAt((x + size - 1) % size, y);
+            const f32 dy = heightAt(x, y + 1) - heightAt(x, (y + size - 1) % size);
+            f32 nx = -dx * 2.2f;
+            f32 ny = -dy * 2.2f;
+            f32 nz = 1.0f;
+            const f32 inv = 1.0f / std::sqrt(nx * nx + ny * ny + nz * nz);
+            nx *= inv; ny *= inv; nz *= inv;
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = clampU8(static_cast<i32>((nx * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 1] = clampU8(static_cast<i32>((ny * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 2] = clampU8(static_cast<i32>((nz * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeCarbonKnuckleORM(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_UNORM;
+    img.pixels.resize(size * size * 4);
+
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            const u32 tx = (x / 4u) & 3u;
+            const u32 ty = (y / 4u) & 3u;
+            const bool warp = ((tx + ty) & 3u) < 2u;
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = 240;
+            img.pixels[idx + 1] = warp ? 94 : 138; // Anisotropic satin carbon sheen
+            img.pixels[idx + 2] = warp ? 42 : 24;
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeCombatSleeveAlbedo(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_SRGB;
+    img.pixels.resize(size * size * 4);
+
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            // Crye-style Multicam / ranger-green ripstop grid + organic camo blotches
+            const f32 fx = static_cast<f32>(x) / static_cast<f32>(size);
+            const f32 fy = static_cast<f32>(y) / static_cast<f32>(size);
+            const f32 blotch = std::sin(fx * 12.56f + std::cos(fy * 6.28f) * 1.4f) +
+                               std::cos(fy * 12.56f - std::sin(fx * 12.56f) * 1.2f);
+            const bool ripGrid = ((x % 8) == 0) || ((y % 8) == 0);
+            const i32 micro = static_cast<i32>(hash2D(x, y) & 11u) - 5;
+
+            i32 r = 56, g = 63, b = 50; // Ranger olive base
+            if (blotch > 0.65f) {
+                r = 86; g = 79; b = 60; // Coyote tan patch
+            } else if (blotch < -0.70f) {
+                r = 38; g = 43; b = 36; // Deep foliage shadow patch
+            }
+            if (ripGrid) {
+                r += 6; g += 6; b += 5;
+            }
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = clampU8(r + micro);
+            img.pixels[idx + 1] = clampU8(g + micro);
+            img.pixels[idx + 2] = clampU8(b + micro);
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
+ImageData TextureLoader::makeCombatSleeveNormal(u32 size) {
+    ImageData img;
+    img.width = size;
+    img.height = size;
+    img.format = TextureFormat::R8G8B8A8_UNORM;
+    img.pixels.resize(size * size * 4);
+
+    auto heightAt = [size](u32 x, u32 y) -> f32 {
+        x %= size;
+        y %= size;
+        const f32 fx = static_cast<f32>(x) / static_cast<f32>(size);
+        const f32 fy = static_cast<f32>(y) / static_cast<f32>(size);
+        const f32 rip = (((x % 8) == 0) || ((y % 8) == 0)) ? 0.24f : 0.0f;
+        const f32 twill = ((((x + y) >> 1) & 1u) == 0u) ? 0.08f : -0.08f;
+        // Soft natural rolled-sleeve fabric creases
+        const f32 fold = std::sin(fy * 6.2831853f * 3.0f + std::sin(fx * 6.2831853f * 2.0f) * 0.6f) * 0.35f;
+        return rip + twill + fold;
+    };
+
+    for (u32 y = 0; y < size; ++y) {
+        for (u32 x = 0; x < size; ++x) {
+            const f32 dx = heightAt(x + 1, y) - heightAt((x + size - 1) % size, y);
+            const f32 dy = heightAt(x, y + 1) - heightAt(x, (y + size - 1) % size);
+            f32 nx = -dx * 1.75f;
+            f32 ny = -dy * 1.75f;
+            f32 nz = 1.0f;
+            const f32 inv = 1.0f / std::sqrt(nx * nx + ny * ny + nz * nz);
+            nx *= inv; ny *= inv; nz *= inv;
+            const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
+            img.pixels[idx + 0] = clampU8(static_cast<i32>((nx * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 1] = clampU8(static_cast<i32>((ny * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 2] = clampU8(static_cast<i32>((nz * 0.5f + 0.5f) * 255.0f));
+            img.pixels[idx + 3] = 255;
+        }
+    }
+    generateRgba8Mips(img);
+    return img;
+}
+
 } // namespace g68

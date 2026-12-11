@@ -16,6 +16,7 @@
 #include "engine/audio/AudioEngine.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 
 namespace g68 {
 
@@ -349,9 +350,95 @@ void AudioEngine::synthesizeFallbacks() {
                      std::sin(2.0f * 3.14159265f * 3180.0f * t) * 0.24f +
                      pseudoNoise(rng) * 0.28f)
                 : 0.0f;
-            s[i] = (pullClick * 0.55f + slideScuff + lockSnap * 0.72f) * 0.65f;
+            s[i] = (pullClick * 0.55f + slideScuff + lockSnap * 0.72f) * 0.68f;
         }
     }
+
+    // InspectSlap: iconic open-palm tactical MP5 HK slap + heavy steel bolt-home slam (230 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::InspectSlap)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.23f);
+        s.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            // Palm slap leather thwack (0..22 ms)
+            const f32 palm = std::exp(-t * 145.0f) *
+                (pseudoNoise(rng) * 0.65f + std::sin(2.0f * 3.14159265f * 265.0f * t) * 0.55f);
+            // Spring-driven roller-delayed bolt slamming forward (16..180 ms)
+            const f32 slamT = t - 0.016f;
+            const f32 boltSlam = (slamT > 0.0f)
+                ? std::exp(-slamT * 62.0f) *
+                    (std::sin(2.0f * 3.14159265f * 1120.0f * slamT) * 0.48f +
+                     std::sin(2.0f * 3.14159265f * 2680.0f * slamT) * 0.34f +
+                     std::sin(2.0f * 3.14159265f * 175.0f * slamT) * 0.42f +
+                     pseudoNoise(rng) * 0.36f * std::exp(-slamT * 120.0f))
+                : 0.0f;
+            s[i] = std::tanh((palm * 0.85f + boltSlam * 0.92f) * 1.35f) * 0.82f;
+        }
+    }
+
+    // InspectSettle: crisp gloved hand re-grip on handguard + subtle polymer tap (150 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::InspectSettle)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.15f);
+        s.resize(n);
+        f32 lp = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 env = std::exp(-t * 48.0f);
+            lp = lp * 0.74f + pseudoNoise(rng) * 0.26f;
+            const f32 tap = std::exp(-t * 110.0f) * std::sin(2.0f * 3.14159265f * 340.0f * t) * 0.42f;
+            s[i] = (lp * env * 0.62f + tap) * 0.56f;
+        }
+    }
+}
+
+size_t AudioEngine::trimLeadingSilence(std::vector<f32>& samples, u32 sampleRate) noexcept {
+    if (samples.size() < 64) {
+        return 0;
+    }
+
+    f32 peak = 0.0f;
+    for (f32 v : samples) {
+        peak = std::max(peak, std::abs(v));
+    }
+    if (peak < 1e-4f) {
+        return 0;
+    }
+
+    // Find true transient attack onset (4.5% of peak) so 100ms+ DAW/SFX padding never lags gunshots
+    const f32 threshold = peak * 0.045f;
+    size_t onsetIdx = 0;
+    for (size_t i = 0; i < samples.size(); ++i) {
+        if (std::abs(samples[i]) >= threshold) {
+            onsetIdx = i;
+            break;
+        }
+    }
+
+    // Keep a tight 1.5 ms pre-transient window (~72 samples @ 48 kHz) so attack is preserved without lag
+    const size_t preSamples = static_cast<size_t>(std::max(1u, sampleRate) * 0.0015f);
+    const size_t trimCount = (onsetIdx > preSamples) ? (onsetIdx - preSamples) : 0u;
+    if (trimCount > 0 && trimCount + 64 < samples.size()) {
+        samples.erase(samples.begin(), samples.begin() + static_cast<std::ptrdiff_t>(trimCount));
+    }
+
+    // Tiny 0.8 ms raised-cosine fade-in eliminates any DC-offset pop at sample 0
+    const size_t fadeInLen = std::min(samples.size(), static_cast<size_t>(std::max(1u, sampleRate) * 0.0008f));
+    for (size_t i = 0; i < fadeInLen; ++i) {
+        const f32 u = static_cast<f32>(i) / static_cast<f32>(std::max<size_t>(1, fadeInLen));
+        const f32 w = 0.5f - 0.5f * std::cos(u * 3.14159265f);
+        samples[i] *= w;
+    }
+
+    // Lift overly quiet mechanical clips gently toward 0.88 peak without clipping
+    if (peak < 0.72f) {
+        const f32 gain = std::min(2.2f, 0.88f / peak);
+        for (f32& v : samples) {
+            v = std::clamp(v * gain, -0.98f, 0.98f);
+        }
+    }
+    return trimCount;
 }
 
 bool AudioEngine::tryLoadClip(const PlatformServices& platform, const char* path, SoundId id) {
@@ -377,6 +464,12 @@ bool AudioEngine::tryLoadClip(const PlatformServices& platform, const char* path
     ma_decoder_read_pcm_frames(&decoder, dst.data(), totalFrames, &framesRead);
     dst.resize(static_cast<size_t>(framesRead));
     ma_decoder_uninit(&decoder);
+
+    const size_t trimmed = trimLeadingSilence(dst, kSampleRate);
+    if (trimmed > 0) {
+        platform.logInfo("AudioEngine", "Synced '%s': trimmed %.1f ms leading silence",
+                         path, static_cast<f32>(trimmed) * 1000.0f / static_cast<f32>(kSampleRate));
+    }
     return !dst.empty();
 }
 
@@ -394,26 +487,27 @@ void AudioEngine::audioCallback(void* pDeviceVoid, void* pOutputVoid, const void
 
     for (Voice& v : self->m_voices) {
         const u32 st = v.state.load(std::memory_order_acquire);
-        if (st == VoiceFree) {
-            continue;
-        }
-        if (st == VoiceStopping) {
-            v.state.store(VoiceFree, std::memory_order_release);
+        if (st != VoicePlaying) {
             continue;
         }
         if (v.clipIndex >= static_cast<u32>(SoundId::Count)) {
-            v.state.store(VoiceFree, std::memory_order_release);
+            u32 expected = VoicePlaying;
+            v.state.compare_exchange_strong(expected, VoiceFree, std::memory_order_acq_rel);
             continue;
         }
         const auto& samples = self->m_clips[v.clipIndex].samples;
         if (samples.size() < 2) {
-            v.state.store(VoiceFree, std::memory_order_release);
+            u32 expected = VoicePlaying;
+            v.state.compare_exchange_strong(expected, VoiceFree, std::memory_order_acq_rel);
             continue;
         }
 
         const size_t maxIdx = samples.size() - 1;
         bool finished = false;
         for (u32 f = 0; f < frameCount; ++f) {
+            if (v.state.load(std::memory_order_relaxed) != VoicePlaying) {
+                break;
+            }
             const size_t idx0 = static_cast<size_t>(v.cursor);
             if (idx0 >= maxIdx) {
                 finished = true;
@@ -425,13 +519,16 @@ void AudioEngine::audioCallback(void* pDeviceVoid, void* pOutputVoid, const void
             out[f * 2 + 1] += s;
             v.cursor += static_cast<f64>(v.pitch);
         }
-        if (finished || v.state.load(std::memory_order_acquire) == VoiceStopping) {
-            v.state.store(VoiceFree, std::memory_order_release);
+        if (finished) {
+            u32 expected = VoicePlaying;
+            v.state.compare_exchange_strong(expected, VoiceFree, std::memory_order_acq_rel);
         }
     }
 
+    // Soft-clip master mix so layered rapid-fire shots stay punchy without harsh digital clipping
     for (u32 i = 0; i < frameCount * 2; ++i) {
-        out[i] = std::clamp(out[i], -0.95f, 0.95f);
+        const f32 x = out[i];
+        out[i] = (std::abs(x) <= 0.85f) ? x : (std::tanh(x) * 0.96f);
     }
 }
 
@@ -459,12 +556,14 @@ bool AudioEngine::init(const PlatformServices& platform) {
     tryLoadClip(platform, "audio/player_hurt.wav", SoundId::PlayerHurt);
     tryLoadClip(platform, "audio/inspect_lift.wav", SoundId::InspectLift);
     tryLoadClip(platform, "audio/inspect_bolt.wav", SoundId::InspectBolt);
+    tryLoadClip(platform, "audio/inspect_slap.wav", SoundId::InspectSlap);
+    tryLoadClip(platform, "audio/inspect_settle.wav", SoundId::InspectSettle);
 
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_f32;
     cfg.playback.channels = 2;
     cfg.sampleRate = kSampleRate;
-    cfg.periodSizeInFrames = 256; // Low-latency buffer
+    cfg.periodSizeInFrames = 128; // Ultra-low 2.67 ms buffer for frame-accurate gunshot sync
     cfg.dataCallback = reinterpret_cast<ma_device_data_proc>(audioCallback);
     cfg.pUserData = this;
 
@@ -488,7 +587,7 @@ bool AudioEngine::init(const PlatformServices& platform) {
 
     m_initialized = true;
     m_active.store(true, std::memory_order_relaxed);
-    platform.logInfo("AudioEngine", "Initialized audio backend: %s (%u Hz)", m_impl->backendName, kSampleRate);
+    platform.logInfo("AudioEngine", "Initialized audio backend: %s (%u Hz, 128f low-latency)", m_impl->backendName, kSampleRate);
     return true;
 }
 
@@ -527,24 +626,49 @@ void AudioEngine::play(SoundId id, f32 volume, f32 pitch) noexcept {
         return;
     }
 
+    const f32 clampedPitch = std::clamp(pitch, 0.5f, 1.8f);
+    const f32 clampedVol = std::clamp(volume, 0.0f, 1.5f);
+    const u64 token = ++m_playCounter;
+
+    // 1. Fast path: claim a free voice slot
     for (size_t attempt = 0; attempt < kMaxVoices; ++attempt) {
         const size_t slot = (m_nextVoice + attempt) % kMaxVoices;
         Voice& v = m_voices[slot];
-        if (v.state.load(std::memory_order_acquire) == VoiceFree) {
+        u32 expected = VoiceFree;
+        if (v.state.compare_exchange_strong(expected, VoiceUpdating, std::memory_order_acq_rel)) {
             v.clipIndex = idx;
+            v.ageToken = token;
             v.cursor = 0.0;
-            v.pitch = std::clamp(pitch, 0.5f, 1.8f);
-            v.volume = std::clamp(volume, 0.0f, 1.5f);
+            v.pitch = clampedPitch;
+            v.volume = clampedVol;
             v.state.store(VoicePlaying, std::memory_order_release);
             m_nextVoice = static_cast<u32>((slot + 1) % kMaxVoices);
             return;
         }
     }
 
-    Voice& oldest = m_voices[m_nextVoice];
+    // 2. Zero-drop steal path: recycle the oldest playing voice immediately so rapid fire never drops shots
+    size_t victimSlot = m_nextVoice % kMaxVoices;
+    u64 oldestToken = m_voices[victimSlot].ageToken;
+    for (size_t i = 0; i < kMaxVoices; ++i) {
+        if (m_voices[i].ageToken < oldestToken) {
+            oldestToken = m_voices[i].ageToken;
+            victimSlot = i;
+        }
+    }
+    Voice& victim = m_voices[victimSlot];
     u32 expected = VoicePlaying;
-    oldest.state.compare_exchange_strong(expected, VoiceStopping, std::memory_order_acq_rel);
-    m_nextVoice = static_cast<u32>((m_nextVoice + 1) % kMaxVoices);
+    if (victim.state.compare_exchange_strong(expected, VoiceUpdating, std::memory_order_acq_rel) ||
+        (expected == VoiceFree &&
+         victim.state.compare_exchange_strong(expected, VoiceUpdating, std::memory_order_acq_rel))) {
+        victim.clipIndex = idx;
+        victim.ageToken = token;
+        victim.cursor = 0.0;
+        victim.pitch = clampedPitch;
+        victim.volume = clampedVol;
+        victim.state.store(VoicePlaying, std::memory_order_release);
+        m_nextVoice = static_cast<u32>((victimSlot + 1) % kMaxVoices);
+    }
 }
 
 const char* AudioEngine::statusText() const noexcept {

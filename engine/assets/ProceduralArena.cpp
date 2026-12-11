@@ -100,11 +100,11 @@ u32 appendBoxSubmesh(LoadedSceneData& scene, glm::vec3 halfExtents, f32 uvScale,
     return static_cast<u32>(scene.submeshes.size() - 1);
 }
 
-// Appends a smooth-shaded tapered limb/capsule segment (p0 -> p1 with elliptical radii rx/ry)
-// directly into an open vertex/index span for organic gloved fingers, palms, and forearms.
+// Appends a smooth-shaded anatomical capsule segment (p0 -> p1 with elliptical radii rx/ry and
+// rounded multi-ring hemispherical end caps) for realistic organic fingers, palms, wrists, and forearms.
 void appendTaperedLimbVerts(LoadedSceneData& scene, u32 baseVertex,
                             glm::vec3 p0, glm::vec3 p1,
-                            glm::vec2 r0, glm::vec2 r1, u32 segs = 10) {
+                            glm::vec2 r0, glm::vec2 r1, u32 segs = 12) {
     const glm::vec3 axis = p1 - p0;
     const f32 len = glm::length(axis);
     if (len < 1e-5f) {
@@ -115,53 +115,169 @@ void appendTaperedLimbVerts(LoadedSceneData& scene, u32 baseVertex,
     const glm::vec3 right = glm::normalize(glm::cross(ref, dir));
     const glm::vec3 up = glm::normalize(glm::cross(dir, right));
 
-    const u32 ringStart = static_cast<u32>(scene.vertices.size()) - baseVertex;
     constexpr f32 kTwoPi = 6.283185307f;
+    // 6-ring sculpted profile: rounded proximal cap -> slight organic mid-swell -> rounded distal cap
+    struct RingDef { f32 tLen; f32 capPush; f32 radScale; f32 vCoord; };
+    const f32 capR0 = std::min(r0.x, r0.y) * 0.62f;
+    const f32 capR1 = std::min(r1.x, r1.y) * 0.62f;
+    const RingDef rings[6] = {
+        {0.00f, -capR0 * 0.95f, 0.28f, 0.00f},
+        {0.00f, -capR0 * 0.45f, 0.82f, 0.08f},
+        {0.18f,  0.00f,         1.02f, 0.25f},
+        {0.82f,  0.00f,         1.01f, 0.75f},
+        {1.00f,  capR1 * 0.45f, 0.82f, 0.92f},
+        {1.00f,  capR1 * 0.95f, 0.28f, 1.00f},
+    };
+    const u32 stride = segs + 1;
+    const u32 ringStart = static_cast<u32>(scene.vertices.size()) - baseVertex;
+    const f32 vSpan = std::max(0.25f, len * 5.2f);
 
+    for (u32 r = 0; r < 6; ++r) {
+        const glm::vec3 c = glm::mix(p0, p1, rings[r].tLen) + dir * rings[r].capPush;
+        const glm::vec2 rad = glm::mix(r0, r1, rings[r].tLen) * rings[r].radScale;
+        const f32 capTilt = (r == 0) ? -0.78f : ((r == 1) ? -0.28f : ((r == 4) ? 0.28f : ((r == 5) ? 0.78f : 0.0f)));
+
+        for (u32 s = 0; s <= segs; ++s) {
+            const f32 u = static_cast<f32>(s) / static_cast<f32>(segs);
+            const f32 ang = u * kTwoPi;
+            const f32 ca = std::cos(ang);
+            const f32 sa = std::sin(ang);
+
+            const glm::vec3 radialN = glm::normalize(right * (ca / std::max(rad.x, 1e-4f)) + up * (sa / std::max(rad.y, 1e-4f)));
+            const glm::vec3 n = glm::normalize(radialN * std::sqrt(std::max(0.05f, 1.0f - capTilt * capTilt)) + dir * capTilt);
+            const glm::vec4 tan(dir, 1.0f);
+            const glm::vec3 pos = c + right * (ca * rad.x) + up * (sa * rad.y);
+            scene.vertices.push_back({pos, n, {u, rings[r].vCoord * vSpan}, tan, {0.5f, 0.5f}});
+        }
+    }
+
+    for (u32 r = 0; r < 5; ++r) {
+        for (u32 s = 0; s < segs; ++s) {
+            const u32 i0 = ringStart + r * stride + s;
+            const u32 i1 = i0 + stride;
+            const u32 i2 = i0 + 1;
+            const u32 i3 = i1 + 1;
+            scene.indices.push_back(i0);
+            scene.indices.push_back(i2);
+            scene.indices.push_back(i3);
+            scene.indices.push_back(i0);
+            scene.indices.push_back(i3);
+            scene.indices.push_back(i1);
+        }
+    }
+
+    // Smooth closed poles on both ends
+    const u32 pole0 = static_cast<u32>(scene.vertices.size()) - baseVertex;
+    scene.vertices.push_back({p0 - dir * (capR0 * 1.05f), -dir, {0.5f, 0.0f}, {right, 1.0f}, {0.5f, 0.5f}});
+    const u32 pole1 = static_cast<u32>(scene.vertices.size()) - baseVertex;
+    scene.vertices.push_back({p1 + dir * (capR1 * 1.05f),  dir, {0.5f, vSpan}, {right, 1.0f}, {0.5f, 0.5f}});
+
+    for (u32 s = 0; s < segs; ++s) {
+        scene.indices.push_back(pole0);
+        scene.indices.push_back(ringStart + s + 1);
+        scene.indices.push_back(ringStart + s);
+
+        const u32 topRing = ringStart + 5 * stride;
+        scene.indices.push_back(pole1);
+        scene.indices.push_back(topRing + s);
+        scene.indices.push_back(topRing + s + 1);
+    }
+}
+
+// Appends a sculpted smooth ellipsoid (used for anatomical MCP/PIP knuckles, thenar pad, fingertips, watch case)
+void appendEllipsoidVerts(LoadedSceneData& scene, u32 baseVertex,
+                          glm::vec3 center, glm::vec3 radii, u32 rings = 6, u32 segs = 10) {
+    constexpr f32 kPi = 3.14159265359f;
+    constexpr f32 kTwoPi = 6.28318530718f;
+    const u32 start = static_cast<u32>(scene.vertices.size()) - baseVertex;
+    const u32 stride = segs + 1;
+
+    for (u32 r = 0; r <= rings; ++r) {
+        const f32 v = static_cast<f32>(r) / static_cast<f32>(rings);
+        const f32 phi = v * kPi;
+        const f32 sp = std::sin(phi);
+        const f32 cp = std::cos(phi);
+        for (u32 s = 0; s <= segs; ++s) {
+            const f32 u = static_cast<f32>(s) / static_cast<f32>(segs);
+            const f32 theta = u * kTwoPi;
+            const f32 st = std::sin(theta);
+            const f32 ct = std::cos(theta);
+            const glm::vec3 dir(sp * ct, cp, sp * st);
+            const glm::vec3 pos = center + dir * radii;
+            const glm::vec3 n = glm::normalize(glm::vec3(
+                dir.x / std::max(radii.x, 1e-4f),
+                dir.y / std::max(radii.y, 1e-4f),
+                dir.z / std::max(radii.z, 1e-4f)));
+            const glm::vec3 t = glm::normalize(glm::vec3(-st, 0.0f, ct) + glm::vec3(1e-5f, 0.0f, 0.0f));
+            scene.vertices.push_back({pos, n, {u, v}, {t, 1.0f}, {0.5f, 0.5f}});
+        }
+    }
+    for (u32 r = 0; r < rings; ++r) {
+        for (u32 s = 0; s < segs; ++s) {
+            const u32 i0 = start + r * stride + s;
+            const u32 i1 = i0 + stride;
+            const u32 i2 = i0 + 1;
+            const u32 i3 = i1 + 1;
+            scene.indices.push_back(i0);
+            scene.indices.push_back(i1);
+            scene.indices.push_back(i2);
+            scene.indices.push_back(i2);
+            scene.indices.push_back(i1);
+            scene.indices.push_back(i3);
+        }
+    }
+}
+
+// Appends a sculpted cylindrical disc/ring oriented along an arbitrary axis (for tactical watch bezel & dial)
+void appendCylinderDiscVerts(LoadedSceneData& scene, u32 baseVertex,
+                             glm::vec3 center, glm::vec3 axisDir, f32 radius, f32 halfHeight, u32 segs = 16) {
+    const glm::vec3 dir = glm::normalize(axisDir);
+    const glm::vec3 ref = (std::abs(dir.y) < 0.92f) ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 right = glm::normalize(glm::cross(ref, dir));
+    const glm::vec3 up = glm::normalize(glm::cross(dir, right));
+    constexpr f32 kTwoPi = 6.28318530718f;
+
+    const glm::vec3 p0 = center - dir * halfHeight;
+    const glm::vec3 p1 = center + dir * halfHeight;
+    const u32 ringStart = static_cast<u32>(scene.vertices.size()) - baseVertex;
     for (u32 s = 0; s <= segs; ++s) {
         const f32 u = static_cast<f32>(s) / static_cast<f32>(segs);
         const f32 ang = u * kTwoPi;
-        const f32 ca = std::cos(ang);
-        const f32 sa = std::sin(ang);
-
-        const glm::vec3 n = glm::normalize(right * (ca / std::max(r0.x, 1e-4f)) + up * (sa / std::max(r0.y, 1e-4f)));
-        const glm::vec4 tan(dir, 1.0f);
-
-        const glm::vec3 v0 = p0 + right * (ca * r0.x) + up * (sa * r0.y);
-        const glm::vec3 v1 = p1 + right * (ca * r1.x) + up * (sa * r1.y);
-        scene.vertices.push_back({v0, n, {u, 0.0f}, tan, {0.5f, 0.5f}});
-        scene.vertices.push_back({v1, n, {u, len * 4.0f}, tan, {0.5f, 0.5f}});
+        const glm::vec3 rn = right * std::cos(ang) + up * std::sin(ang);
+        scene.vertices.push_back({p0 + rn * radius, rn, {u, 0.0f}, {dir, 1.0f}, {0.5f, 0.5f}});
+        scene.vertices.push_back({p1 + rn * radius, rn, {u, 1.0f}, {dir, 1.0f}, {0.5f, 0.5f}});
     }
-
     for (u32 s = 0; s < segs; ++s) {
         const u32 i0 = ringStart + s * 2;
-        const u32 i1 = i0 + 1;
-        const u32 i2 = i0 + 2;
-        const u32 i3 = i0 + 3;
         scene.indices.push_back(i0);
-        scene.indices.push_back(i2);
-        scene.indices.push_back(i3);
+        scene.indices.push_back(i0 + 2);
+        scene.indices.push_back(i0 + 3);
         scene.indices.push_back(i0);
-        scene.indices.push_back(i3);
-        scene.indices.push_back(i1);
-    }
-
-    // End caps
-    const u32 cap0Center = static_cast<u32>(scene.vertices.size()) - baseVertex;
-    scene.vertices.push_back({p0 - dir * (std::min(r0.x, r0.y) * 0.35f), -dir, {0.5f, 0.5f}, {right, 1.0f}, {0.5f, 0.5f}});
-    const u32 cap1Center = static_cast<u32>(scene.vertices.size()) - baseVertex;
-    scene.vertices.push_back({p1 + dir * (std::min(r1.x, r1.y) * 0.35f), dir, {0.5f, 0.5f}, {right, 1.0f}, {0.5f, 0.5f}});
-
-    for (u32 s = 0; s < segs; ++s) {
-        const u32 i0 = ringStart + s * 2;
-        const u32 i2 = i0 + 2;
-        scene.indices.push_back(cap0Center);
-        scene.indices.push_back(i2);
-        scene.indices.push_back(i0);
-
-        scene.indices.push_back(cap1Center);
+        scene.indices.push_back(i0 + 3);
         scene.indices.push_back(i0 + 1);
-        scene.indices.push_back(i2 + 1);
+    }
+    // Top & bottom flat faces
+    const u32 cBot = static_cast<u32>(scene.vertices.size()) - baseVertex;
+    scene.vertices.push_back({p0, -dir, {0.5f, 0.5f}, {right, 1.0f}, {0.5f, 0.5f}});
+    const u32 cTop = static_cast<u32>(scene.vertices.size()) - baseVertex;
+    scene.vertices.push_back({p1,  dir, {0.5f, 0.5f}, {right, 1.0f}, {0.5f, 0.5f}});
+    const u32 topStart = static_cast<u32>(scene.vertices.size()) - baseVertex;
+    for (u32 s = 0; s <= segs; ++s) {
+        const f32 u = static_cast<f32>(s) / static_cast<f32>(segs);
+        const f32 ang = u * kTwoPi;
+        const glm::vec3 rn = right * std::cos(ang) + up * std::sin(ang);
+        scene.vertices.push_back({p0 + rn * radius, -dir, {0.5f + std::cos(ang) * 0.5f, 0.5f + std::sin(ang) * 0.5f}, {right, 1.0f}, {0.5f, 0.5f}});
+        scene.vertices.push_back({p1 + rn * radius,  dir, {0.5f + std::cos(ang) * 0.5f, 0.5f + std::sin(ang) * 0.5f}, {right, 1.0f}, {0.5f, 0.5f}});
+    }
+    for (u32 s = 0; s < segs; ++s) {
+        const u32 b0 = topStart + s * 2;
+        scene.indices.push_back(cBot);
+        scene.indices.push_back(b0 + 2);
+        scene.indices.push_back(b0);
+
+        scene.indices.push_back(cTop);
+        scene.indices.push_back(b0 + 1);
+        scene.indices.push_back(b0 + 3);
     }
 }
 
@@ -539,20 +655,77 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
         return static_cast<u32>(outScene.materials.size() - 1);
     };
 
-    const u32 matOpticMetal = makeAttachMat({0.145f, 0.155f, 0.175f, 1.0f}, 0.84f, 0.46f, 0.0f, {0, 0, 0},
-                                            1u, 0.90f, 0.72f, 250.0f);
+    // Generate shared realistic PBR textures for operator skin, stitched gloves, carbon knuckles & ripstop sleeve once
+    if (outScene.handTextures.skinAlbedo < 0) {
+        auto pushTex = [&](ImageData img) -> i32 {
+            const i32 idx = static_cast<i32>(outScene.textures.size());
+            outScene.textures.push_back(std::move(img));
+            return idx;
+        };
+        outScene.handTextures.skinAlbedo    = pushTex(TextureLoader::makeSkinAlbedo(256));
+        outScene.handTextures.skinNormal    = pushTex(TextureLoader::makeSkinNormal(256));
+        outScene.handTextures.skinORM       = pushTex(TextureLoader::makeSkinORM(256));
+        outScene.handTextures.gloveAlbedo   = pushTex(TextureLoader::makeTacticalGloveAlbedo(256));
+        outScene.handTextures.gloveNormal   = pushTex(TextureLoader::makeTacticalGloveNormal(256));
+        outScene.handTextures.gloveORM      = pushTex(TextureLoader::makeTacticalGloveORM(256));
+        outScene.handTextures.carbonNormal  = pushTex(TextureLoader::makeCarbonKnuckleNormal(256));
+        outScene.handTextures.carbonORM     = pushTex(TextureLoader::makeCarbonKnuckleORM(256));
+        outScene.handTextures.sleeveAlbedo  = pushTex(TextureLoader::makeCombatSleeveAlbedo(256));
+        outScene.handTextures.sleeveNormal  = pushTex(TextureLoader::makeCombatSleeveNormal(256));
+    }
+    const auto& ht = outScene.handTextures;
+
+    auto makeTexturedAttachMat = [&](glm::vec4 color, f32 metal, f32 rough,
+                                     i32 albedoTex, i32 normalTex, i32 mrTex, i32 occTex,
+                                     f32 emissiveStr, glm::vec3 emissiveCol,
+                                     u32 surfaceClass, f32 detailStr, f32 edgeWear, f32 grainScale) -> u32 {
+        MaterialDesc md;
+        md.baseColorFactor = color;
+        md.metallicFactor = metal;
+        md.roughnessFactor = rough;
+        md.emissiveStrength = emissiveStr;
+        md.emissiveFactor = emissiveCol;
+        md.alphaCutoff = 0.5f;
+        md.albedoTexIndex = albedoTex;
+        md.normalTexIndex = normalTex;
+        md.mrTexIndex = mrTex;
+        md.occlusionTexIndex = occTex;
+        md.emissiveTexIndex = (emissiveStr > 0.0f) ? whiteTex : blackTex;
+        md.lightmapTexIndex = -1;
+        md.surfaceClass = surfaceClass;
+        md.detailStrength = detailStr;
+        md.edgeWear = edgeWear;
+        md.grainScale = grainScale;
+        outScene.materials.push_back(md);
+        return static_cast<u32>(outScene.materials.size() - 1);
+    };
+
+    const u32 matOpticMetal   = makeAttachMat({0.145f, 0.155f, 0.175f, 1.0f}, 0.84f, 0.46f, 0.0f, {0, 0, 0},
+                                              1u, 0.90f, 0.72f, 250.0f);
     const u32 matOpticPolymer = makeAttachMat({0.062f, 0.066f, 0.072f, 1.0f}, 0.06f, 0.64f, 0.0f, {0, 0, 0},
                                               2u, 0.80f, 0.25f, 300.0f);
-    const u32 matReticleRed = makeAttachMat({1.0f, 0.10f, 0.06f, 1.0f}, 0.0f, 0.1f, 8.5f, {1.0f, 0.09f, 0.05f},
-                                            4u, 0.0f, 0.0f, 1.0f);
-    const u32 matGloveLeather = makeAttachMat({0.115f, 0.120f, 0.114f, 1.0f}, 0.02f, 0.78f, 0.0f, {0, 0, 0},
-                                              3u, 0.92f, 0.24f, 320.0f);
-    const u32 matGloveArmor = makeAttachMat({0.055f, 0.058f, 0.064f, 1.0f}, 0.10f, 0.50f, 0.0f, {0, 0, 0},
-                                            2u, 0.78f, 0.35f, 290.0f);
-    const u32 matSleeve = makeAttachMat({0.140f, 0.155f, 0.130f, 1.0f}, 0.0f, 0.86f, 0.0f, {0, 0, 0},
-                                        3u, 0.96f, 0.14f, 230.0f);
-    const u32 matWatchDial = makeAttachMat({0.20f, 0.95f, 0.55f, 1.0f}, 0.0f, 0.2f, 1.8f, {0.22f, 0.95f, 0.52f},
-                                           4u, 0.0f, 0.0f, 1.0f);
+    const u32 matReticleRed   = makeAttachMat({1.0f, 0.10f, 0.06f, 1.0f}, 0.0f, 0.1f, 8.5f, {1.0f, 0.09f, 0.05f},
+                                              4u, 0.0f, 0.0f, 1.0f);
+
+    // Realistic Operator Hand Materials (PBR textured skin + fingernails + Mechanix fingerless glove + 2x2 carbon armor + Crye sleeve)
+    const u32 matSkin         = makeTexturedAttachMat({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.96f,
+                                                      ht.skinAlbedo, ht.skinNormal, ht.skinORM, ht.skinORM,
+                                                      0.0f, {0, 0, 0}, 0u, 0.12f, 0.0f, 260.0f);
+    const u32 matFingernail   = makeAttachMat({0.84f, 0.70f, 0.62f, 1.0f}, 0.0f, 0.26f, 0.0f, {0, 0, 0},
+                                              0u, 0.0f, 0.0f, 120.0f);
+    const u32 matGloveLeather = makeTexturedAttachMat({1.0f, 1.0f, 1.0f, 1.0f}, 0.04f, 1.0f,
+                                                      ht.gloveAlbedo, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
+                                                      0.0f, {0, 0, 0}, 3u, 0.65f, 0.20f, 310.0f);
+    const u32 matGloveArmor   = makeTexturedAttachMat({0.105f, 0.112f, 0.122f, 1.0f}, 0.22f, 0.95f,
+                                                      whiteTex, ht.carbonNormal, ht.carbonORM, ht.carbonORM,
+                                                      0.0f, {0, 0, 0}, 2u, 0.45f, 0.40f, 280.0f);
+    const u32 matSleeve       = makeTexturedAttachMat({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.90f,
+                                                      ht.sleeveAlbedo, ht.sleeveNormal, whiteTex, whiteTex,
+                                                      0.0f, {0, 0, 0}, 3u, 0.55f, 0.12f, 210.0f);
+    const u32 matWatchFace    = makeAttachMat({0.035f, 0.045f, 0.055f, 1.0f}, 0.18f, 0.10f, 0.0f, {0, 0, 0},
+                                              1u, 0.0f, 0.0f, 100.0f);
+    const u32 matWatchDial    = makeAttachMat({0.25f, 0.98f, 0.62f, 1.0f}, 0.0f, 0.18f, 2.2f, {0.22f, 0.98f, 0.58f},
+                                              4u, 0.0f, 0.0f, 1.0f);
 
     // 1. Slim reflex sight ONLY for procedural fallback weapons (never bolt fake boxes onto authored .glb guns)
     if (slot.isProceduralFallback && slot.hasOpticMount && !slot.hasAuthoredScope) {
@@ -592,7 +765,7 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
         slot.hasCustomAdsPose = true;
     }
 
-    // 2. Sculpted First-Person Tactical Gloved Hands & Combat Forearms
+    // 2. Anatomically Sculpted First-Person Tactical Operator Hands & Rolled Combat Forearms
     auto buildLimbBatch = [&](u32 materialIndex, WeaponPartRole role, auto&& emitter) {
         const u32 baseVertex = static_cast<u32>(outScene.vertices.size());
         const u32 firstIndex = static_cast<u32>(outScene.indices.size());
@@ -623,67 +796,215 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
         slot.parts.push_back(inst);
     };
 
-    // Right hand & forearm
+    // ==================== RIGHT FIRING HAND & FOREARM ====================
     {
         const glm::vec3 RG = slot.rightHandAnchor;
-        const glm::vec3 rWrist = RG + glm::vec3(0.032f, -0.022f, 0.068f);
-        const glm::vec3 rElbow = RG + glm::vec3(0.145f, -0.145f, 0.340f);
+        const glm::vec3 rWrist = RG + glm::vec3(0.032f, -0.020f, 0.068f);
+        const glm::vec3 rSkinForearm = RG + glm::vec3(0.056f, -0.044f, 0.132f);
+        const glm::vec3 rElbow = RG + glm::vec3(0.145f, -0.145f, 0.345f);
 
+        // 2a. Fingerless Mechanix Ballistic Glove (sculpted palm, thenar pad, proximal/mid phalanges)
         buildLimbBatch(matGloveLeather, WeaponPartRole::RightHand, [&](u32 bv) {
-            appendTaperedLimbVerts(outScene, bv, rWrist, RG + glm::vec3(0.018f, 0.008f, -0.012f), {0.028f, 0.024f}, {0.024f, 0.028f}, 10);
-            appendTaperedLimbVerts(outScene, bv, RG + glm::vec3(0.024f, 0.018f, -0.006f), RG + glm::vec3(0.014f, 0.022f, -0.044f), {0.009f, 0.009f}, {0.0075f, 0.0075f}, 8);
+            // Sculpted palm + backhand metacarpal arch
+            appendTaperedLimbVerts(outScene, bv, rWrist, RG + glm::vec3(0.020f, 0.006f, -0.010f), {0.026f, 0.021f}, {0.023f, 0.029f}, 14);
+            // Anatomical thenar muscle pad (thumb base wrapping rear of pistol grip)
+            appendEllipsoidVerts(outScene, bv, RG + glm::vec3(0.015f, 0.008f, 0.024f), {0.017f, 0.019f, 0.022f}, 7, 12);
+            // Hypothenar heel pad (outer lower palm)
+            appendEllipsoidVerts(outScene, bv, RG + glm::vec3(0.026f, -0.026f, 0.026f), {0.013f, 0.016f, 0.020f}, 6, 10);
+            // Index (trigger) finger proximal phalanx (gloved up to PIP joint)
+            const glm::vec3 idxMcp = RG + glm::vec3(0.024f, 0.018f, -0.004f);
+            const glm::vec3 idxPip = RG + glm::vec3(0.020f, 0.020f, -0.026f);
+            appendTaperedLimbVerts(outScene, bv, idxMcp, idxPip, {0.0092f, 0.0092f}, {0.0084f, 0.0084f}, 10);
+            appendEllipsoidVerts(outScene, bv, idxMcp, {0.0096f, 0.0094f, 0.0094f}, 5, 8);
+            // Middle, ring, pinky proximal + intermediate phalanges wrapping pistol grip
             for (int f = 0; f < 3; ++f) {
-                const f32 dy = -0.002f - static_cast<f32>(f) * 0.017f;
-                const f32 dz = -0.008f + static_cast<f32>(f) * 0.006f;
-                const glm::vec3 knuckle = RG + glm::vec3(0.024f, dy, dz);
-                const glm::vec3 mid = RG + glm::vec3(0.006f, dy - 0.004f, dz - 0.024f);
-                const glm::vec3 tip = RG + glm::vec3(-0.016f, dy - 0.006f, dz - 0.012f);
-                appendTaperedLimbVerts(outScene, bv, knuckle, mid, {0.0085f, 0.0080f}, {0.0078f, 0.0075f}, 8);
-                appendTaperedLimbVerts(outScene, bv, mid, tip, {0.0078f, 0.0075f}, {0.0070f, 0.0068f}, 8);
+                const f32 scale = (f == 2) ? 0.84f : ((f == 1) ? 0.94f : 1.0f);
+                const f32 dy = -0.001f - static_cast<f32>(f) * 0.0165f;
+                const f32 dz = -0.006f + static_cast<f32>(f) * 0.0055f;
+                const glm::vec3 mcp = RG + glm::vec3(0.024f, dy, dz);
+                const glm::vec3 pip = RG + glm::vec3(0.010f, dy - 0.003f, dz - 0.022f);
+                const glm::vec3 dip = RG + glm::vec3(-0.006f, dy - 0.005f, dz - 0.018f);
+                appendEllipsoidVerts(outScene, bv, mcp, glm::vec3(0.0092f, 0.0088f, 0.0088f) * scale, 5, 8);
+                appendTaperedLimbVerts(outScene, bv, mcp, pip, glm::vec2(0.0086f, 0.0082f) * scale, glm::vec2(0.0080f, 0.0076f) * scale, 10);
+                appendEllipsoidVerts(outScene, bv, pip, glm::vec3(0.0082f, 0.0078f, 0.0078f) * scale, 5, 8);
+                appendTaperedLimbVerts(outScene, bv, pip, dip, glm::vec2(0.0078f, 0.0075f) * scale, glm::vec2(0.0072f, 0.0070f) * scale, 10);
             }
-            appendTaperedLimbVerts(outScene, bv, RG + glm::vec3(0.004f, 0.016f, 0.022f), RG + glm::vec3(-0.022f, 0.024f, -0.014f), {0.011f, 0.010f}, {0.0085f, 0.0085f}, 8);
+            // Thumb proximal phalanx (wrapping left side of grip web)
+            const glm::vec3 thBase = RG + glm::vec3(0.005f, 0.015f, 0.024f);
+            const glm::vec3 thMid = RG + glm::vec3(-0.012f, 0.021f, 0.002f);
+            appendTaperedLimbVerts(outScene, bv, thBase, thMid, {0.0112f, 0.0102f}, {0.0096f, 0.0090f}, 10);
         });
 
+        // 2b. Exposed Realistic Human Skin (distal trigger finger, fingertips, thumb tip, and lower wrist)
+        buildLimbBatch(matSkin, WeaponPartRole::RightHand, [&](u32 bv) {
+            // Trigger finger distal phalanx curled cleanly onto trigger blade
+            const glm::vec3 idxPip = RG + glm::vec3(0.020f, 0.020f, -0.026f);
+            const glm::vec3 idxDip = RG + glm::vec3(0.012f, 0.021f, -0.042f);
+            const glm::vec3 idxTip = RG + glm::vec3(0.002f, 0.020f, -0.049f);
+            appendTaperedLimbVerts(outScene, bv, idxPip, idxDip, {0.0078f, 0.0076f}, {0.0070f, 0.0068f}, 10);
+            appendTaperedLimbVerts(outScene, bv, idxDip, idxTip, {0.0069f, 0.0066f}, {0.0056f, 0.0054f}, 10);
+
+            // Exposed fingertips on middle, ring, pinky wrapping front strap of grip
+            for (int f = 0; f < 3; ++f) {
+                const f32 scale = (f == 2) ? 0.84f : ((f == 1) ? 0.94f : 1.0f);
+                const f32 dy = -0.001f - static_cast<f32>(f) * 0.0165f;
+                const f32 dz = -0.006f + static_cast<f32>(f) * 0.0055f;
+                const glm::vec3 dip = RG + glm::vec3(-0.006f, dy - 0.005f, dz - 0.018f);
+                const glm::vec3 tip = RG + glm::vec3(-0.018f, dy - 0.006f, dz - 0.008f);
+                appendTaperedLimbVerts(outScene, bv, dip, tip, glm::vec2(0.0068f, 0.0065f) * scale, glm::vec2(0.0056f, 0.0054f) * scale, 10);
+            }
+            // Exposed thumb distal phalanx resting near safety selector
+            const glm::vec3 thMid = RG + glm::vec3(-0.012f, 0.021f, 0.002f);
+            const glm::vec3 thTip = RG + glm::vec3(-0.022f, 0.025f, -0.018f);
+            appendTaperedLimbVerts(outScene, bv, thMid, thTip, {0.0088f, 0.0082f}, {0.0072f, 0.0066f}, 10);
+
+            // Exposed anatomical wrist & lower forearm skin between Velcro glove cuff & rolled sleeve
+            appendTaperedLimbVerts(outScene, bv, rWrist + glm::vec3(0.010f, -0.008f, 0.022f), rSkinForearm,
+                                   {0.0265f, 0.0225f}, {0.0320f, 0.0285f}, 14);
+        });
+
+        // 2c. Sculpted Fingernails on exposed fingertips
+        buildLimbBatch(matFingernail, WeaponPartRole::RightHand, [&](u32 bv) {
+            appendEllipsoidVerts(outScene, bv, RG + glm::vec3(0.006f, 0.0238f, -0.047f), {0.0040f, 0.0018f, 0.0046f}, 4, 8);
+            appendEllipsoidVerts(outScene, bv, RG + glm::vec3(-0.022f, 0.0285f, -0.015f), {0.0044f, 0.0019f, 0.0052f}, 4, 8);
+        });
+
+        // 2d. Molded 2x2 Carbon-Fiber Knuckle Shell + Finger Bridges + Velcro Wrist Cuff
         buildLimbBatch(matGloveArmor, WeaponPartRole::RightHand, [&](u32 bv) {
-            appendTaperedLimbVerts(outScene, bv, RG + glm::vec3(0.029f, 0.016f, 0.002f), RG + glm::vec3(0.027f, -0.032f, 0.014f), {0.009f, 0.012f}, {0.008f, 0.011f}, 8);
-            appendTaperedLimbVerts(outScene, bv, rWrist + glm::vec3(0.002f, -0.002f, 0.005f), rWrist + glm::vec3(0.012f, -0.010f, 0.032f), {0.031f, 0.027f}, {0.032f, 0.028f}, 10);
+            // Sculpted 4-knuckle carbon guard ridge across MCP knuckles
+            appendTaperedLimbVerts(outScene, bv, RG + glm::vec3(0.029f, 0.019f, -0.002f), RG + glm::vec3(0.028f, -0.035f, 0.012f),
+                                   {0.0078f, 0.0105f}, {0.0068f, 0.0095f}, 12);
+            for (int k = 0; k < 4; ++k) {
+                const f32 ky = 0.016f - static_cast<f32>(k) * 0.016f;
+                const f32 kz = -0.002f + static_cast<f32>(k) * 0.0045f;
+                appendEllipsoidVerts(outScene, bv, RG + glm::vec3(0.031f, ky, kz), {0.0065f, 0.0072f, 0.0080f}, 5, 8);
+            }
+            // Molded Velcro wrist strap
+            appendTaperedLimbVerts(outScene, bv, rWrist + glm::vec3(0.001f, -0.001f, 0.002f), rWrist + glm::vec3(0.012f, -0.009f, 0.028f),
+                                   {0.0295f, 0.0250f}, {0.0305f, 0.0260f}, 14);
         });
 
+        // 2e. Rolled Crye Ripstop Combat Sleeve (with thick folded cuff roll)
         buildLimbBatch(matSleeve, WeaponPartRole::RightHand, [&](u32 bv) {
-            appendTaperedLimbVerts(outScene, bv, rWrist + glm::vec3(0.010f, -0.008f, 0.026f), rElbow, {0.035f, 0.032f}, {0.046f, 0.044f}, 10);
+            // Rolled cuff fold
+            appendTaperedLimbVerts(outScene, bv, rSkinForearm + glm::vec3(-0.004f, 0.004f, -0.008f),
+                                   rSkinForearm + glm::vec3(0.010f, -0.010f, 0.024f),
+                                   {0.0365f, 0.0335f}, {0.0385f, 0.0355f}, 14);
+            // Muscular combat forearm sleeve
+            appendTaperedLimbVerts(outScene, bv, rSkinForearm + glm::vec3(0.008f, -0.008f, 0.018f), rElbow,
+                                   {0.0375f, 0.0345f}, {0.0485f, 0.0455f}, 14);
         });
     }
 
-    // Left support hand & forearm
+    // ==================== LEFT SUPPORT HAND & FOREARM ====================
     {
         const glm::vec3 LG = slot.leftHandAnchor;
-        const glm::vec3 lWrist = LG + glm::vec3(-0.042f, -0.036f, 0.072f);
-        const glm::vec3 lElbow = LG + glm::vec3(-0.185f, -0.195f, 0.415f);
+        const glm::vec3 lWrist = LG + glm::vec3(-0.040f, -0.034f, 0.072f);
+        const glm::vec3 lSkinForearm = LG + glm::vec3(-0.072f, -0.068f, 0.145f);
+        const glm::vec3 lElbow = LG + glm::vec3(-0.185f, -0.195f, 0.420f);
 
+        // 2a. Fingerless Mechanix Support Glove (palm, thenar arch, proximal & intermediate phalanges)
         buildLimbBatch(matGloveLeather, WeaponPartRole::LeftHand, [&](u32 bv) {
-            appendTaperedLimbVerts(outScene, bv, lWrist, LG + glm::vec3(-0.016f, -0.010f, -0.016f), {0.028f, 0.024f}, {0.027f, 0.021f}, 10);
+            appendTaperedLimbVerts(outScene, bv, lWrist, LG + glm::vec3(-0.016f, -0.012f, -0.016f), {0.026f, 0.021f}, {0.028f, 0.020f}, 14);
+            // Sculpted thenar pad & thumb web (classic C-clamp rifle grip)
+            appendEllipsoidVerts(outScene, bv, LG + glm::vec3(-0.026f, -0.006f, 0.016f), {0.016f, 0.017f, 0.023f}, 7, 12);
+            appendEllipsoidVerts(outScene, bv, LG + glm::vec3(-0.018f, -0.022f, -0.008f), {0.020f, 0.013f, 0.028f}, 6, 10);
             for (int f = 0; f < 4; ++f) {
-                const f32 dz = -0.036f + static_cast<f32>(f) * 0.017f;
-                const glm::vec3 palmBase = LG + glm::vec3(-0.010f, -0.020f, dz);
-                const glm::vec3 underRail = LG + glm::vec3(0.020f, -0.014f, dz);
-                const glm::vec3 sideTip = LG + glm::vec3(0.024f, 0.012f, dz - 0.004f);
-                appendTaperedLimbVerts(outScene, bv, palmBase, underRail, {0.0082f, 0.0078f}, {0.0080f, 0.0075f}, 8);
-                appendTaperedLimbVerts(outScene, bv, underRail, sideTip, {0.0078f, 0.0075f}, {0.0068f, 0.0068f}, 8);
+                const f32 scale = (f == 3) ? 0.84f : ((f == 0) ? 0.96f : 1.0f);
+                const f32 dz = -0.035f + static_cast<f32>(f) * 0.0165f;
+                const glm::vec3 mcp = LG + glm::vec3(-0.012f, -0.020f, dz);
+                const glm::vec3 pip = LG + glm::vec3(0.014f, -0.017f, dz);
+                const glm::vec3 dip = LG + glm::vec3(0.022f, -0.002f, dz - 0.003f);
+                appendEllipsoidVerts(outScene, bv, mcp, glm::vec3(0.0088f, 0.0084f, 0.0084f) * scale, 5, 8);
+                appendTaperedLimbVerts(outScene, bv, mcp, pip, glm::vec2(0.0084f, 0.0078f) * scale, glm::vec2(0.0078f, 0.0074f) * scale, 10);
+                appendEllipsoidVerts(outScene, bv, pip, glm::vec3(0.0080f, 0.0076f, 0.0076f) * scale, 5, 8);
+                appendTaperedLimbVerts(outScene, bv, pip, dip, glm::vec2(0.0076f, 0.0072f) * scale, glm::vec2(0.0070f, 0.0068f) * scale, 10);
             }
-            appendTaperedLimbVerts(outScene, bv, LG + glm::vec3(-0.028f, -0.008f, 0.020f), LG + glm::vec3(-0.024f, 0.018f, -0.024f), {0.011f, 0.010f}, {0.0085f, 0.0085f}, 8);
+            // C-clamp thumb proximal phalanx along left rail
+            const glm::vec3 thBase = LG + glm::vec3(-0.028f, -0.006f, 0.020f);
+            const glm::vec3 thMid = LG + glm::vec3(-0.026f, 0.010f, -0.008f);
+            appendTaperedLimbVerts(outScene, bv, thBase, thMid, {0.0112f, 0.0102f}, {0.0095f, 0.0090f}, 10);
         });
 
+        // 2b. Exposed Realistic Human Skin (C-clamp fingertips gripping rail + thumb tip + lower wrist/forearm)
+        buildLimbBatch(matSkin, WeaponPartRole::LeftHand, [&](u32 bv) {
+            for (int f = 0; f < 4; ++f) {
+                const f32 scale = (f == 3) ? 0.84f : ((f == 0) ? 0.96f : 1.0f);
+                const f32 dz = -0.035f + static_cast<f32>(f) * 0.0165f;
+                const glm::vec3 dip = LG + glm::vec3(0.022f, -0.002f, dz - 0.003f);
+                const glm::vec3 tip = LG + glm::vec3(0.023f, 0.014f, dz - 0.005f);
+                appendTaperedLimbVerts(outScene, bv, dip, tip, glm::vec2(0.0068f, 0.0065f) * scale, glm::vec2(0.0056f, 0.0054f) * scale, 10);
+            }
+            // Prominent C-clamp exposed thumb tip (highly visible in 1P view & during inspection!)
+            const glm::vec3 thMid = LG + glm::vec3(-0.026f, 0.010f, -0.008f);
+            const glm::vec3 thTip = LG + glm::vec3(-0.020f, 0.020f, -0.030f);
+            appendTaperedLimbVerts(outScene, bv, thMid, thTip, {0.0088f, 0.0084f}, {0.0072f, 0.0068f}, 10);
+
+            // Exposed wrist & muscular lower forearm between glove cuff & rolled sleeve (watch sits right here!)
+            appendTaperedLimbVerts(outScene, bv, lWrist + glm::vec3(-0.010f, -0.009f, 0.024f), lSkinForearm,
+                                   {0.0265f, 0.0225f}, {0.0325f, 0.0290f}, 14);
+        });
+
+        // 2c. Sculpted Fingernails (clearly visible on C-clamp thumb & rail fingertips)
+        buildLimbBatch(matFingernail, WeaponPartRole::LeftHand, [&](u32 bv) {
+            appendEllipsoidVerts(outScene, bv, LG + glm::vec3(-0.0235f, 0.0232f, -0.026f), {0.0046f, 0.0020f, 0.0056f}, 4, 8);
+            for (int f = 0; f < 4; ++f) {
+                const f32 dz = -0.035f + static_cast<f32>(f) * 0.0165f;
+                appendEllipsoidVerts(outScene, bv, LG + glm::vec3(0.0265f, 0.013f, dz - 0.005f), {0.0018f, 0.0038f, 0.0042f}, 4, 8);
+            }
+        });
+
+        // 2d. Molded Carbon-Fiber Knuckle Shell + Velcro Cuff + Ribbed Tactical Watch Strap
         buildLimbBatch(matGloveArmor, WeaponPartRole::LeftHand, [&](u32 bv) {
-            appendTaperedLimbVerts(outScene, bv, LG + glm::vec3(-0.024f, -0.022f, -0.034f), LG + glm::vec3(-0.026f, -0.022f, 0.016f), {0.009f, 0.010f}, {0.009f, 0.010f}, 8);
-            appendTaperedLimbVerts(outScene, bv, lWrist + glm::vec3(-0.003f, -0.002f, 0.004f), lWrist + glm::vec3(-0.014f, -0.012f, 0.032f), {0.031f, 0.027f}, {0.032f, 0.028f}, 10);
+            appendTaperedLimbVerts(outScene, bv, LG + glm::vec3(-0.023f, -0.023f, -0.034f), LG + glm::vec3(-0.025f, -0.023f, 0.016f),
+                                   {0.0082f, 0.0086f}, {0.0082f, 0.0086f}, 12);
+            for (int k = 0; k < 4; ++k) {
+                const f32 kz = -0.032f + static_cast<f32>(k) * 0.0155f;
+                appendEllipsoidVerts(outScene, bv, LG + glm::vec3(-0.026f, -0.024f, kz), {0.0068f, 0.0068f, 0.0074f}, 5, 8);
+            }
+            // Velcro glove wrist closure
+            appendTaperedLimbVerts(outScene, bv, lWrist + glm::vec3(-0.002f, -0.002f, 0.002f), lWrist + glm::vec3(-0.013f, -0.011f, 0.028f),
+                                   {0.0295f, 0.0250f}, {0.0305f, 0.0260f}, 14);
+            // Rubber tactical watch band wrapping exposed wrist skin
+            const glm::vec3 watchWrist = lWrist + glm::vec3(-0.020f, -0.018f, 0.044f);
+            appendTaperedLimbVerts(outScene, bv, watchWrist + glm::vec3(0.004f, 0.004f, -0.009f),
+                                   watchWrist + glm::vec3(-0.004f, -0.004f, 0.009f),
+                                   {0.0300f, 0.0255f}, {0.0305f, 0.0260f}, 14);
         });
-        addViewmodelBox(outScene, slotIdx, lWrist + glm::vec3(-0.012f, 0.021f, 0.024f), {0.013f, 0.005f, 0.013f},
-                        matOpticMetal, WeaponPartRole::LeftHand);
-        addViewmodelBox(outScene, slotIdx, lWrist + glm::vec3(-0.012f, 0.0265f, 0.024f), {0.003f, 0.001f, 0.003f},
-                        matWatchDial, WeaponPartRole::LeftHand);
 
+        // 2e. Genuine Round Tactical Chronograph Watch (machined bezel + dark sapphire face + luminous hands/ticks)
+        const glm::vec3 watchCenter = lWrist + glm::vec3(-0.020f, 0.008f, 0.042f);
+        const glm::vec3 watchNormal = glm::normalize(glm::vec3(-0.18f, 0.94f, 0.28f));
+        buildLimbBatch(matOpticMetal, WeaponPartRole::LeftHand, [&](u32 bv) {
+            appendCylinderDiscVerts(outScene, bv, watchCenter, watchNormal, 0.0155f, 0.0042f, 18);
+            // Side crown knob
+            appendEllipsoidVerts(outScene, bv, watchCenter + glm::vec3(0.004f, 0.001f, -0.016f), {0.0026f, 0.0026f, 0.0032f}, 4, 8);
+        });
+        buildLimbBatch(matWatchFace, WeaponPartRole::LeftHand, [&](u32 bv) {
+            appendCylinderDiscVerts(outScene, bv, watchCenter + watchNormal * 0.0036f, watchNormal, 0.0124f, 0.0012f, 18);
+        });
+        buildLimbBatch(matWatchDial, WeaponPartRole::LeftHand, [&](u32 bv) {
+            // Luminous tritium indices (12, 3, 6, 9) + minute/hour hands
+            const glm::vec3 wFace = watchCenter + watchNormal * 0.0051f;
+            const glm::vec3 wRight = glm::normalize(glm::cross(glm::vec3(0.0f, 0.0f, -1.0f), watchNormal));
+            const glm::vec3 wFwd = glm::normalize(glm::cross(watchNormal, wRight));
+            appendTaperedLimbVerts(outScene, bv, wFace, wFace + wFwd * 0.0085f + wRight * 0.0025f, {0.0009f, 0.0005f}, {0.0006f, 0.0004f}, 6);
+            appendTaperedLimbVerts(outScene, bv, wFace, wFace + wRight * 0.0062f - wFwd * 0.0020f, {0.0010f, 0.0005f}, {0.0007f, 0.0004f}, 6);
+            appendEllipsoidVerts(outScene, bv, wFace + wFwd * 0.0102f, {0.0012f, 0.0008f, 0.0016f}, 4, 6);
+            appendEllipsoidVerts(outScene, bv, wFace - wFwd * 0.0102f, {0.0010f, 0.0008f, 0.0013f}, 4, 6);
+            appendEllipsoidVerts(outScene, bv, wFace + wRight * 0.0102f, {0.0013f, 0.0008f, 0.0010f}, 4, 6);
+            appendEllipsoidVerts(outScene, bv, wFace - wRight * 0.0102f, {0.0013f, 0.0008f, 0.0010f}, 4, 6);
+        });
+
+        // 2f. Rolled Crye Ripstop Combat Sleeve
         buildLimbBatch(matSleeve, WeaponPartRole::LeftHand, [&](u32 bv) {
-            appendTaperedLimbVerts(outScene, bv, lWrist + glm::vec3(-0.012f, -0.010f, 0.026f), lElbow, {0.035f, 0.032f}, {0.047f, 0.044f}, 10);
+            // Thick rolled cuff fold
+            appendTaperedLimbVerts(outScene, bv, lSkinForearm + glm::vec3(0.005f, 0.005f, -0.010f),
+                                   lSkinForearm + glm::vec3(-0.012f, -0.012f, 0.026f),
+                                   {0.0370f, 0.0340f}, {0.0390f, 0.0360f}, 14);
+            // Forearm combat sleeve
+            appendTaperedLimbVerts(outScene, bv, lSkinForearm + glm::vec3(-0.010f, -0.010f, 0.020f), lElbow,
+                                   {0.0380f, 0.0350f}, {0.0495f, 0.0460f}, 14);
         });
     }
 }

@@ -952,47 +952,180 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.hasCustomAdsPose = true;
         }
 
-        // Right-hand pistol grip anchor
+        // Automatically partition unskinned real .glb weapons into animated Magazine submeshes so
+        // BOTH M4A1 (rifle.glb) and MP5-9MM (smg.glb) physically drop/tilt/seat their real magazine
+        // during reloads and Warzone-style weapon inspections!
+        bool hasMagazinePart = false;
+        for (size_t i = vmStartIdx; i < slot.parts.size(); ++i) {
+            if (slot.parts[i].partRole == WeaponPartRole::Magazine) {
+                hasMagazinePart = true;
+                break;
+            }
+        }
+        bool hasMagBounds = false;
+        AABB magBounds{};
+        magBounds.min[0] = magBounds.min[1] = magBounds.min[2] = std::numeric_limits<f32>::max();
+        magBounds.max[0] = magBounds.max[1] = magBounds.max[2] = std::numeric_limits<f32>::lowest();
+
+        if (!hasMagazinePart) {
+            const f32 extX = std::max(finalBounds.max[0] - finalBounds.min[0], 1e-4f);
+            const f32 extY = std::max(finalBounds.max[1] - finalBounds.min[1], 1e-4f);
+            const f32 extZ = std::max(finalBounds.max[2] - finalBounds.min[2], 1e-4f);
+            // Normalized weapon coordinates: normZ = 0.0 at muzzle (-Z), 1.0 at buttstock (+Z); normY = 0.0 bottom, 1.0 top
+            const bool isSmgSlot = (weaponSlotIndex == 1u);
+            const f32 magZMin = isSmgSlot ? 0.145f : 0.395f;
+            const f32 magZMax = isSmgSlot ? 0.335f : 0.565f;
+            const f32 magYMax = isSmgSlot ? 0.455f : 0.495f;
+
+            const size_t origPartCount = slot.parts.size();
+            for (size_t pi = vmStartIdx; pi < origPartCount; ++pi) {
+                SceneInstance& part = slot.parts[pi];
+                if (part.partRole != WeaponPartRole::Body) {
+                    continue;
+                }
+                const MeshSubmesh& srcSub = outScene.submeshes[part.submeshIndex];
+                if (srcSub.indexCount < 120) {
+                    continue;
+                }
+
+                std::vector<u32> bodyTris;
+                std::vector<u32> magTris;
+                bodyTris.reserve(srcSub.indexCount);
+                magTris.reserve(srcSub.indexCount / 8);
+
+                for (u32 ti = 0; ti + 2 < srcSub.indexCount; ti += 3) {
+                    const u32 ia = outScene.indices[srcSub.firstIndex + ti + 0];
+                    const u32 ib = outScene.indices[srcSub.firstIndex + ti + 1];
+                    const u32 ic = outScene.indices[srcSub.firstIndex + ti + 2];
+                    const glm::vec3 pa = glm::vec3(part.model * glm::vec4(outScene.vertices[static_cast<u32>(srcSub.vertexOffset) + ia].pos, 1.0f));
+                    const glm::vec3 pb = glm::vec3(part.model * glm::vec4(outScene.vertices[static_cast<u32>(srcSub.vertexOffset) + ib].pos, 1.0f));
+                    const glm::vec3 pc = glm::vec3(part.model * glm::vec4(outScene.vertices[static_cast<u32>(srcSub.vertexOffset) + ic].pos, 1.0f));
+                    const glm::vec3 c = (pa + pb + pc) * (1.0f / 3.0f);
+                    const f32 nz = (c.z - finalBounds.min[2]) / extZ;
+                    const f32 ny = (c.y - finalBounds.min[1]) / extY;
+                    const f32 nx = std::abs(c.x - centerX) / extX;
+                    if (nz >= magZMin && nz <= magZMax && ny <= magYMax && nx < 0.46f) {
+                        magTris.push_back(ia);
+                        magTris.push_back(ib);
+                        magTris.push_back(ic);
+                    } else {
+                        bodyTris.push_back(ia);
+                        bodyTris.push_back(ib);
+                        bodyTris.push_back(ic);
+                    }
+                }
+
+                // Only split if we captured a substantial clean magazine mesh (at least 60 triangles)
+                if (magTris.size() >= 180 && bodyTris.size() >= 300) {
+                    const u32 bodyFirst = static_cast<u32>(outScene.indices.size());
+                    outScene.indices.insert(outScene.indices.end(), bodyTris.begin(), bodyTris.end());
+                    outScene.submeshes[part.submeshIndex].firstIndex = bodyFirst;
+                    outScene.submeshes[part.submeshIndex].indexCount = static_cast<u32>(bodyTris.size());
+
+                    const u32 magFirst = static_cast<u32>(outScene.indices.size());
+                    outScene.indices.insert(outScene.indices.end(), magTris.begin(), magTris.end());
+                    MeshSubmesh magSub = outScene.submeshes[part.submeshIndex];
+                    magSub.firstIndex = magFirst;
+                    magSub.indexCount = static_cast<u32>(magTris.size());
+
+                    AABB localMagBox{};
+                    localMagBox.min[0] = localMagBox.min[1] = localMagBox.min[2] = std::numeric_limits<f32>::max();
+                    localMagBox.max[0] = localMagBox.max[1] = localMagBox.max[2] = std::numeric_limits<f32>::lowest();
+                    for (u32 idxVal : magTris) {
+                        const glm::vec3& lp = outScene.vertices[static_cast<u32>(magSub.vertexOffset) + idxVal].pos;
+                        localMagBox.min[0] = std::min(localMagBox.min[0], lp.x);
+                        localMagBox.min[1] = std::min(localMagBox.min[1], lp.y);
+                        localMagBox.min[2] = std::min(localMagBox.min[2], lp.z);
+                        localMagBox.max[0] = std::max(localMagBox.max[0], lp.x);
+                        localMagBox.max[1] = std::max(localMagBox.max[1], lp.y);
+                        localMagBox.max[2] = std::max(localMagBox.max[2], lp.z);
+                    }
+                    magSub.localBounds = localMagBox;
+                    const u32 magSubIdx = static_cast<u32>(outScene.submeshes.size());
+                    outScene.submeshes.push_back(magSub);
+
+                    SceneInstance magInst = part;
+                    magInst.submeshIndex = magSubIdx;
+                    magInst.partRole = WeaponPartRole::Magazine;
+                    magInst.worldBounds = transformAABB(localMagBox, magInst.model);
+                    for (int a = 0; a < 3; ++a) {
+                        magBounds.min[a] = std::min(magBounds.min[a], magInst.worldBounds.min[a]);
+                        magBounds.max[a] = std::max(magBounds.max[a], magInst.worldBounds.max[a]);
+                    }
+                    hasMagBounds = true;
+                    slot.parts.push_back(magInst);
+                }
+            }
+        }
+
+        // Right-hand pistol grip anchor (calibrated per weapon geometry: M4A1 rear grip vs MP5 forward grip)
+        const bool isSmgSlot = (weaponSlotIndex == 1u);
         if (rawAnchors.hasTrigger) {
             const glm::vec3 tp = xformPoint(rawAnchors.triggerPos);
             slot.rightHandAnchor = tp + glm::vec3(0.0f, -0.028f, 0.044f);
+        } else if (isSmgSlot) {
+            slot.rightHandAnchor = {
+                centerX,
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.34f),
+                glm::mix(finalBounds.min[2], finalBounds.max[2], 0.51f)
+            };
         } else {
             slot.rightHandAnchor = {
                 centerX,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.36f),
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.36f)
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.34f),
+                glm::mix(finalBounds.min[2], finalBounds.max[2], 0.65f)
             };
         }
 
         // Left-hand C-clamp handguard support anchor
         if (rawAnchors.hasBottomRail) {
             slot.leftHandAnchor = xformPoint(rawAnchors.bottomRailPos);
+        } else if (isSmgSlot) {
+            slot.leftHandAnchor = {
+                centerX,
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.56f),
+                glm::mix(finalBounds.min[2], finalBounds.max[2], 0.14f)
+            };
         } else {
             slot.leftHandAnchor = {
                 centerX,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.58f),
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.70f)
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.66f),
+                glm::mix(finalBounds.min[2], finalBounds.max[2], 0.28f)
             };
         }
 
-        // Magazine & charging handle anchors for animated left-hand reload IK
+        // Magazine & charging handle anchors for animated left-hand reload & Warzone inspection IK
         if (rawAnchors.hasMag) {
             slot.magAnchor = xformPoint(rawAnchors.magPos) + glm::vec3(0.0f, -0.055f, 0.0f);
+        } else if (hasMagBounds) {
+            slot.magAnchor = {
+                (magBounds.min[0] + magBounds.max[0]) * 0.5f,
+                glm::mix(magBounds.min[1], magBounds.max[1], 0.42f),
+                (magBounds.min[2] + magBounds.max[2]) * 0.5f
+            };
         } else {
             slot.magAnchor = {
                 centerX,
-                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.30f),
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.52f)
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.28f),
+                glm::mix(finalBounds.min[2], finalBounds.max[2], isSmgSlot ? 0.23f : 0.48f)
             };
         }
 
         if (rawAnchors.hasChargingHandle) {
             slot.chargingHandleAnchor = xformPoint(rawAnchors.chargingHandlePos);
+        } else if (isSmgSlot) {
+            // Forward left-side MP5 cocking tube handle (signature HK Slap position!)
+            slot.chargingHandleAnchor = {
+                finalBounds.min[0] - 0.012f,
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.78f),
+                glm::mix(finalBounds.min[2], finalBounds.max[2], 0.21f)
+            };
         } else {
+            // M4A1 rear T-handle behind upper receiver
             slot.chargingHandleAnchor = {
                 centerX,
-                slot.opticMountLocalPos.y - 0.006f,
-                glm::mix(finalBounds.max[2], finalBounds.min[2], 0.34f)
+                glm::mix(finalBounds.min[1], finalBounds.max[1], 0.80f),
+                glm::mix(finalBounds.min[2], finalBounds.max[2], 0.69f)
             };
         }
     }

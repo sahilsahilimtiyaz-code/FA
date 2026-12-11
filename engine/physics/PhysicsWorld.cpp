@@ -813,13 +813,14 @@ void PhysicsWorld::spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 
 
 void PhysicsWorld::spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize, f32 initialHeat) noexcept {
     const f32 h = std::clamp(initialHeat, 0.15f, 2.2f);
-    const f32 maxLife = (0.95f + nextRandFloat(m_rngState) * 0.65f) * (0.85f + 0.35f * h);
+    const f32 maxLife = (0.78f + nextRandFloat(m_rngState) * 0.52f) * (0.85f + 0.30f * h);
+    // Realistic lateral compensator dispersion: horizontal spread only, near-zero vertical launch
     const glm::vec3 jitter(
-        (nextRandFloat(m_rngState) - 0.5f) * 0.16f,
-        0.24f + nextRandFloat(m_rngState) * 0.22f + 0.16f * h,
-        (nextRandFloat(m_rngState) - 0.5f) * 0.16f);
+        (nextRandFloat(m_rngState) - 0.5f) * 0.24f,
+        (nextRandFloat(m_rngState) - 0.5f) * 0.05f,
+        (nextRandFloat(m_rngState) - 0.5f) * 0.24f);
     const f32 seed = nextRandFloat(m_rngState) * 6.2831853f;
-    const f32 growth = (0.12f + nextRandFloat(m_rngState) * 0.08f) * (0.85f + 0.25f * h);
+    const f32 growth = (0.16f + nextRandFloat(m_rngState) * 0.09f) * (0.85f + 0.25f * h);
     SmokePuff p{pos, initialVel + jitter, initialSize, growth, maxLife, maxLife, h, seed};
     if (m_smoke.size() >= kMaxSmoke) {
         for (size_t i = 1; i < m_smoke.size(); ++i) {
@@ -1020,16 +1021,19 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         sm.life -= dt;
         if (sm.life > 0.0f) {
             const f32 ageFrac = 1.0f - std::clamp(sm.life / std::max(sm.maxLife, 1e-4f), 0.0f, 1.0f);
-            // Buoyant heat updraft + sinusoidal vortex curl
-            const f32 curlPhase = sm.phaseSeed + ageFrac * 7.5f;
+            // Lateral turbulent vortex dispersion (spreads sideways left/right instead of rocketing skyward)
+            const f32 curlPhase = sm.phaseSeed + ageFrac * 6.8f;
+            const f32 lateralSwirl = 0.44f + 0.18f * std::clamp(sm.heat, 0.0f, 1.4f);
             const glm::vec3 curlForce(
-                std::sin(curlPhase) * 0.34f,
-                (0.28f + 0.30f * sm.heat) * (1.0f - ageFrac * 0.65f),
-                std::cos(curlPhase * 0.85f + 1.1f) * 0.34f);
+                std::sin(curlPhase) * lateralSwirl,
+                std::sin(curlPhase * 1.35f + 0.6f) * 0.035f + 0.020f * (1.0f - ageFrac),
+                std::cos(curlPhase * 0.85f + 1.1f) * lateralSwirl);
             sm.vel += curlForce * dt;
-            sm.vel.x *= std::exp(-2.8f * dt);
-            sm.vel.y *= std::exp(-0.9f * dt);
-            sm.vel.z *= std::exp(-2.8f * dt);
+            // Gentle horizontal drag lets left/right muzzle-brake plumes billow sideways; strong Y damping stops skyward climb
+            const f32 horizDamp = std::exp(-1.75f * dt);
+            sm.vel.x *= horizDamp;
+            sm.vel.y *= std::exp(-3.80f * dt);
+            sm.vel.z *= horizDamp;
             sm.pos += sm.vel * dt;
             sm.size += sm.growth * dt;
 

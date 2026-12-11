@@ -64,6 +64,7 @@ WeaponViewmodel::WeaponViewmodel() noexcept {
         s.spec.adsFovDeg = 46.0f;
         s.spec.hipPose = {0.19f, -0.175f, -0.33f};
         s.spec.adsPose = {0.0f, -0.165f, -0.10f};
+        s.spec.inspectDurationSec = kRifleInspectDurationSec;
         std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%s", s.spec.displayName);
         s.magAmmo = s.spec.magCapacity;
         s.reserveAmmo = s.spec.startingReserve;
@@ -92,6 +93,7 @@ WeaponViewmodel::WeaponViewmodel() noexcept {
         s.spec.adsFovDeg = 56.0f;
         s.spec.hipPose = {0.17f, -0.165f, -0.30f};
         s.spec.adsPose = {0.0f, -0.155f, -0.09f};
+        s.spec.inspectDurationSec = kSmgInspectDurationSec;
         std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%s", s.spec.displayName);
         s.magAmmo = s.spec.magCapacity;
         s.reserveAmmo = s.spec.startingReserve;
@@ -108,6 +110,7 @@ void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelDat
     if (modelData.hasOpticMount) {
         s.spec.opticMountLocalPos = modelData.opticMountLocalPos;
     }
+    s.spec.rightHandAnchor = modelData.rightHandAnchor;
     s.spec.leftHandAnchor = modelData.leftHandAnchor;
     s.spec.magAnchor = modelData.magAnchor;
     s.spec.chargingHandleAnchor = modelData.chargingHandleAnchor;
@@ -173,11 +176,22 @@ void WeaponViewmodel::beginInspect() noexcept {
     }
     m_state = WeaponState::Inspecting;
     m_inspectTimer = 0.0f;
+    m_inspectDuration = m_slots[m_activeSlot].spec.inspectDurationSec;
     m_inspectLiftTriggered = true;
+    m_cueInspectMagOutPlayed = false;
+    m_cueInspectMagInPlayed = false;
     m_cueInspectBoltPlayed = false;
-    m_cueInspectMagPlayed = false;
-    m_posSpring.impulse({-0.08f, 0.14f, 0.10f});
-    m_rotSpring.impulse({0.18f, -0.22f, -0.35f});
+    m_cueInspectSlapPlayed = false;
+    m_cueInspectSettlePlayed = false;
+    if (m_activeSlot == 0u) {
+        // M4A1: weighty tactical rifle lift
+        m_posSpring.impulse({-0.07f, 0.14f, 0.09f});
+        m_rotSpring.impulse({0.16f, -0.22f, -0.32f});
+    } else {
+        // MP5-9MM: snappy agile CQB raise
+        m_posSpring.impulse({-0.09f, 0.17f, 0.12f});
+        m_rotSpring.impulse({0.22f, -0.28f, -0.40f});
+    }
 }
 
 void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps) noexcept {
@@ -190,6 +204,8 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_weaponSwapTriggered = false;
     m_inspectLiftTriggered = false;
     m_inspectBoltTriggered = false;
+    m_inspectSlapTriggered = false;
+    m_inspectSettleTriggered = false;
 
     m_shootBlur = std::max(0.0f, m_shootBlur - dt * 11.0f);
     m_muzzleFlash = std::max(0.0f, m_muzzleFlash - dt * 24.0f);
@@ -294,18 +310,84 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     } else if (isInspecting()) {
         m_inspectTimer += dt;
         const f32 ip = inspectProgress();
-        if (!m_cueInspectBoltPlayed && ip >= 0.21f) {
-            m_cueInspectBoltPlayed = true;
-            m_inspectBoltTriggered = true;
-            m_posSpring.impulse({0.02f, -0.03f, 0.10f});
-            m_rotSpring.impulse({0.10f, 0.08f, -0.12f});
+
+        if (m_activeSlot == 0u) {
+            // ==================== M4A1 WARZONE TACTICAL INSPECTION CUES ====================
+            // 1. STANAG Mag release & draw out for brass inspection
+            if (!m_cueInspectMagOutPlayed && ip >= 0.18f) {
+                m_cueInspectMagOutPlayed = true;
+                m_reloadMagOutTriggered = true;
+                m_posSpring.impulse({-0.04f, -0.14f, 0.03f});
+                m_rotSpring.impulse({-0.18f, 0.10f, -0.14f});
+                fps.addCameraKick(-0.014f, 0.008f, -0.020f);
+            }
+            // 2. Firm STANAG Mag seat tap
+            if (!m_cueInspectMagInPlayed && ip >= 0.36f) {
+                m_cueInspectMagInPlayed = true;
+                m_reloadMagInTriggered = true;
+                m_posSpring.impulse({0.03f, 0.28f, -0.04f});
+                m_rotSpring.impulse({0.34f, -0.09f, 0.16f});
+                fps.addCameraKick(0.026f, -0.010f, 0.026f);
+            }
+            // 3. Rear charging-handle chamber brass press-check
+            if (!m_cueInspectBoltPlayed && ip >= 0.50f) {
+                m_cueInspectBoltPlayed = true;
+                m_inspectBoltTriggered = true;
+                m_posSpring.impulse({-0.02f, -0.04f, 0.15f});
+                m_rotSpring.impulse({0.14f, 0.10f, -0.16f});
+                fps.addCameraKick(0.012f, 0.012f, -0.018f);
+            }
+            // 4. Support hand re-grip on handguard before tactical settle
+            if (!m_cueInspectSettlePlayed && ip >= 0.84f) {
+                m_cueInspectSettlePlayed = true;
+                m_inspectSettleTriggered = true;
+                m_posSpring.impulse({0.02f, -0.06f, -0.02f});
+                m_rotSpring.impulse({-0.08f, 0.05f, 0.10f});
+            }
+        } else {
+            // ==================== MP5-9MM WARZONE CQB INSPECTION + ICONIC HK SLAP ====================
+            // 1. Curved 9mm mag rock-out
+            if (!m_cueInspectMagOutPlayed && ip >= 0.16f) {
+                m_cueInspectMagOutPlayed = true;
+                m_reloadMagOutTriggered = true;
+                m_posSpring.impulse({-0.03f, -0.15f, -0.03f});
+                m_rotSpring.impulse({-0.20f, 0.08f, -0.15f});
+                fps.addCameraKick(-0.012f, 0.008f, -0.018f);
+            }
+            // 2. Curved 9mm mag rock-in & paddle-latch lock
+            if (!m_cueInspectMagInPlayed && ip >= 0.32f) {
+                m_cueInspectMagInPlayed = true;
+                m_reloadMagInTriggered = true;
+                m_posSpring.impulse({0.03f, 0.29f, 0.03f});
+                m_rotSpring.impulse({0.32f, -0.08f, 0.18f});
+                fps.addCameraKick(0.024f, -0.008f, 0.024f);
+            }
+            // 3. Forward cocking handle pull & lock into notch
+            if (!m_cueInspectBoltPlayed && ip >= 0.45f) {
+                m_cueInspectBoltPlayed = true;
+                m_inspectBoltTriggered = true;
+                m_posSpring.impulse({-0.02f, 0.05f, 0.14f});
+                m_rotSpring.impulse({0.14f, 0.09f, -0.15f});
+                fps.addCameraKick(0.010f, 0.010f, -0.014f);
+            }
+            // 4. ICONIC OPEN-PALM MP5 HK SLAP!
+            if (!m_cueInspectSlapPlayed && ip >= 0.60f) {
+                m_cueInspectSlapPlayed = true;
+                m_inspectSlapTriggered = true;
+                m_posSpring.impulse({0.06f, -0.34f, -0.09f});
+                m_rotSpring.impulse({-0.44f, 0.22f, 0.52f});
+                fps.addCameraKick(-0.036f, 0.022f, 0.055f);
+            }
+            // 5. Crisp CQB forend re-grip settle
+            if (!m_cueInspectSettlePlayed && ip >= 0.84f) {
+                m_cueInspectSettlePlayed = true;
+                m_inspectSettleTriggered = true;
+                m_posSpring.impulse({0.02f, -0.05f, -0.02f});
+                m_rotSpring.impulse({-0.08f, 0.06f, 0.10f});
+            }
         }
-        if (!m_cueInspectMagPlayed && ip >= 0.63f) {
-            m_cueInspectMagPlayed = true;
-            m_posSpring.impulse({0.03f, 0.14f, -0.02f});
-            m_rotSpring.impulse({0.16f, -0.06f, 0.12f});
-        }
-        if (m_inspectTimer >= kInspectDurationSec) {
+
+        if (m_inspectTimer >= m_inspectDuration) {
             m_state = WeaponState::Ready;
             m_inspectTimer = 0.0f;
         }
@@ -416,10 +498,10 @@ f32 WeaponViewmodel::reloadProgress() const noexcept {
 }
 
 f32 WeaponViewmodel::inspectProgress() const noexcept {
-    if (!isInspecting() || kInspectDurationSec <= 1e-4f) {
+    if (!isInspecting() || m_inspectDuration <= 1e-4f) {
         return 0.0f;
     }
-    return std::clamp(m_inspectTimer / kInspectDurationSec, 0.0f, 1.0f);
+    return std::clamp(m_inspectTimer / m_inspectDuration, 0.0f, 1.0f);
 }
 
 glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noexcept {
@@ -458,34 +540,78 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
         pitchRad += glm::radians(16.0f) * tiltEnvelope + glm::radians(6.0f) * slamBump;
         yawRad += glm::radians(18.0f) * tiltEnvelope;
     } else if (isInspecting()) {
-        // Multi-stage Warzone-style weapon inspection choreography (~4.8s)
+        // Distinct Warzone Mobile weapon inspection choreography per firearm
         const f32 p = inspectProgress();
         struct Kf { f32 t; glm::vec3 pos; glm::vec3 deg; }; // deg = (pitch, yaw, roll)
-        static constexpr Kf kFrames[] = {
+
+        static constexpr Kf kRifleFrames[] = {
             {0.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}},
-            {0.14f, {-0.055f,  0.026f,  0.055f}, {  6.0f, -38.0f, -32.0f}}, // Stage 1: Hero cant & receiver presentation
-            {0.24f, {-0.068f,  0.034f,  0.072f}, { 11.0f, -46.0f, -38.0f}}, // Stage 2a: Chamber angle for press check
-            {0.42f, {-0.062f,  0.030f,  0.065f}, {  9.0f, -40.0f, -34.0f}}, // Stage 2b: Hold press-check release
-            {0.54f, {-0.030f,  0.020f,  0.050f}, { 10.0f,  34.0f,  36.0f}}, // Stage 3a: Reverse flip (ejection port & mag check)
-            {0.68f, {-0.028f,  0.024f,  0.046f}, {  8.0f,  28.0f,  30.0f}}, // Stage 3b: Mag seat & brass glance
-            {0.82f, {-0.052f,  0.014f,  0.038f}, {-12.0f, -14.0f,  10.0f}}, // Stage 4: Barrel / optic sky sweep
-            {1.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}}, // Stage 5: Smooth settle
+            {0.11f, {-0.058f,  0.030f,  0.062f}, {  9.0f, -34.0f, -28.0f}}, // Stage 1: Hero left-receiver cant
+            {0.20f, {-0.052f,  0.042f,  0.068f}, { 16.0f, -26.0f, -36.0f}}, // Stage 2a: Mag release angle
+            {0.30f, {-0.046f,  0.048f,  0.072f}, { 18.0f, -20.0f, -32.0f}}, // Stage 2b: Inspecting STANAG brass
+            {0.38f, {-0.054f,  0.038f,  0.064f}, { 13.0f, -28.0f, -30.0f}}, // Stage 2c: Firm STANAG mag reseat
+            {0.48f, {-0.028f,  0.026f,  0.058f}, { 10.0f,  34.0f,  36.0f}}, // Stage 3a: Flip right for chamber press-check
+            {0.58f, {-0.024f,  0.028f,  0.062f}, { 12.0f,  38.0f,  40.0f}}, // Stage 3b: Hold bolt open to view brass
+            {0.67f, {-0.034f,  0.024f,  0.054f}, {  8.0f,  26.0f,  28.0f}}, // Stage 3c: Bolt snap forward
+            {0.78f, {-0.056f,  0.018f,  0.044f}, {-13.0f, -18.0f,  12.0f}}, // Stage 4: Optic & barrel HDRI glint sweep
+            {0.89f, {-0.024f,  0.008f,  0.018f}, { -4.0f,  -7.0f,   4.0f}}, // Stage 5a: Handguard re-grip
+            {1.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}}, // Stage 5b: Tactical ready settle
         };
-        constexpr size_t kNum = sizeof(kFrames) / sizeof(kFrames[0]);
-        size_t i0 = 0;
+
+        static constexpr Kf kSmgFrames[] = {
+            {0.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}},
+            {0.10f, {-0.048f,  0.024f,  0.074f}, {  7.0f, -30.0f, -24.0f}}, // Stage 1: Agile CQB close-up raise
+            {0.18f, {-0.044f,  0.038f,  0.078f}, { 15.0f, -22.0f, -30.0f}}, // Stage 2a: Curved 9mm mag rock-out
+            {0.26f, {-0.038f,  0.044f,  0.082f}, { 18.0f, -16.0f, -26.0f}}, // Stage 2b: Glance at 9mm feed lips
+            {0.34f, {-0.048f,  0.034f,  0.074f}, { 12.0f, -26.0f, -28.0f}}, // Stage 2c: Paddle-latch mag lock-in
+            {0.44f, {-0.064f,  0.026f,  0.080f}, { 14.0f, -44.0f, -34.0f}}, // Stage 3a: Showcase forward MP5 cocking tube
+            {0.55f, {-0.068f,  0.030f,  0.084f}, { 16.0f, -46.0f, -38.0f}}, // Stage 3b: Handle locked, open-palm wind-up
+            {0.63f, {-0.056f,  0.012f,  0.070f}, {  4.0f, -32.0f, -16.0f}}, // Stage 3c: ICONIC HK SLAP follow-through!
+            {0.75f, {-0.022f,  0.022f,  0.060f}, {  8.0f,  36.0f,  32.0f}}, // Stage 4: Reverse right-receiver CQB twist
+            {0.87f, {-0.016f,  0.010f,  0.024f}, {  2.0f,   8.0f,   8.0f}}, // Stage 5a: Forend snap re-grip
+            {1.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}}, // Stage 5b: CQB ready settle
+        };
+
+        const Kf* frames = (m_activeSlot == 0u) ? kRifleFrames : kSmgFrames;
+        const size_t kNum = (m_activeSlot == 0u)
+            ? (sizeof(kRifleFrames) / sizeof(kRifleFrames[0]))
+            : (sizeof(kSmgFrames) / sizeof(kSmgFrames[0]));
+
+        size_t i1 = 0;
         for (size_t i = 0; i + 1 < kNum; ++i) {
-            if (p <= kFrames[i + 1].t) {
-                i0 = i;
+            if (p <= frames[i + 1].t) {
+                i1 = i;
                 break;
             }
-            i0 = i;
+            i1 = i;
         }
-        const Kf& a = kFrames[i0];
-        const Kf& b = kFrames[std::min(i0 + 1, kNum - 1)];
-        const f32 span = std::max(b.t - a.t, 1e-4f);
-        const f32 u = smoothStep01((p - a.t) / span);
-        const glm::vec3 insPos = glm::mix(a.pos, b.pos, u);
-        const glm::vec3 insDeg = glm::mix(a.deg, b.deg, u);
+        const size_t i0 = (i1 > 0) ? (i1 - 1) : 0;
+        const size_t i2 = std::min(i1 + 1, kNum - 1);
+        const size_t i3 = std::min(i1 + 2, kNum - 1);
+
+        const f32 span = std::max(frames[i2].t - frames[i1].t, 1e-4f);
+        const f32 u = smoothStep01((p - frames[i1].t) / span);
+
+        // Tension-controlled Catmull-Rom spline gives silky organic arcs without robotic corner stops
+        auto catmull = [](const glm::vec3& p0, const glm::vec3& p1,
+                          const glm::vec3& p2, const glm::vec3& p3, f32 t) noexcept -> glm::vec3 {
+            const f32 t2 = t * t;
+            const f32 t3 = t2 * t;
+            const glm::vec3 m1 = (p2 - p0) * 0.35f;
+            const glm::vec3 m2 = (p3 - p1) * 0.35f;
+            return (2.0f * t3 - 3.0f * t2 + 1.0f) * p1 +
+                   (t3 - 2.0f * t2 + t) * m1 +
+                   (-2.0f * t3 + 3.0f * t2) * p2 +
+                   (t3 - t2) * m2;
+        };
+
+        glm::vec3 insPos = catmull(frames[i0].pos, frames[i1].pos, frames[i2].pos, frames[i3].pos, u);
+        glm::vec3 insDeg = catmull(frames[i0].deg, frames[i1].deg, frames[i2].deg, frames[i3].deg, u);
+
+        // Organic handheld breathing micro-float (fades cleanly to zero at start & end)
+        const f32 breathEnv = smoothBell(p, 0.04f, 0.96f);
+        insPos.y += std::sin(m_inspectTimer * 2.4f) * 0.0028f * breathEnv;
+        insDeg.z += std::cos(m_inspectTimer * 1.9f) * 0.85f * breathEnv;
 
         localPos += insPos;
         pitchRad += glm::radians(insDeg.x);
@@ -503,6 +629,24 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
 
 glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcept {
     const WeaponSpec& spec = m_slots[m_activeSlot].spec;
+    const bool isSmg = (m_activeSlot != 0u);
+
+    auto pivotTransform = [](glm::vec3 pivot, glm::vec3 trans, glm::vec3 rotDeg) noexcept -> glm::mat4 {
+        glm::mat4 mat(1.0f);
+        mat = glm::translate(mat, pivot + trans);
+        if (std::abs(rotDeg.y) > 1e-3f) {
+            mat = glm::rotate(mat, glm::radians(rotDeg.y), {0.0f, 1.0f, 0.0f});
+        }
+        if (std::abs(rotDeg.x) > 1e-3f) {
+            mat = glm::rotate(mat, glm::radians(rotDeg.x), {1.0f, 0.0f, 0.0f});
+        }
+        if (std::abs(rotDeg.z) > 1e-3f) {
+            mat = glm::rotate(mat, glm::radians(rotDeg.z), {0.0f, 0.0f, 1.0f});
+        }
+        mat = glm::translate(mat, -pivot);
+        return mat;
+    };
+
     glm::mat4 m(1.0f);
     if (role == WeaponPartRole::Magazine && isReloading()) {
         const f32 p = reloadProgress();
@@ -515,13 +659,58 @@ glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcep
             drop = 1.0f - (p - 0.46f) / 0.20f;
         }
         drop = smoothStep01(drop);
-        m = glm::translate(m, {0.0f, -0.26f * drop, 0.02f * drop});
-        m = glm::rotate(m, glm::radians(-16.0f * drop), {1.0f, 0.0f, 0.0f});
+        const glm::vec3 magOffset = isSmg
+            ? glm::vec3(0.0f, -0.24f * drop, -0.04f * drop)
+            : glm::vec3(0.0f, -0.26f * drop,  0.02f * drop);
+        const glm::vec3 magRot = isSmg
+            ? glm::vec3(-24.0f * drop, 0.0f, 0.0f)
+            : glm::vec3(-16.0f * drop, 0.0f, 0.0f);
+        m = pivotTransform(spec.magAnchor, magOffset, magRot);
     } else if (role == WeaponPartRole::Magazine && isInspecting()) {
         const f32 ip = inspectProgress();
-        const f32 magCheck = smoothBell(ip, 0.48f, 0.68f);
-        m = glm::translate(m, {0.0f, -0.055f * magCheck, 0.008f * magCheck});
-        m = glm::rotate(m, glm::radians(-8.0f * magCheck), {1.0f, 0.0f, 0.0f});
+        if (!isSmg) {
+            // M4A1: Smooth STANAG pull down -> tilt brass toward eye -> crisp reseat
+            f32 pull = 0.0f;
+            f32 tilt = 0.0f;
+            if (ip >= 0.17f && ip < 0.25f) {
+                pull = smoothStep01((ip - 0.17f) / 0.08f);
+            } else if (ip >= 0.25f && ip < 0.32f) {
+                pull = 1.0f;
+                tilt = smoothBell(ip, 0.24f, 0.33f);
+            } else if (ip >= 0.32f && ip < 0.38f) {
+                pull = 1.0f - smoothStep01((ip - 0.32f) / 0.06f);
+            }
+            const glm::vec3 magTrans(
+                -0.022f * tilt,
+                -0.145f * pull + 0.025f * tilt,
+                 0.018f * pull + 0.020f * tilt);
+            const glm::vec3 magRot(
+                -18.0f * pull - 12.0f * tilt,
+                 22.0f * tilt,
+                 14.0f * tilt);
+            m = pivotTransform(spec.magAnchor, magTrans, magRot);
+        } else {
+            // MP5-9MM: Authentic curved-magazine forward rock-out & paddle-latch rock-in
+            f32 pull = 0.0f;
+            f32 tilt = 0.0f;
+            if (ip >= 0.15f && ip < 0.23f) {
+                pull = smoothStep01((ip - 0.15f) / 0.08f);
+            } else if (ip >= 0.23f && ip < 0.29f) {
+                pull = 1.0f;
+                tilt = smoothBell(ip, 0.22f, 0.30f);
+            } else if (ip >= 0.29f && ip < 0.34f) {
+                pull = 1.0f - smoothStep01((ip - 0.29f) / 0.05f);
+            }
+            const glm::vec3 magTrans(
+                -0.018f * tilt,
+                -0.135f * pull + 0.020f * tilt,
+                -0.032f * pull);
+            const glm::vec3 magRot(
+                -26.0f * pull - 10.0f * tilt,
+                 18.0f * tilt,
+                 16.0f * tilt);
+            m = pivotTransform(spec.magAnchor, magTrans, magRot);
+        }
     } else if (role == WeaponPartRole::Bolt || role == WeaponPartRole::ChargingHandle) {
         f32 pullZ = m_boltCycle * 0.068f;
         if (m_emptyLockOpen && role == WeaponPartRole::Bolt && !isReloading()) {
@@ -536,71 +725,190 @@ glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcep
             }
         } else if (isInspecting()) {
             const f32 ip = inspectProgress();
-            const f32 pressCheck = smoothBell(ip, 0.20f, 0.44f) * 0.056f;
-            pullZ = std::max(pullZ, pressCheck);
+            if (!isSmg) {
+                // M4A1 chamber press-check (0.49 .. 0.66)
+                const f32 pressCheck = smoothBell(ip, 0.49f, 0.66f) * 0.058f;
+                pullZ = std::max(pullZ, pressCheck);
+            } else {
+                // MP5 cocking handle pulled back & locked (0.45..0.59), then snapped shut on HK Slap (0.60)
+                if (ip >= 0.45f && ip < 0.50f) {
+                    pullZ = std::max(pullZ, smoothStep01((ip - 0.45f) / 0.05f) * 0.062f);
+                } else if (ip >= 0.50f && ip < 0.60f) {
+                    pullZ = std::max(pullZ, 0.062f);
+                } else if (ip >= 0.60f && ip < 0.63f) {
+                    pullZ = std::max(pullZ, (1.0f - smoothStep01((ip - 0.60f) / 0.03f)) * 0.062f);
+                }
+            }
         }
         m = glm::translate(m, {0.0f, 0.0f, pullZ});
     } else if (role == WeaponPartRole::Trigger) {
         m = glm::translate(m, {0.0f, 0.0f, m_triggerPull * 0.008f});
+    } else if (role == WeaponPartRole::RightHand && isInspecting()) {
+        // Subtle ergonomic firing-hand grip flex during dramatic inspection flips
+        const f32 ip = inspectProgress();
+        const f32 flex = smoothBell(ip, 0.08f, 0.92f);
+        const f32 flip = isSmg ? smoothBell(ip, 0.66f, 0.84f) : smoothBell(ip, 0.44f, 0.72f);
+        m = pivotTransform(spec.rightHandAnchor,
+                           {0.0f, -0.004f * flex, 0.004f * flex},
+                           {-3.5f * flex, 2.5f * flip, -4.0f * flip});
     } else if (role == WeaponPartRole::LeftHand && isReloading()) {
         const f32 p = reloadProgress();
         const glm::vec3 toMag = spec.magAnchor - spec.leftHandAnchor;
         const glm::vec3 toBolt = (spec.chargingHandleAnchor + glm::vec3(-0.025f, 0.008f, 0.015f)) - spec.leftHandAnchor;
 
         glm::vec3 offset(0.0f);
+        glm::vec3 rotDeg(0.0f);
         if (p < 0.11f) {
-            offset = toMag * smoothStep01(p / 0.11f);
+            const f32 u = smoothStep01(p / 0.11f);
+            offset = toMag * u;
+            rotDeg = glm::vec3(-10.0f, -18.0f, 22.0f) * u;
         } else if (p < 0.36f) {
             const f32 drop = smoothStep01((p - 0.11f) / 0.25f);
-            offset = toMag + glm::vec3(-0.02f * drop, -0.26f * drop, 0.02f * drop);
+            offset = toMag + glm::vec3(-0.02f * drop, -0.26f * drop, (isSmg ? -0.04f : 0.02f) * drop);
+            rotDeg = glm::vec3(-10.0f - 16.0f * drop, -18.0f, 22.0f + 10.0f * drop);
         } else if (p < 0.46f) {
-            offset = toMag + glm::vec3(-0.02f, -0.26f, 0.02f);
+            offset = toMag + glm::vec3(-0.02f, -0.26f, isSmg ? -0.04f : 0.02f);
+            rotDeg = glm::vec3(-26.0f, -18.0f, 32.0f);
         } else if (p < 0.66f) {
             const f32 drop = 1.0f - smoothStep01((p - 0.46f) / 0.20f);
-            offset = toMag + glm::vec3(-0.02f * drop, -0.26f * drop, 0.02f * drop);
+            offset = toMag + glm::vec3(-0.02f * drop, -0.26f * drop, (isSmg ? -0.04f : 0.02f) * drop);
+            rotDeg = glm::vec3(-10.0f - 16.0f * drop, -18.0f, 22.0f + 10.0f * drop);
         } else if (m_state == WeaponState::ReloadEmpty) {
             if (p < 0.77f) {
                 const f32 u = smoothStep01((p - 0.66f) / 0.11f);
                 offset = glm::mix(toMag, toBolt, u);
+                rotDeg = glm::mix(glm::vec3(-10.0f, -18.0f, 22.0f), glm::vec3(14.0f, -12.0f, 32.0f), u);
             } else if (p < 0.90f) {
                 const f32 rack = smoothBell(p, 0.76f, 0.90f);
                 offset = toBolt + glm::vec3(0.0f, 0.0f, rack * 0.082f);
+                rotDeg = glm::vec3(14.0f - 8.0f * rack, -12.0f, 32.0f);
             } else {
                 const f32 u = smoothStep01((p - 0.90f) / 0.10f);
                 offset = glm::mix(toBolt, glm::vec3(0.0f), u);
+                rotDeg = glm::mix(glm::vec3(14.0f, -12.0f, 32.0f), glm::vec3(0.0f), u);
             }
         } else {
             const f32 u = smoothStep01((p - 0.66f) / 0.34f);
             offset = glm::mix(toMag, glm::vec3(0.0f), u);
+            rotDeg = glm::mix(glm::vec3(-10.0f, -18.0f, 22.0f), glm::vec3(0.0f), u);
         }
-        m = glm::translate(m, offset);
+        m = pivotTransform(spec.leftHandAnchor, offset, rotDeg);
     } else if (role == WeaponPartRole::LeftHand && isInspecting()) {
         const f32 ip = inspectProgress();
-        const glm::vec3 toBolt = (spec.chargingHandleAnchor + glm::vec3(-0.024f, 0.010f, 0.014f)) - spec.leftHandAnchor;
-        const glm::vec3 toMag = (spec.magAnchor + glm::vec3(-0.012f, -0.028f, 0.010f)) - spec.leftHandAnchor;
+        const glm::vec3 toMag = (spec.magAnchor + glm::vec3(-0.015f, -0.024f, 0.012f)) - spec.leftHandAnchor;
+        const glm::vec3 toBolt = (spec.chargingHandleAnchor + glm::vec3(-0.022f, 0.008f, 0.014f)) - spec.leftHandAnchor;
         glm::vec3 offset(0.0f);
-        if (ip < 0.16f) {
-            offset = glm::mix(glm::vec3(0.0f), glm::vec3(-0.025f, -0.015f, 0.020f), smoothStep01(ip / 0.16f));
-        } else if (ip < 0.24f) {
-            const f32 u = smoothStep01((ip - 0.16f) / 0.08f);
-            offset = glm::mix(glm::vec3(-0.025f, -0.015f, 0.020f), toBolt, u);
-        } else if (ip < 0.44f) {
-            const f32 pull = smoothBell(ip, 0.20f, 0.44f);
-            offset = toBolt + glm::vec3(0.0f, 0.0f, pull * 0.056f);
-        } else if (ip < 0.52f) {
-            const f32 u = smoothStep01((ip - 0.44f) / 0.08f);
-            offset = glm::mix(toBolt, toMag, u);
-        } else if (ip < 0.68f) {
-            const f32 tug = smoothBell(ip, 0.48f, 0.68f);
-            offset = toMag + glm::vec3(0.0f, -0.042f * tug, 0.008f * tug);
-        } else if (ip < 0.84f) {
-            const f32 u = smoothStep01((ip - 0.68f) / 0.16f);
-            offset = glm::mix(toMag, glm::vec3(-0.015f, -0.010f, 0.010f), u);
+        glm::vec3 rotDeg(0.0f);
+
+        if (!isSmg) {
+            // ==================== M4A1 6-DOF LEFT-HAND INSPECTION IK ====================
+            if (ip < 0.11f) {
+                // Slight hand relax on hero raise
+                const f32 u = smoothStep01(ip / 0.11f);
+                offset = glm::vec3(-0.018f, -0.010f, 0.014f) * u;
+                rotDeg = glm::vec3(-4.0f, -6.0f, 8.0f) * u;
+            } else if (ip < 0.17f) {
+                // Reach smoothly to STANAG magazine
+                const f32 u = smoothStep01((ip - 0.11f) / 0.06f);
+                offset = glm::mix(glm::vec3(-0.018f, -0.010f, 0.014f), toMag, u);
+                rotDeg = glm::mix(glm::vec3(-4.0f, -6.0f, 8.0f), glm::vec3(-12.0f, -20.0f, 24.0f), u);
+            } else if (ip < 0.38f) {
+                // Pull STANAG mag out, tilt wrist to show brass cartridges, drive cleanly back in
+                f32 pull = 0.0f;
+                f32 tilt = 0.0f;
+                if (ip < 0.25f) {
+                    pull = smoothStep01((ip - 0.17f) / 0.08f);
+                } else if (ip < 0.32f) {
+                    pull = 1.0f;
+                    tilt = smoothBell(ip, 0.24f, 0.33f);
+                } else {
+                    pull = 1.0f - smoothStep01((ip - 0.32f) / 0.06f);
+                }
+                offset = toMag + glm::vec3(-0.022f * tilt, -0.145f * pull + 0.025f * tilt, 0.018f * pull + 0.020f * tilt);
+                rotDeg = glm::vec3(-12.0f - 18.0f * pull - 12.0f * tilt, -20.0f + 22.0f * tilt, 24.0f + 16.0f * tilt);
+            } else if (ip < 0.49f) {
+                // Swing up from magwell to rear charging handle for chamber press-check
+                const f32 u = smoothStep01((ip - 0.38f) / 0.11f);
+                offset = glm::mix(toMag, toBolt, u);
+                rotDeg = glm::mix(glm::vec3(-12.0f, -20.0f, 24.0f), glm::vec3(16.0f, -15.0f, 34.0f), u);
+            } else if (ip < 0.66f) {
+                // Pull charging handle back to inspect chambered brass & release
+                const f32 pull = smoothBell(ip, 0.49f, 0.66f);
+                offset = toBolt + glm::vec3(-0.006f * pull, 0.004f * pull, pull * 0.058f);
+                rotDeg = glm::vec3(16.0f - 8.0f * pull, -15.0f - 6.0f * pull, 34.0f + 6.0f * pull);
+            } else if (ip < 0.85f) {
+                // Glide smoothly back to forward C-clamp rail position during optic sweep
+                const f32 u = smoothStep01((ip - 0.66f) / 0.19f);
+                offset = glm::mix(toBolt, glm::vec3(-0.012f, -0.008f, 0.008f), u);
+                rotDeg = glm::mix(glm::vec3(16.0f, -15.0f, 34.0f), glm::vec3(-2.0f, -4.0f, 4.0f), u);
+            } else {
+                const f32 u = smoothStep01((ip - 0.85f) / 0.15f);
+                offset = glm::mix(glm::vec3(-0.012f, -0.008f, 0.008f), glm::vec3(0.0f), u);
+                rotDeg = glm::mix(glm::vec3(-2.0f, -4.0f, 4.0f), glm::vec3(0.0f), u);
+            }
         } else {
-            const f32 u = smoothStep01((ip - 0.84f) / 0.16f);
-            offset = glm::mix(glm::vec3(-0.015f, -0.010f, 0.010f), glm::vec3(0.0f), u);
+            // ==================== MP5-9MM 6-DOF LEFT-HAND IK + ICONIC HK SLAP ====================
+            const glm::vec3 slapWindup = toBolt + glm::vec3(-0.032f, 0.068f, 0.025f);
+            const glm::vec3 slapImpact = toBolt + glm::vec3( 0.008f, -0.014f, -0.005f);
+            if (ip < 0.10f) {
+                const f32 u = smoothStep01(ip / 0.10f);
+                offset = glm::vec3(-0.014f, -0.008f, 0.012f) * u;
+                rotDeg = glm::vec3(-5.0f, -6.0f, 10.0f) * u;
+            } else if (ip < 0.15f) {
+                const f32 u = smoothStep01((ip - 0.10f) / 0.05f);
+                offset = glm::mix(glm::vec3(-0.014f, -0.008f, 0.012f), toMag, u);
+                rotDeg = glm::mix(glm::vec3(-5.0f, -6.0f, 10.0f), glm::vec3(-16.0f, -18.0f, 22.0f), u);
+            } else if (ip < 0.34f) {
+                // Rock curved 9mm mag out, inspect feed lips, lock back into magwell
+                f32 pull = 0.0f;
+                f32 tilt = 0.0f;
+                if (ip < 0.23f) {
+                    pull = smoothStep01((ip - 0.15f) / 0.08f);
+                } else if (ip < 0.29f) {
+                    pull = 1.0f;
+                    tilt = smoothBell(ip, 0.22f, 0.30f);
+                } else {
+                    pull = 1.0f - smoothStep01((ip - 0.29f) / 0.05f);
+                }
+                offset = toMag + glm::vec3(-0.018f * tilt, -0.135f * pull + 0.020f * tilt, -0.032f * pull);
+                rotDeg = glm::vec3(-16.0f - 24.0f * pull - 10.0f * tilt, -18.0f + 18.0f * tilt, 22.0f + 18.0f * tilt);
+            } else if (ip < 0.45f) {
+                // Reach UP to forward MP5 cocking tube handle
+                const f32 u = smoothStep01((ip - 0.34f) / 0.11f);
+                offset = glm::mix(toMag, toBolt, u);
+                rotDeg = glm::mix(glm::vec3(-16.0f, -18.0f, 22.0f), glm::vec3(18.0f, -10.0f, 36.0f), u);
+            } else if (ip < 0.51f) {
+                // Pull cocking handle rearward & twist up into lock notch
+                const f32 u = smoothStep01((ip - 0.45f) / 0.06f);
+                offset = toBolt + glm::vec3(-0.004f * u, 0.010f * u, 0.062f * u);
+                rotDeg = glm::vec3(18.0f, -10.0f, 36.0f + 14.0f * u);
+            } else if (ip < 0.58f) {
+                // Open-palm wind-up high above forward cocking tube!
+                const f32 u = smoothStep01((ip - 0.51f) / 0.07f);
+                offset = glm::mix(toBolt + glm::vec3(-0.004f, 0.010f, 0.062f), slapWindup, u);
+                rotDeg = glm::mix(glm::vec3(18.0f, -10.0f, 50.0f), glm::vec3(-28.0f, 12.0f, 62.0f), u);
+            } else if (ip < 0.625f) {
+                // FAST VIOLENT DOWNWARD HK SLAP!
+                const f32 u = smoothStep01((ip - 0.58f) / 0.045f);
+                offset = glm::mix(slapWindup, slapImpact, u * u);
+                rotDeg = glm::mix(glm::vec3(-28.0f, 12.0f, 62.0f), glm::vec3(24.0f, -14.0f, 18.0f), u);
+            } else if (ip < 0.68f) {
+                // Brief tactile palm rebound after slapping bolt home
+                const f32 u = smoothStep01((ip - 0.625f) / 0.055f);
+                offset = glm::mix(slapImpact, toBolt + glm::vec3(-0.020f, -0.018f, 0.005f), u);
+                rotDeg = glm::mix(glm::vec3(24.0f, -14.0f, 18.0f), glm::vec3(6.0f, -8.0f, 14.0f), u);
+            } else if (ip < 0.85f) {
+                // Return cleanly to compact forend grip during reverse receiver showcase
+                const f32 u = smoothStep01((ip - 0.68f) / 0.17f);
+                offset = glm::mix(toBolt + glm::vec3(-0.020f, -0.018f, 0.005f), glm::vec3(-0.010f, -0.006f, 0.006f), u);
+                rotDeg = glm::mix(glm::vec3(6.0f, -8.0f, 14.0f), glm::vec3(-2.0f, -3.0f, 4.0f), u);
+            } else {
+                const f32 u = smoothStep01((ip - 0.85f) / 0.15f);
+                offset = glm::mix(glm::vec3(-0.010f, -0.006f, 0.006f), glm::vec3(0.0f), u);
+                rotDeg = glm::mix(glm::vec3(-2.0f, -3.0f, 4.0f), glm::vec3(0.0f), u);
+            }
         }
-        m = glm::translate(m, offset);
+        m = pivotTransform(spec.leftHandAnchor, offset, rotDeg);
     }
     return m;
 }

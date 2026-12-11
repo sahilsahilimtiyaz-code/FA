@@ -599,10 +599,16 @@ void EngineApp::tick(f32 dt, InputState& input) {
     }
     if (m_viewmodel.inspectLiftJustTriggered()) {
         m_inspectFlash = 1.0f;
-        m_audio.play(SoundId::InspectLift, 0.72f, 1.0f);
+        m_audio.play(SoundId::InspectLift, 0.72f, (m_viewmodel.activeSlot() == 0u) ? 0.98f : 1.08f);
     }
     if (m_viewmodel.inspectBoltJustTriggered()) {
-        m_audio.play(SoundId::InspectBolt, 0.78f, 1.0f);
+        m_audio.play(SoundId::InspectBolt, 0.82f, (m_viewmodel.activeSlot() == 0u) ? 1.0f : 1.10f);
+    }
+    if (m_viewmodel.inspectSlapJustTriggered()) {
+        m_audio.play(SoundId::InspectSlap, 0.92f, 1.02f);
+    }
+    if (m_viewmodel.inspectSettleJustTriggered()) {
+        m_audio.play(SoundId::InspectSettle, 0.64f, 1.0f);
     }
     if (m_viewmodel.firedThisFrame()) {
         m_fireFlash = 1.0f;
@@ -675,8 +681,22 @@ void EngineApp::tick(f32 dt, InputState& input) {
             0.48f + m_viewmodel.barrelHeat() * 0.65f + (m_viewmodel.magAmmo() <= 5u ? 0.35f : 0.0f),
             0.45f, 1.35f);
         m_physics.spawnMuzzleFlash(muzzlePos, camDir, rightDir, upDir);
-        m_physics.spawnGunSmoke(muzzlePos, camDir * 0.62f + upDir * 0.10f, 0.062f, shotHeat);
-        m_physics.spawnGunSmoke(portPos, rightDir * 0.38f + upDir * 0.08f, 0.040f, shotHeat * 0.85f);
+        // Realistic bilateral muzzle-brake / compensator gas jets blasting sideways left & right
+        const f32 sideSpread = 1.55f + (pitchJitter - 0.94f) * 3.5f;
+        const f32 forwardJet = (m_viewmodel.activeSlot() == 0u) ? 0.42f : 0.32f;
+        m_physics.spawnGunSmoke(muzzlePos - rightDir * 0.028f,
+                                -rightDir * sideSpread + camDir * forwardJet + upDir * 0.01f,
+                                0.056f, shotHeat);
+        m_physics.spawnGunSmoke(muzzlePos + rightDir * 0.028f,
+                                 rightDir * sideSpread + camDir * forwardJet - upDir * 0.01f,
+                                0.056f, shotHeat);
+        m_physics.spawnGunSmoke(muzzlePos + camDir * 0.045f,
+                                camDir * 0.72f + rightDir * ((pitchJitter - 1.0f) * 2.2f),
+                                0.044f, shotHeat * 0.88f);
+        // Ejection-port blowback venting sharply right
+        m_physics.spawnGunSmoke(portPos + rightDir * 0.018f,
+                                rightDir * 0.92f - camDir * 0.14f + upDir * 0.015f,
+                                0.038f, shotHeat * 0.85f);
         m_physics.spawnEjectedShell(portPos, camDir, rightDir, upDir);
 
         RayHitResult hit;
@@ -727,13 +747,14 @@ void EngineApp::tick(f32 dt, InputState& input) {
             const glm::vec3 portPos = alignVmWorld(m_viewmodel.ejectionPortWorldPos(m_fps));
             for (u32 w = 0; w < lingerCount; ++w) {
                 m_audioRng = m_audioRng * 1664525u + 1013904223u;
-                const f32 jx = (static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f - 0.5f) * 0.14f;
-                const f32 jz = (static_cast<f32>((m_audioRng >> 16) & 0xFFu) / 255.0f - 0.5f) * 0.14f;
-                const glm::vec3 driftVel = camDir * 0.14f + upDir * 0.24f + rightDir * jx + glm::vec3(0.0f, 0.08f, jz);
-                m_physics.spawnGunSmoke(muzzlePos, driftVel, 0.026f + lingerHeat * 0.014f, lingerHeat);
+                const f32 sideSign = ((m_audioRng & 1u) != 0u) ? 1.0f : -1.0f;
+                const f32 latSpeed = 0.42f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.32f;
+                const f32 fwdDrift = 0.12f + static_cast<f32>((m_audioRng >> 16) & 0xFFu) / 255.0f * 0.14f;
+                const glm::vec3 driftVel = rightDir * (sideSign * latSpeed) + camDir * fwdDrift + upDir * 0.02f;
+                m_physics.spawnGunSmoke(muzzlePos + rightDir * (sideSign * 0.015f), driftVel, 0.028f + lingerHeat * 0.014f, lingerHeat);
             }
             if (lingerHeat > 0.62f || m_viewmodel.magAmmo() == 0u) {
-                m_physics.spawnGunSmoke(portPos, upDir * 0.18f + rightDir * 0.12f, 0.020f + lingerHeat * 0.010f, lingerHeat * 0.85f);
+                m_physics.spawnGunSmoke(portPos + rightDir * 0.015f, rightDir * 0.44f + upDir * 0.015f, 0.022f + lingerHeat * 0.010f, lingerHeat * 0.85f);
             }
         }
     }

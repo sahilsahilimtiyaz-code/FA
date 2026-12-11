@@ -32,13 +32,15 @@ enum class SoundId : u32 {
     PlayerHurt = 19,
     InspectLift = 20,
     InspectBolt = 21,
-    Count = 22,
+    InspectSlap = 22,
+    InspectSettle = 23,
+    Count = 24,
 };
 
 class AudioEngine {
 public:
     static constexpr u32 kSampleRate = 48000;
-    static constexpr size_t kMaxVoices = 32;
+    static constexpr size_t kMaxVoices = 48;
 
     AudioEngine();
     ~AudioEngine();
@@ -52,8 +54,12 @@ public:
     void onPause();
     void onResume();
 
-    // Zero-allocation trigger using pre-allocated voice slots
+    // Zero-allocation trigger using pre-allocated voice slots (never drops shots under load)
     void play(SoundId id, f32 volume = 1.0f, f32 pitch = 1.0f) noexcept;
+
+    // Removes dead leading silence from decoded WAV clips (preserving a 1.5ms anti-click lead-in)
+    // so weapon fire, reload, and hit transients fire with 0ms perceived lag.
+    static size_t trimLeadingSilence(std::vector<f32>& samples, u32 sampleRate = kSampleRate) noexcept;
 
     bool isActive() const noexcept { return m_active.load(std::memory_order_relaxed); }
     const char* statusText() const noexcept;
@@ -66,12 +72,13 @@ private:
     enum VoiceState : u32 {
         VoiceFree = 0,
         VoicePlaying = 1,
-        VoiceStopping = 2,
+        VoiceUpdating = 2,
     };
 
     struct Voice {
         std::atomic<u32> state{VoiceFree};
         u32 clipIndex = 0;
+        u64 ageToken = 0;
         f64 cursor = 0.0;
         f32 pitch = 1.0f;
         f32 volume = 1.0f;
@@ -90,6 +97,7 @@ private:
     std::atomic<bool> m_paused{false};
     bool m_initialized = false;
     u32 m_nextVoice = 0;
+    u64 m_playCounter = 0;
 };
 
 } // namespace g68

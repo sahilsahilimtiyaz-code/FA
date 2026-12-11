@@ -132,6 +132,19 @@ struct BotMeshIndices {
     bool valid = false;
 };
 
+struct OperatorHandTextures {
+    i32 skinAlbedo = -1;
+    i32 skinNormal = -1;
+    i32 skinORM = -1;
+    i32 gloveAlbedo = -1;
+    i32 gloveNormal = -1;
+    i32 gloveORM = -1;
+    i32 carbonNormal = -1;
+    i32 carbonORM = -1;
+    i32 sleeveAlbedo = -1;
+    i32 sleeveNormal = -1;
+};
+
 struct LoadedSceneData {
     static constexpr u32 kMaxWeaponSlots = 2;
 
@@ -146,6 +159,7 @@ struct LoadedSceneData {
 
     WeaponModelData weaponSlots[kMaxWeaponSlots];
     BotMeshIndices botMeshes{};
+    OperatorHandTextures handTextures{};
 
     std::string loadedMapName = "URBAN_DISTRICT";
     u32 shellSubmeshIndex = 0;

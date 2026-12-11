@@ -91,6 +91,18 @@ public:
     static ImageData makeMetalCrateAlbedo(u32 size = 256);
     static ImageData makeMetalCrateMR(u32 size = 256);
     static ImageData makeProceduralLightmap(u32 size = 256);
+
+    // Realistic first-person tactical operator hand PBR texture generators (mipmapped)
+    static ImageData makeSkinAlbedo(u32 size = 256);
+    static ImageData makeSkinNormal(u32 size = 256);
+    static ImageData makeSkinORM(u32 size = 256);
+    static ImageData makeTacticalGloveAlbedo(u32 size = 256);
+    static ImageData makeTacticalGloveNormal(u32 size = 256);
+    static ImageData makeTacticalGloveORM(u32 size = 256);
+    static ImageData makeCarbonKnuckleNormal(u32 size = 256);
+    static ImageData makeCarbonKnuckleORM(u32 size = 256);
+    static ImageData makeCombatSleeveAlbedo(u32 size = 256);
+    static ImageData makeCombatSleeveNormal(u32 size = 256);
 };
 
 } // namespace g68
