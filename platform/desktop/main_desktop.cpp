@@ -23,6 +23,7 @@ struct DesktopInputContext {
     bool prev2 = false;
     bool prevF2 = false;
     bool prevF3 = false;
+    bool prevB = false;
     bool prevEsc = false;
     bool prevEnter = false;
     bool prevSpace = false;
@@ -129,7 +130,9 @@ int main(int argc, char** argv) {
         glfwPollEvents();
         const bool escNow = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
         if (escNow && !ctx.prevEsc) {
-            if (app.isSettingsOpen()) {
+            if (app.isArmoryOpen()) {
+                input.toggleArmoryPressed = true;
+            } else if (app.isSettingsOpen()) {
                 input.toggleSettingsPressed = true;
             } else if (app.screen() == g68::AppScreen::MapSelect) {
                 input.uiBackPressed = true;
@@ -154,6 +157,13 @@ int main(int argc, char** argv) {
             input.toggleSettingsPressed = true;
         }
         ctx.prevF2 = f2Now;
+
+        const bool bNow = glfwGetKey(window, GLFW_KEY_B) == GLFW_PRESS;
+        input.armoryBtnHeld = bNow;
+        if (bNow && !ctx.prevB) {
+            input.toggleArmoryPressed = true;
+        }
+        ctx.prevB = bNow;
 
         const bool w = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS;
         const bool s = glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS;

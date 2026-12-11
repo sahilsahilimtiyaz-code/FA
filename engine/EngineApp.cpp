@@ -33,6 +33,12 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     m_settingsOpen = false;
     m_settingsFlashRow = -1;
     m_settingsFlashTimer = 0.0f;
+    m_armoryOpen = false;
+    m_armoryTargetSlot = 0;
+    m_armoryClassFilter = 0;
+    m_armoryFlashWeapon = -1;
+    m_armoryFlashTimer = 0.0f;
+    m_hitMarkerArmorBreakTimer = 0.0f;
     m_frontendFlashBtn = -1;
     m_frontendFlashTimer = 0.0f;
 
@@ -81,6 +87,7 @@ void EngineApp::beginAsyncLoad(GameMapId mapId, AppScreen targetScreen) {
     m_loadingTargetScreen = targetScreen;
     m_screen = AppScreen::Loading;
     m_settingsOpen = false;
+    m_armoryOpen = false;
     m_loadStage = 0;
     m_pendingLightmapIdx = -1;
     m_loadTargetProgress = 0.12f;
@@ -99,6 +106,7 @@ void EngineApp::resetMatchForCurrentMap() {
     m_damageVignettePulse = 0.0f;
     m_damageVignetteAngle = 0.0f;
     m_armorBrokenBannerTimer = 0.0f;
+    m_hitMarkerArmorBreakTimer = 0.0f;
     m_hudToastTimer = 0.0f;
     m_damageIndicators.clear();
     m_physics.teleportCharacter(m_manifest.playerSpawn);
@@ -150,28 +158,22 @@ void EngineApp::stepLoadingStage(f32 dt) {
             break;
         }
         case 1u: {
-            const bool loadedPrimary = GltfLoader::loadFromAsset(
-                *m_platform, "weapons/rifle.glb", astc, true, -1, *m_pendingScene, 0u, 0.80f);
-            if (!loadedPrimary) {
-                ProceduralArena::buildFallbackWeaponSlot(0u, *m_pendingScene);
+            for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
+                const WarzoneWeaponDef& def = WarzoneArsenal::getByIndex(i);
+                bool loadedGlb = false;
+                if (!def.preferProceduralSilhouette && def.glbAssetPath && def.glbAssetPath[0] != '\0') {
+                    loadedGlb = GltfLoader::loadFromAsset(
+                        *m_platform, def.glbAssetPath, astc, true, -1, *m_pendingScene, i, def.targetLengthMeters);
+                }
+                if (!loadedGlb) {
+                    ProceduralArena::buildWarzoneWeaponSilhouette(i, def, *m_pendingScene);
+                }
+                m_pendingScene->weaponSlots[i].displayName = def.displayName;
+                ProceduralArena::buildWeaponAttachments(*m_pendingScene, i);
             }
-            m_pendingScene->weaponSlots[0].displayName = "M4A1";
-            std::snprintf(m_primaryWeaponName, sizeof(m_primaryWeaponName), "%s", "M4A1");
+            std::snprintf(m_primaryWeaponName, sizeof(m_primaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(0u));
+            std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(1u));
 
-            if (GltfLoader::loadFromAsset(*m_platform, "weapons/smg.glb", astc, true, -1, *m_pendingScene, 1u, 0.62f)) {
-                m_pendingScene->weaponSlots[1].displayName = "MP5-9MM";
-                std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", "MP5-9MM");
-            } else if (GltfLoader::loadFromAsset(*m_platform, "weapons/pistol.glb", astc, true, -1, *m_pendingScene, 1u, 0.34f)) {
-                m_pendingScene->weaponSlots[1].displayName = "GLOCK-19";
-                std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", "GLOCK-19");
-            } else {
-                ProceduralArena::buildFallbackWeaponSlot(1u, *m_pendingScene);
-                m_pendingScene->weaponSlots[1].displayName = "MP5-9MM";
-                std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", "MP5-9MM");
-            }
-
-            ProceduralArena::buildWeaponAttachments(*m_pendingScene, 0u);
-            ProceduralArena::buildWeaponAttachments(*m_pendingScene, 1u);
             GltfLoader::loadBotOperatorFromAsset(*m_platform, "characters/operator.glb", astc, *m_pendingScene);
             ProceduralArena::buildBotOperatorMeshes(*m_pendingScene);
 
@@ -193,20 +195,30 @@ void EngineApp::stepLoadingStage(f32 dt) {
                 m_platform->logError("EngineApp", "Failed to initialize Jolt PhysicsWorld");
             }
             m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
-            m_viewmodel.configureSlot(0u, m_pendingScene->weaponSlots[0]);
-            m_viewmodel.configureSlot(1u, m_pendingScene->weaponSlots[1]);
+
+            std::string rifleInspectJson;
+            std::string smgInspectJson;
             {
                 std::vector<u8> bytes;
                 if (m_platform->readBinaryAsset("animations/m4a1_inspect.notetracks.json", bytes) && !bytes.empty()) {
-                    std::string json(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-                    m_viewmodel.loadInspectNotetracksJson(0u, json);
+                    rifleInspectJson.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
                 }
                 bytes.clear();
                 if (m_platform->readBinaryAsset("animations/mp5_inspect.notetracks.json", bytes) && !bytes.empty()) {
-                    std::string json(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-                    m_viewmodel.loadInspectNotetracksJson(1u, json);
+                    smgInspectJson.assign(reinterpret_cast<const char*>(bytes.data()), bytes.size());
                 }
             }
+            for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
+                const WarzoneWeaponDef& def = WarzoneArsenal::getByIndex(i);
+                m_viewmodel.configureArsenalSlot(i, def, m_pendingScene->weaponSlots[i]);
+                if (def.usesSmgInspectRig && !smgInspectJson.empty()) {
+                    m_viewmodel.loadInspectNotetracksJson(i, smgInspectJson);
+                } else if (!rifleInspectJson.empty()) {
+                    m_viewmodel.loadInspectNotetracksJson(i, rifleInspectJson);
+                }
+            }
+            std::snprintf(m_primaryWeaponName, sizeof(m_primaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(0u));
+            std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(1u));
             m_viewmodel.setUnlimitedReserveAmmo(m_manifest.isFiringRange);
             m_viewmodel.refillAllAmmo();
             m_bots.init(m_manifest, m_pendingScene->botMeshes, m_physics, m_manifest.recommendedBotCount);
@@ -261,6 +273,45 @@ void EngineApp::stepLoadingStage(f32 dt) {
     m_loadVisualProgress = std::min(m_loadTargetProgress, m_loadVisualProgress + dt * stepSpeed);
 }
 
+void EngineApp::handleArmoryTap(f32 tx, f32 ty, f32 screenW, f32 screenH) {
+    const HudLayout L = TelemetryHud::computeLayout(screenW, screenH);
+    if (L.armoryCloseBtn.contains(tx, ty) || L.hudArmoryBtn.contains(tx, ty) || !L.armoryModal.contains(tx, ty)) {
+        m_armoryOpen = false;
+        m_audio.play(SoundId::AdsClick, 0.42f, 0.90f);
+        return;
+    }
+    for (u32 s = 0; s < 2u; ++s) {
+        if (L.armorySlotTabs[s].contains(tx, ty)) {
+            m_armoryTargetSlot = s;
+            m_audio.play(SoundId::AdsClick, 0.45f, 1.06f);
+            return;
+        }
+    }
+    for (u32 c = 0; c < HudLayout::kArmoryClassTabCount; ++c) {
+        if (L.armoryClassTabs[c].contains(tx, ty)) {
+            m_armoryClassFilter = c;
+            m_audio.play(SoundId::AdsClick, 0.45f, 1.02f);
+            return;
+        }
+    }
+    for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
+        if (L.armoryCards[i].contains(tx, ty)) {
+            const WarzoneWeaponDef& def = WarzoneArsenal::getByIndex(i);
+            m_viewmodel.equipLoadoutWeapon(m_armoryTargetSlot, def.id);
+            std::snprintf(m_primaryWeaponName, sizeof(m_primaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(0u));
+            std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(1u));
+            m_armoryFlashWeapon = static_cast<i32>(i);
+            m_armoryFlashTimer = 0.30f;
+            m_swapFlash = 1.0f;
+            m_audio.play(SoundId::WeaponSwap, 0.78f, 1.04f);
+            std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "EQUIPPED %s [%s]",
+                          def.displayName, m_armoryTargetSlot == 0u ? "PRIMARY" : "SECONDARY");
+            m_hudToastTimer = 1.8f;
+            return;
+        }
+    }
+}
+
 void EngineApp::tick(f32 dt, InputState& input) {
     if (!m_initialized) {
         return;
@@ -307,6 +358,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         input.selectWeaponSlot = -1;
         input.toggleTelemetryPressed = false;
         input.toggleSettingsPressed = false;
+        input.toggleArmoryPressed = false;
         input.uiTapJustPressed = false;
         input.uiConfirmPressed = false;
         input.uiBackPressed = false;
@@ -330,8 +382,20 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_telemetryExpanded = !m_telemetryExpanded;
         input.toggleTelemetryPressed = false;
     }
+    if (input.toggleArmoryPressed) {
+        m_armoryOpen = !m_armoryOpen;
+        if (m_armoryOpen) {
+            m_settingsOpen = false;
+            m_armoryTargetSlot = m_viewmodel.activeLoadoutSlot();
+        }
+        input.toggleArmoryPressed = false;
+        m_audio.play(SoundId::AdsClick, 0.45f, m_armoryOpen ? 1.10f : 0.90f);
+    }
     if (input.toggleSettingsPressed) {
         m_settingsOpen = !m_settingsOpen;
+        if (m_settingsOpen) {
+            m_armoryOpen = false;
+        }
         input.toggleSettingsPressed = false;
         m_qualityFlash = 1.0f;
         m_audio.play(SoundId::AdsClick, 0.42f, m_settingsOpen ? 1.08f : 0.90f);
@@ -341,9 +405,18 @@ void EngineApp::tick(f32 dt, InputState& input) {
     if (m_settingsFlashTimer <= 0.0f) {
         m_settingsFlashRow = -1;
     }
+    m_armoryFlashTimer = std::max(0.0f, m_armoryFlashTimer - dt);
+    if (m_armoryFlashTimer <= 0.0f) {
+        m_armoryFlashWeapon = -1;
+    }
     m_frontendFlashTimer = std::max(0.0f, m_frontendFlashTimer - dt);
     if (m_frontendFlashTimer <= 0.0f) {
         m_frontendFlashBtn = -1;
+    }
+
+    // Handle live taps/clicks on the interactive 12-gun Warzone Mobile Armory modal
+    if (m_armoryOpen && input.uiTapJustPressed) {
+        handleArmoryTap(input.uiTapX, input.uiTapY, input.screenWidth, input.screenHeight);
     }
 
     // Handle live taps/clicks on the interactive Graphics Settings modal
@@ -443,7 +516,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         uiInput.screenWidth = input.screenWidth;
         uiInput.screenHeight = input.screenHeight;
 
-        if (!m_settingsOpen) {
+        if (!m_settingsOpen && !m_armoryOpen) {
             if (input.swapWeaponPressed || input.selectWeaponSlot >= 0) {
                 uiInput.swapWeaponPressed = input.swapWeaponPressed;
                 uiInput.selectWeaponSlot = input.selectWeaponSlot;
@@ -462,7 +535,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
                     m_qualityFlash = 1.0f;
                     m_audio.play(SoundId::AdsClick, 0.42f, 1.08f);
                 } else if (m_screen == AppScreen::Lobby) {
-                    if (L.lobbyWeaponBtn.contains(tx, ty)) {
+                    if (L.lobbyArmoryBtn.contains(tx, ty)) {
+                        m_armoryOpen = true;
+                        m_armoryTargetSlot = m_viewmodel.activeLoadoutSlot();
+                        m_audio.play(SoundId::AdsClick, 0.48f, 1.10f);
+                    } else if (L.lobbyWeaponBtn.contains(tx, ty)) {
                         uiInput.swapWeaponPressed = true;
                         m_frontendFlashBtn = 0;
                         m_frontendFlashTimer = 0.28f;
@@ -554,6 +631,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
         combat.loadedMapId = m_loadedMapId;
         combat.primaryWeaponName = m_primaryWeaponName;
         combat.secondaryWeaponName = m_secondaryWeaponName;
+        combat.primaryWeaponId = m_viewmodel.loadoutWeaponId(0u);
+        combat.secondaryWeaponId = m_viewmodel.loadoutWeaponId(1u);
         combat.frontendFlashBtn = m_frontendFlashBtn;
         combat.frontendFlashTimer = m_frontendFlashTimer;
         combat.useCameraOverride = true;
@@ -566,6 +645,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
         combat.settingsOpen = m_settingsOpen;
         combat.settingsFlashRow = m_settingsFlashRow;
         combat.settingsFlashTimer = m_settingsFlashTimer;
+        combat.armoryOpen = m_armoryOpen;
+        combat.armoryTargetSlot = m_armoryTargetSlot;
+        combat.armoryClassFilter = m_armoryClassFilter;
+        combat.armoryFlashWeapon = m_armoryFlashWeapon;
+        combat.armoryFlashTimer = m_armoryFlashTimer;
 
         input.lookDeltaX = 0.0f;
         input.lookDeltaY = 0.0f;
@@ -577,6 +661,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         input.selectWeaponSlot = -1;
         input.toggleTelemetryPressed = false;
         input.toggleSettingsPressed = false;
+        input.toggleArmoryPressed = false;
         input.uiTapJustPressed = false;
         input.uiConfirmPressed = false;
         input.uiBackPressed = false;
@@ -613,9 +698,9 @@ void EngineApp::tick(f32 dt, InputState& input) {
         }
     }
 
-    // Freeze combat inputs during respawn transition or while Settings modal is open
+    // Freeze combat inputs during respawn transition or while Settings / Armory modal is open
     InputState effectiveInput = input;
-    if (!playerAlive || m_settingsOpen) {
+    if (!playerAlive || m_settingsOpen || m_armoryOpen) {
         effectiveInput.moveX = 0.0f;
         effectiveInput.moveY = 0.0f;
         effectiveInput.lookDeltaX = 0.0f;
@@ -639,6 +724,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
 
     m_damageIndicators.update(dt);
     m_armorBrokenBannerTimer = std::max(0.0f, m_armorBrokenBannerTimer - dt);
+    m_hitMarkerArmorBreakTimer = std::max(0.0f, m_hitMarkerArmorBreakTimer - dt);
     m_hudToastTimer = std::max(0.0f, m_hudToastTimer - dt);
 
     if (m_range.isEnabled()) {
@@ -764,128 +850,175 @@ void EngineApp::tick(f32 dt, InputState& input) {
     };
 
     if (m_viewmodel.firedThisFrame()) {
+        const WarzoneWeaponDef& wdef = m_viewmodel.activeWeaponDef();
+        const WeaponSpec& spec = m_viewmodel.activeSpec();
+
         m_audioRng = m_audioRng * 1664525u + 1013904223u;
-        const f32 pitchJitter = 0.94f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.12f;
-        const f32 volJitter = 0.88f + static_cast<f32>((m_audioRng >> 16) & 0xFFu) / 255.0f * 0.14f;
-        const SoundId shotSfx = (m_viewmodel.activeSlot() == 0u) ? SoundId::RifleShot : SoundId::SmgShot;
-        m_audio.play(shotSfx, volJitter, pitchJitter);
+        const f32 pitchJitter = 0.95f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.10f;
+        const f32 volJitter = 0.90f + static_cast<f32>((m_audioRng >> 16) & 0xFFu) / 255.0f * 0.12f;
+        // Dedicated realistic per-gun recorded audio sample for every Warzone Mobile weapon
+        m_audio.play(wdef.shotSound, volJitter, pitchJitter);
 
         const glm::vec3 muzzlePos = alignVmWorld(m_viewmodel.muzzleWorldPos(m_fps));
         const glm::vec3 portPos = alignVmWorld(m_viewmodel.ejectionPortWorldPos(m_fps));
 
-        const f32 shotHeat = std::clamp(
-            0.48f + m_viewmodel.barrelHeat() * 0.65f + (m_viewmodel.magAmmo() <= 5u ? 0.35f : 0.0f),
-            0.45f, 1.35f);
         m_physics.spawnMuzzleFlash(muzzlePos, camDir, rightDir, upDir);
-        // Realistic bilateral muzzle-brake / compensator gas jets blasting sideways left & right
-        const f32 sideSpread = 1.55f + (pitchJitter - 0.94f) * 3.5f;
-        const f32 forwardJet = (m_viewmodel.activeSlot() == 0u) ? 0.42f : 0.32f;
-        m_physics.spawnGunSmoke(muzzlePos - rightDir * 0.028f,
-                                -rightDir * sideSpread + camDir * forwardJet + upDir * 0.01f,
-                                0.056f, shotHeat);
-        m_physics.spawnGunSmoke(muzzlePos + rightDir * 0.028f,
-                                 rightDir * sideSpread + camDir * forwardJet - upDir * 0.01f,
-                                0.056f, shotHeat);
-        m_physics.spawnGunSmoke(muzzlePos + camDir * 0.045f,
-                                camDir * 0.72f + rightDir * ((pitchJitter - 1.0f) * 2.2f),
-                                0.044f, shotHeat * 0.88f);
-        // Ejection-port blowback venting sharply right
-        m_physics.spawnGunSmoke(portPos + rightDir * 0.018f,
-                                rightDir * 0.92f - camDir * 0.14f + upDir * 0.015f,
-                                0.038f, shotHeat * 0.85f);
+
+        // Warzone Clarity-First Gun Smoke:
+        //  - Throttled per-weapon (shouldSpawnShotSmoke) so automatic fire never creates a fog wall
+        //  - ADS Clear-Sight Rule: push lateral gas jet 2.2x outward & cut opacity by 72% when ADSing
+        //  - Crisp sideways compensator dispersion (never billowing straight up across the optic)
+        if (m_viewmodel.shouldSpawnShotSmoke()) {
+            const f32 adsBlend = m_viewmodel.adsBlend();
+            const f32 sideSign = ((m_viewmodel.shotsFiredInBurst() & 1u) != 0u) ? 1.0f : -1.0f;
+            const f32 adsOpacityScale = 1.0f - adsBlend * 0.72f;
+            const f32 lateralPush = (adsBlend > 0.35f) ? 0.088f : 0.036f;
+            const f32 sideSpeed = 1.85f + (pitchJitter - 0.95f) * 2.8f;
+            const f32 smokeHeat = std::clamp(
+                (0.24f + m_viewmodel.barrelHeat() * 0.30f) * wdef.smokeIntensity * 2.4f * adsOpacityScale,
+                0.10f, 0.52f);
+            m_physics.spawnGunSmoke(muzzlePos + rightDir * (sideSign * lateralPush),
+                                    rightDir * (sideSign * sideSpeed) + camDir * 0.34f - upDir * 0.02f,
+                                    0.032f + wdef.smokeIntensity * 0.024f, smokeHeat);
+
+            // Subtle ejection-port wisp only when hip-firing on every other smoke cycle
+            if (adsBlend < 0.35f && ((m_viewmodel.shotsFiredInBurst() & 3u) == 0u)) {
+                m_physics.spawnGunSmoke(portPos + rightDir * 0.026f,
+                                        rightDir * 1.15f - camDir * 0.12f + upDir * 0.01f,
+                                        0.024f, smokeHeat * 0.72f);
+            }
+        }
         m_physics.spawnEjectedShell(portPos, camDir, rightDir, upDir);
 
-        bool handledByRange = false;
-        if (m_range.isEnabled()) {
-            const WeaponSpec& spec = m_viewmodel.activeSpec();
-            const u32 ammoPenTier = (m_viewmodel.activeSlot() == 0u) ? 4u : 3u; // M4A1 5.56 AP Lv.4 / MP5 9mm Lv.3
-            const RangeShotOutcome rr = m_range.processShot(
-                camOrigin, camDir, 280.0f,
-                spec.bodyDamage, spec.headDamage, spec.limbDamage,
-                spec.falloffStartDist, spec.falloffEndDist,
-                ammoPenTier);
-            if (rr.hit) {
-                handledByRange = true;
-                m_physics.spawnTracer(muzzlePos, rr.hitPos);
-                if (rr.hitSprayBoard) {
-                    m_physics.spawnImpactSparks(rr.hitPos, rr.hitNormal, SurfaceMaterial::Wood);
-                    m_audio.play(SoundId::ImpactWood, 0.50f, pitchJitter);
-                } else {
-                    const bool isHead = (rr.zone == RangeHitZone::Head);
-                    m_physics.spawnBotHitSparks(rr.hitPos, rr.hitNormal, isHead);
-                    if (isHead) {
-                        m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
-                    } else if (rr.armorDamage > 0.5f) {
-                        m_audio.play(SoundId::ImpactMetal, 0.62f, rr.armorBroken ? 1.18f : pitchJitter);
-                        m_audio.play(SoundId::HitBody, 0.70f, pitchJitter);
-                    } else {
-                        m_audio.play(SoundId::HitBody, 0.80f, pitchJitter);
+        // Multi-pellet hitscan (1 ray for rifles/SMGs/snipers/LMG/pistol; 8 pellets for Lockwood 680 shotgun)
+        const u32 pelletCount = std::max(1u, wdef.pelletsPerShot);
+        const f32 spreadRad = glm::radians(wdef.pelletSpreadDeg * (1.0f - m_viewmodel.adsBlend() * 0.32f));
+        bool playedHeadSfx = false;
+        bool playedArmorBreakSfx = false;
+        bool playedBodySfx = false;
+        bool playedKillSfx = false;
+        bool playedSurfaceSfx = false;
+
+        for (u32 p = 0; p < pelletCount; ++p) {
+            glm::vec3 rayDir = camDir;
+            if (pelletCount > 1u && spreadRad > 1e-5f) {
+                // Deterministic tight center pellet (p == 0) + radial ring buckshot distribution
+                if (p > 0u) {
+                    m_audioRng = m_audioRng * 1664525u + 1013904223u;
+                    const f32 ang = (static_cast<f32>(p - 1u) / static_cast<f32>(pelletCount - 1u)) * 6.2831853f
+                                  + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.35f;
+                    const f32 rad = spreadRad * (0.45f + 0.55f * (static_cast<f32>((m_audioRng >> 16) & 0xFFu) / 255.0f));
+                    rayDir = glm::normalize(camDir + rightDir * (std::cos(ang) * rad) + upDir * (std::sin(ang) * rad));
+                }
+            }
+
+            bool handledByRange = false;
+            if (m_range.isEnabled()) {
+                const RangeShotOutcome rr = m_range.processShot(
+                    camOrigin, rayDir, 280.0f,
+                    spec.bodyDamage, spec.headDamage, spec.limbDamage,
+                    spec.falloffStartDist, spec.falloffEndDist,
+                    wdef.ammoPenTier);
+                if (rr.hit) {
+                    handledByRange = true;
+                    if (p < 3u) {
+                        m_physics.spawnTracer(muzzlePos, rr.hitPos);
                     }
-                    if (rr.targetDowned) {
-                        m_audio.play(SoundId::KillConfirm, 0.86f, 1.0f);
+                    if (rr.hitSprayBoard) {
+                        m_physics.spawnImpactSparks(rr.hitPos, rr.hitNormal, SurfaceMaterial::Wood);
+                        if (!playedSurfaceSfx) {
+                            m_audio.play(SoundId::ImpactWood, 0.50f, pitchJitter);
+                            playedSurfaceSfx = true;
+                        }
+                    } else {
+                        const bool isHead = (rr.zone == RangeHitZone::Head);
+                        m_physics.spawnBotHitSparks(rr.hitPos, rr.hitNormal, isHead);
+                        if (rr.armorBroken && !playedArmorBreakSfx) {
+                            m_audio.play(SoundId::ArmorCrack, 0.94f, 1.0f);
+                            m_hitMarkerArmorBreakTimer = 0.26f;
+                            playedArmorBreakSfx = true;
+                        }
+                        if (isHead && !playedHeadSfx) {
+                            m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
+                            playedHeadSfx = true;
+                        } else if (!playedBodySfx) {
+                            if (rr.armorDamage > 0.5f) {
+                                m_audio.play(SoundId::ImpactMetal, 0.58f, rr.armorBroken ? 1.18f : pitchJitter);
+                            }
+                            m_audio.play(SoundId::HitBody, 0.78f, pitchJitter);
+                            playedBodySfx = true;
+                        }
+                        if (rr.targetDowned && !playedKillSfx) {
+                            m_audio.play(SoundId::KillConfirm, 0.86f, 1.0f);
+                            playedKillSfx = true;
+                        }
                     }
                 }
             }
-        }
 
-        if (!handledByRange) {
-            RayHitResult hit;
-            if (m_physics.castBulletRay(camOrigin, camDir, 280.0f, hit, true)) {
-                m_physics.spawnTracer(muzzlePos, hit.point);
+            if (!handledByRange) {
+                RayHitResult hit;
+                if (m_physics.castBulletRay(camOrigin, rayDir, 280.0f, hit, true)) {
+                    if (p < 3u) {
+                        m_physics.spawnTracer(muzzlePos, hit.point);
+                    }
 
-                if (hit.botId >= 0) {
-                    const ShotImpactOutcome res = m_bots.applyPlayerShotHit(
-                        hit.botId, hit.hitZone, hit.distance,
-                        m_viewmodel.activeSpec(), m_viewmodel.activeWeaponName(),
-                        m_physics.characterPosition());
-                    if (res.hitBot) {
-                        m_physics.spawnBotHitSparks(hit.point, hit.normal, res.headshot);
-                        if (res.headshot) {
-                            m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
-                        } else {
-                            m_audio.play(SoundId::HitBody, 0.78f, pitchJitter);
+                    if (hit.botId >= 0) {
+                        const ShotImpactOutcome res = m_bots.applyPlayerShotHit(
+                            hit.botId, hit.hitZone, hit.distance,
+                            spec, m_viewmodel.activeWeaponName(),
+                            m_physics.characterPosition());
+                        if (res.hitBot) {
+                            m_physics.spawnBotHitSparks(hit.point, hit.normal, res.headshot);
+                            if (res.headshot && !playedHeadSfx) {
+                                m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
+                                playedHeadSfx = true;
+                            } else if (!playedBodySfx) {
+                                m_audio.play(SoundId::HitBody, 0.78f, pitchJitter);
+                                playedBodySfx = true;
+                            }
+                            if (res.lethal && !playedKillSfx) {
+                                m_audio.play(SoundId::KillConfirm, 0.85f, 1.0f);
+                                playedKillSfx = true;
+                            }
                         }
-                        if (res.lethal) {
-                            m_audio.play(SoundId::KillConfirm, 0.85f, 1.0f);
+                    } else {
+                        if (p < 4u) {
+                            m_physics.spawnImpactSparks(hit.point, hit.normal, hit.surfaceMaterial);
+                            m_physics.spawnImpactDecal(hit.point, hit.normal, hit.surfaceMaterial);
+                        }
+                        if (!playedSurfaceSfx) {
+                            SoundId impSfx = SoundId::ImpactConcrete;
+                            switch (hit.surfaceMaterial) {
+                                case SurfaceMaterial::Metal:    impSfx = SoundId::ImpactMetal; break;
+                                case SurfaceMaterial::Wood:     impSfx = SoundId::ImpactWood; break;
+                                case SurfaceMaterial::Dirt:     impSfx = SoundId::ImpactDirt; break;
+                                case SurfaceMaterial::Concrete:
+                                default:                        impSfx = SoundId::ImpactConcrete; break;
+                            }
+                            m_audio.play(impSfx, 0.46f, pitchJitter);
+                            playedSurfaceSfx = true;
                         }
                     }
-                } else {
-                    m_physics.spawnImpactSparks(hit.point, hit.normal, hit.surfaceMaterial);
-                    m_physics.spawnImpactDecal(hit.point, hit.normal, hit.surfaceMaterial);
-
-                    SoundId impSfx = SoundId::ImpactConcrete;
-                    switch (hit.surfaceMaterial) {
-                        case SurfaceMaterial::Metal:    impSfx = SoundId::ImpactMetal; break;
-                        case SurfaceMaterial::Wood:     impSfx = SoundId::ImpactWood; break;
-                        case SurfaceMaterial::Dirt:     impSfx = SoundId::ImpactDirt; break;
-                        case SurfaceMaterial::Concrete:
-                        default:                        impSfx = SoundId::ImpactConcrete; break;
-                    }
-                    m_audio.play(impSfx, 0.46f, pitchJitter);
+                } else if (p < 2u) {
+                    m_physics.spawnTracer(muzzlePos, camOrigin + rayDir * 140.0f);
                 }
-            } else {
-                m_physics.spawnTracer(muzzlePos, camOrigin + camDir * 140.0f);
             }
         }
     }
 
-    // Lingering hot barrel & ejection-port smoke wisps (strongly accentuated on last 5 bullets & empty lockback)
+    // Subtle lingering barrel heat wisp ONLY after sustained automatic bursts (5+ rounds) and suppressed while ADSing
     {
         u32 lingerCount = 0;
         f32 lingerHeat = 0.0f;
         if (m_viewmodel.sampleLingeringSmoke(dt, lingerCount, lingerHeat)) {
             const glm::vec3 muzzlePos = alignVmWorld(m_viewmodel.muzzleWorldPos(m_fps));
-            const glm::vec3 portPos = alignVmWorld(m_viewmodel.ejectionPortWorldPos(m_fps));
             for (u32 w = 0; w < lingerCount; ++w) {
                 m_audioRng = m_audioRng * 1664525u + 1013904223u;
                 const f32 sideSign = ((m_audioRng & 1u) != 0u) ? 1.0f : -1.0f;
-                const f32 latSpeed = 0.42f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.32f;
-                const f32 fwdDrift = 0.12f + static_cast<f32>((m_audioRng >> 16) & 0xFFu) / 255.0f * 0.14f;
-                const glm::vec3 driftVel = rightDir * (sideSign * latSpeed) + camDir * fwdDrift + upDir * 0.02f;
-                m_physics.spawnGunSmoke(muzzlePos + rightDir * (sideSign * 0.015f), driftVel, 0.028f + lingerHeat * 0.014f, lingerHeat);
-            }
-            if (lingerHeat > 0.62f || m_viewmodel.magAmmo() == 0u) {
-                m_physics.spawnGunSmoke(portPos + rightDir * 0.015f, rightDir * 0.44f + upDir * 0.015f, 0.022f + lingerHeat * 0.010f, lingerHeat * 0.85f);
+                const f32 latSpeed = 0.48f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.26f;
+                const glm::vec3 driftVel = rightDir * (sideSign * latSpeed) + camDir * 0.14f + upDir * 0.02f;
+                m_physics.spawnGunSmoke(muzzlePos + rightDir * (sideSign * 0.024f), driftVel, 0.020f, lingerHeat * 0.55f);
             }
         }
     }
@@ -999,6 +1132,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.loadedMapId = m_loadedMapId;
     combat.primaryWeaponName = m_primaryWeaponName;
     combat.secondaryWeaponName = m_secondaryWeaponName;
+    combat.primaryWeaponId = m_viewmodel.loadoutWeaponId(0u);
+    combat.secondaryWeaponId = m_viewmodel.loadoutWeaponId(1u);
     combat.playerHealth = m_playerHealth;
     combat.playerMaxHealth = kPlayerMaxHp;
     combat.playerArmor = m_playerArmor;
@@ -1010,6 +1145,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.swapFlash = m_swapFlash;
     combat.inspectFlash = m_inspectFlash;
     combat.qualityFlash = m_qualityFlash;
+    combat.hitMarkerArmorBreak = (m_hitMarkerArmorBreakTimer > 0.0f);
     combat.damageArcs = m_damageIndicators.data();
     combat.damageArcCount = DamageIndicatorPool::capacity();
     combat.temperedPerkEnabled = m_temperedPerkEnabled;
@@ -1021,6 +1157,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.settingsOpen = m_settingsOpen;
     combat.settingsFlashRow = m_settingsFlashRow;
     combat.settingsFlashTimer = m_settingsFlashTimer;
+    combat.armoryOpen = m_armoryOpen;
+    combat.armoryTargetSlot = m_armoryTargetSlot;
+    combat.armoryClassFilter = m_armoryClassFilter;
+    combat.armoryFlashWeapon = m_armoryFlashWeapon;
+    combat.armoryFlashTimer = m_armoryFlashTimer;
 
     input.lookDeltaX = 0.0f;
     input.lookDeltaY = 0.0f;
@@ -1032,6 +1173,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
     input.selectWeaponSlot = -1;
     input.toggleTelemetryPressed = false;
     input.toggleSettingsPressed = false;
+    input.toggleArmoryPressed = false;
     input.uiTapJustPressed = false;
     input.uiConfirmPressed = false;
     input.uiBackPressed = false;

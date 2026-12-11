@@ -81,30 +81,43 @@ vec3 FresnelSchlickRoughness(float cosTheta, vec3 F0, float roughness) {
     return F0 + (max(vec3(1.0 - roughness), F0) - F0) * f5;
 }
 
-// 4-tap rotated PCF shadow filter (26.56-deg rotated kernel — crisp shadows at 4 taps instead of 5-16)
-float SampleShadowPCF4(highp vec4 shadowCoord, float NdotL) {
+// 9-tap rotated Vogel-disk soft PCF shadow filter (IW9 Warzone PC soft penumbra, TBDR-safe)
+float SampleShadowPCF9(highp vec4 shadowCoord, float NdotL, highp vec2 fragCoord) {
     highp vec3 proj = shadowCoord.xyz / max(shadowCoord.w, 0.0001);
     highp vec2 uv = proj.xy * 0.5 + 0.5;
     if (uv.x < 0.01 || uv.x > 0.99 || uv.y < 0.01 || uv.y > 0.99 || proj.z > 0.999) {
         return 1.0;
     }
 
-    highp float bias = max(frame.shadowParams.y * (1.5 - float(NdotL)), frame.shadowParams.y * 0.35);
+    highp float bias = max(frame.shadowParams.y * (1.45 - float(NdotL)), frame.shadowParams.y * 0.30);
     highp float depthRef = proj.z - bias;
-    highp vec2 texel = vec2(frame.shadowParams.x);
+    highp vec2 texel = vec2(frame.shadowParams.x) * 1.45;
 
-    const highp vec2 kOff0 = vec2( 0.894,  0.447);
-    const highp vec2 kOff1 = vec2(-0.447,  0.894);
-    const highp vec2 kOff2 = vec2(-0.894, -0.447);
-    const highp vec2 kOff3 = vec2( 0.447, -0.894);
+    // Interleaved gradient noise rotation eliminates banding across shadow edges
+    highp float ang = fract(52.9829189 * fract(dot(fragCoord, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    highp float ca = cos(ang);
+    highp float sa = sin(ang);
+    highp mat2 rot = mat2(ca, -sa, sa, ca);
+
+    const highp vec2 kVogel[9] = vec2[9](
+        vec2( 0.000,  0.000),
+        vec2( 0.333,  0.000),
+        vec2(-0.347,  0.345),
+        vec2( 0.056, -0.575),
+        vec2( 0.427,  0.511),
+        vec2(-0.733, -0.141),
+        vec2( 0.625, -0.526),
+        vec2(-0.184,  0.862),
+        vec2(-0.464, -0.822)
+    );
+
     float s = 0.0;
-    s += texture(shadowMap, vec3(uv + texel * kOff0, depthRef));
-    s += texture(shadowMap, vec3(uv + texel * kOff1, depthRef));
-    s += texture(shadowMap, vec3(uv + texel * kOff2, depthRef));
-    s += texture(shadowMap, vec3(uv + texel * kOff3, depthRef));
-    float shadow = s * 0.25;
+    for (int i = 0; i < 9; ++i) {
+        s += texture(shadowMap, vec3(uv + (rot * kVogel[i]) * texel, depthRef));
+    }
+    float shadow = s * (1.0 / 9.0);
 
-    // Smoothly fade shadow out near the 45m orthographic cascade edge to avoid a hard border seam
+    // Smoothly fade shadow out near the orthographic cascade edge to avoid a hard border seam
     vec2 edgeDist = min(uv, 1.0 - uv);
     float edgeFade = smoothstep(0.01, 0.09, min(edgeDist.x, edgeDist.y));
     return mix(1.0, shadow, edgeFade);
@@ -210,16 +223,36 @@ void main() {
 
     vec3 F0 = mix(vec3(0.04), baseColor.rgb, metallic);
 
-    // Direct directional sunlight (Cook-Torrance GGX)
+    // Multi-scattering GGX energy compensation (IW9 Warzone PC metallic brilliance without darkening rough metals)
+    float dfgApprox = clamp(1.0 - specRoughness * 0.48 * (1.0 - NdotV * 0.5), 0.38, 1.0);
+    vec3 energyComp = 1.0 + F0 * (1.0 / dfgApprox - 1.0);
+
+    // Direct directional sunlight (Cook-Torrance GGX + multi-scatter compensation)
     float D = DistributionGGX(NdotH, specRoughness);
     float G = GeometrySmith(NdotV, NdotL, specRoughness);
     vec3 F = FresnelSchlickRoughness(HdotV, F0, specRoughness);
 
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
-    vec3 specular = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+    vec3 specular = ((D * G * F) / max(4.0 * NdotV * NdotL, 0.001)) * energyComp;
 
-    float shadow = isViewmodel ? 1.0 : SampleShadowPCF4(inShadowCoord, NdotL);
-    vec3 directSun = (kD * baseColor.rgb / PI + specular) * frame.sunColor.rgb * frame.sunDir.w * NdotL * shadow;
+    // Anodized gun-oil clearcoat sheen on metallic weapon receivers & optics (surfaceClass == 1)
+    if (isViewmodel && surfaceClass > 0.5 && surfaceClass < 1.5) {
+        float Dcc = DistributionGGX(NdotH, 0.16);
+        float Fcc = 0.04 + 0.96 * pow(1.0 - HdotV, 5.0);
+        specular += vec3(Dcc * Fcc * 0.14);
+    }
+
+    float shadow = isViewmodel ? 1.0 : SampleShadowPCF9(inShadowCoord, NdotL, gl_FragCoord.xy);
+    // Subtle micro contact-shadow grounding near floor plane & deep shadow pockets
+    float contactAo = isViewmodel ? 1.0 : mix(0.84, 1.0, smoothstep(0.0, 0.55, inWorldPos.y));
+
+    // Subtle subsurface wrap on operator skin & fabric (prevents chalky shadows on hands/sleeves)
+    float wrapNdotL = NdotL;
+    if (isViewmodel && (surfaceClass < 0.5 || (surfaceClass > 2.5 && surfaceClass < 3.5))) {
+        wrapNdotL = max((dot(N, L) + 0.18) / 1.18, 0.0);
+    }
+    vec3 directSun = (kD * baseColor.rgb / PI * wrapNdotL + specular * NdotL) *
+                     frame.sunColor.rgb * frame.sunDir.w * shadow;
 
     // Dynamic Muzzle Flash Point Light (illuminates 1P weapon, hands & nearby walls when firing)
     vec3 muzzleDirect = vec3(0.0);
@@ -235,7 +268,7 @@ void main() {
             float mNdotL = max(dot(N, Lm), 0.0);
             vec3 Hm = normalize(V + Lm);
             float mD = DistributionGGX(max(dot(N, Hm), 0.0), specRoughness);
-            vec3 mSpec = (mD * 0.25 * F0);
+            vec3 mSpec = (mD * 0.28 * F0) * energyComp;
             muzzleDirect = (kD * baseColor.rgb / PI + mSpec) *
                            frame.muzzleLightColorInt.rgb * frame.muzzleLightColorInt.w * mNdotL * mAtten;
         }
@@ -247,16 +280,16 @@ void main() {
 
     // Pre-filtered diffuse sky/ground irradiance from coarsest cubemap mip + hemisphere SH fill
     vec3 hemiIrradiance = mix(frame.shCoeffs[1].rgb, frame.shCoeffs[0].rgb, N.y * 0.5 + 0.5);
-    vec3 envDiffuse = textureLod(envCubemap, N, 4.0).rgb * 0.62 + hemiIrradiance * 0.38;
+    vec3 envDiffuse = textureLod(envCubemap, N, 4.0).rgb * 0.64 + hemiIrradiance * 0.36;
 
-    // Specular environment reflection along reflect(-V, N) — crisp sky & horizon reflections on rifle metal & holo glass
+    // Specular environment reflection along reflect(-V, N) — crisp sky & horizon reflections on rifle metal & optic glass
     vec3 R = reflect(-V, N);
     float envMip = specRoughness * 4.0;
-    vec3 envSpec = textureLod(envCubemap, R, envMip).rgb;
+    vec3 envSpec = textureLod(envCubemap, R, envMip).rgb * energyComp;
 
-    float envBrdfScale = (1.0 - specRoughness * 0.55);
-    float inspectIblBoost = isViewmodel ? (1.0 + 0.34 * clamp(frame.inspectParams.x, 0.0, 1.0)) : 1.0;
-    float specBoost = isViewmodel ? ((1.14 + 0.32 * metallic) * inspectIblBoost) : 0.96;
+    float envBrdfScale = (1.0 - specRoughness * 0.50);
+    float inspectIblBoost = isViewmodel ? (1.0 + 0.36 * clamp(frame.inspectParams.x, 0.0, 1.0)) : 1.0;
+    float specBoost = isViewmodel ? ((1.22 + 0.36 * metallic) * inspectIblBoost) : 1.04;
 
     // Baked AO lightmap bounce for static structures
     vec3 lightmapBounce = vec3(1.0);
@@ -264,10 +297,11 @@ void main() {
         lightmapBounce = texture(lightmapTex, inUv1).rgb;
     }
 
-    // Gritty Warzone shadow depth: slightly deeper ambient in shadow pockets so sunlight pops cleanly
-    float shadowAmbientLift = mix(0.84, 1.0, shadow);
-    vec3 ambient = (kD_ibl * baseColor.rgb * envDiffuse * lightmapBounce +
-                    F_ibl * envSpec * envBrdfScale * specBoost) * ao * shadowAmbientLift * frame.sunColor.w;
+    // Gritty Warzone PC shadow contrast: crisp cool shadow bounce vs sunlit warm highlights
+    float shadowAmbientLift = mix(0.78, 1.0, shadow);
+    vec3 shadowCoolTint = mix(vec3(0.90, 0.95, 1.06), vec3(1.0), shadow);
+    vec3 ambient = (kD_ibl * baseColor.rgb * envDiffuse * lightmapBounce * shadowCoolTint +
+                    F_ibl * envSpec * envBrdfScale * specBoost) * ao * contactAo * shadowAmbientLift * frame.sunColor.w;
 
     // Conditional Emissive Fetch (skipped on 99% of scene surfaces — saves bandwidth on mobile GPUs)
     vec3 emissive = vec3(0.0);
@@ -277,12 +311,16 @@ void main() {
 
     vec3 color = directSun + muzzleDirect + ambient + emissive;
 
-    // Exponential Distance Fog (zero extra pass cost — Warzone atmospheric depth & horizon blend)
+    // IW9 Height-Attenuated Atmospheric Aerial Perspective + Mie Sun-Shaft Glow (zero extra render passes)
     if (!isViewmodel) {
-        float fogDist = max(float(viewDist) - 22.0, 0.0);
-        float fogFactor = clamp(1.0 - exp(-fogDist * 0.0044), 0.0, 0.72);
-        float sunForward = pow(max(dot(-V, L), 0.0), 5.0);
-        vec3 fogColor = mix(frame.shCoeffs[3].rgb, vec3(0.84, 0.77, 0.65), sunForward * 0.42);
+        float fogDist = max(float(viewDist) - 18.0, 0.0);
+        float heightFalloff = exp(-max(inWorldPos.y, 0.0) * 0.055);
+        float fogDensity = 0.0036 + 0.0022 * heightFalloff;
+        float fogFactor = clamp(1.0 - exp(-fogDist * fogDensity), 0.0, 0.76);
+        float sunForward = pow(max(dot(-V, L), 0.0), 6.0);
+        float sunHaloWide = pow(max(dot(-V, L), 0.0), 2.0);
+        vec3 aerialBlue = mix(frame.shCoeffs[3].rgb, frame.shCoeffs[0].rgb * 0.78 + vec3(0.14, 0.18, 0.22), 0.22);
+        vec3 fogColor = mix(aerialBlue, vec3(0.92, 0.81, 0.64), sunForward * 0.52 + sunHaloWide * 0.14);
         color = mix(color, fogColor, fogFactor);
     }
 

@@ -391,6 +391,48 @@ void AudioEngine::synthesizeFallbacks() {
             s[i] = (lp * env * 0.62f + tap) * 0.56f;
         }
     }
+
+    // Helper for realistic procedural gunshot fallbacks tailored to caliber & barrel acoustics
+    auto synthGun = [&](SoundId id, f32 durSec, f32 baseHz, f32 dropHz, f32 crackDecay, f32 bodyDecay, f32 tailDecay, f32 punch) {
+        auto& s = m_clips[static_cast<size_t>(id)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * durSec);
+        s.resize(n);
+        f32 lp = 0.0f;
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 crack = std::exp(-t * crackDecay) * pseudoNoise(rng);
+            const f32 body = std::exp(-t * bodyDecay) * std::sin(2.0f * 3.14159265f * (dropHz * std::exp(-t * 16.0f) + baseHz) * t);
+            const f32 tail = std::exp(-t * tailDecay) * pseudoNoise(rng) * 0.36f;
+            lp = lp * 0.62f + (crack * 0.85f + body * 0.82f + tail) * 0.38f;
+            s[i] = std::tanh((crack * 0.68f + body * 0.72f + lp * 0.58f) * punch) * 0.80f;
+        }
+    };
+    synthGun(SoundId::ShotMcw,         0.30f, 62.0f, 175.0f, 108.0f, 32.0f, 14.0f, 1.65f);
+    synthGun(SoundId::ShotKastov762,   0.36f, 44.0f, 130.0f,  85.0f, 22.0f, 11.0f, 1.85f);
+    synthGun(SoundId::ShotRam7,        0.26f, 68.0f, 195.0f, 122.0f, 35.0f, 16.0f, 1.60f);
+    synthGun(SoundId::ShotHrm9,        0.18f, 92.0f, 245.0f, 155.0f, 48.0f, 22.0f, 1.48f);
+    synthGun(SoundId::ShotStriker,     0.22f, 74.0f, 190.0f, 130.0f, 38.0f, 18.0f, 1.62f);
+    synthGun(SoundId::ShotKattAmr,     0.78f, 34.0f, 110.0f,  58.0f, 12.0f,  4.8f, 2.15f);
+    synthGun(SoundId::ShotKar98k,      0.56f, 48.0f, 150.0f,  76.0f, 16.0f,  6.5f, 1.95f);
+    synthGun(SoundId::ShotBruenMk9,    0.34f, 52.0f, 148.0f,  92.0f, 25.0f, 12.0f, 1.78f);
+    synthGun(SoundId::ShotLockwood680, 0.52f, 38.0f, 118.0f,  68.0f, 15.0f,  7.5f, 2.05f);
+    synthGun(SoundId::ShotRenetti,     0.20f, 88.0f, 235.0f, 145.0f, 45.0f, 20.0f, 1.50f);
+    synthGun(SoundId::ShotCor45,       0.28f, 58.0f, 165.0f, 112.0f, 30.0f, 14.0f, 1.72f);
+
+    // ArmorCrack: crisp ceramic/glass shatter + high chime (280 ms)
+    {
+        auto& s = m_clips[static_cast<size_t>(SoundId::ArmorCrack)].samples;
+        const size_t n = static_cast<size_t>(kSampleRate * 0.28f);
+        s.resize(n);
+        for (size_t i = 0; i < n; ++i) {
+            const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
+            const f32 env = std::exp(-t * 16.0f);
+            const f32 shard = (std::sin(2.0f * 3.14159265f * 3420.0f * t) * 0.45f +
+                               std::sin(2.0f * 3.14159265f * 5180.0f * t) * 0.35f +
+                               pseudoNoise(rng) * 0.55f * std::exp(-t * 32.0f));
+            s[i] = std::tanh(shard * env * 1.4f) * 0.78f;
+        }
+    }
 }
 
 size_t AudioEngine::trimLeadingSilence(std::vector<f32>& samples, u32 sampleRate) noexcept {
@@ -558,6 +600,18 @@ bool AudioEngine::init(const PlatformServices& platform) {
     tryLoadClip(platform, "audio/inspect_bolt.wav", SoundId::InspectBolt);
     tryLoadClip(platform, "audio/inspect_slap.wav", SoundId::InspectSlap);
     tryLoadClip(platform, "audio/inspect_settle.wav", SoundId::InspectSettle);
+    tryLoadClip(platform, "audio/shot_mcw.wav", SoundId::ShotMcw);
+    tryLoadClip(platform, "audio/shot_kastov762.wav", SoundId::ShotKastov762);
+    tryLoadClip(platform, "audio/shot_ram7.wav", SoundId::ShotRam7);
+    tryLoadClip(platform, "audio/shot_hrm9.wav", SoundId::ShotHrm9);
+    tryLoadClip(platform, "audio/shot_striker.wav", SoundId::ShotStriker);
+    tryLoadClip(platform, "audio/shot_katt_amr.wav", SoundId::ShotKattAmr);
+    tryLoadClip(platform, "audio/shot_kar98k.wav", SoundId::ShotKar98k);
+    tryLoadClip(platform, "audio/shot_bruen_mk9.wav", SoundId::ShotBruenMk9);
+    tryLoadClip(platform, "audio/shot_lockwood680.wav", SoundId::ShotLockwood680);
+    tryLoadClip(platform, "audio/shot_renetti.wav", SoundId::ShotRenetti);
+    tryLoadClip(platform, "audio/shot_cor45.wav", SoundId::ShotCor45);
+    tryLoadClip(platform, "audio/armor_crack.wav", SoundId::ArmorCrack);
 
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_f32;

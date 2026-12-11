@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/assets/GltfLoader.hpp"
+#include "engine/gameplay/WarzoneArsenal.hpp"
 
 namespace g68 {
 
@@ -15,6 +16,10 @@ public:
 
     // Builds a procedural fallback weapon into the given weapon slot (0 = carbine, 1 = compact SMG).
     static void buildFallbackWeaponSlot(u32 slotIdx, LoadedSceneData& outScene);
+
+    // Builds a bespoke multi-part PBR weapon silhouette tailored to a specific Warzone Mobile firearm
+    // (MCW, RAM-7, HRM-9, Striker, KATT-AMR, Kar98k, Bruen MK9, or fallback for GLB weapons).
+    static void buildWarzoneWeaponSilhouette(u32 slotIdx, const WarzoneWeaponDef& def, LoadedSceneData& outScene);
 
     // Attaches the tactical EOTech-style holographic red-dot optic (with unlit center reticle aligned to ADS)
     // and sculpted first-person tactical gloved hands & forearms to the specified weapon slot.

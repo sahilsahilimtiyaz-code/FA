@@ -34,7 +34,19 @@ enum class SoundId : u32 {
     InspectBolt = 21,
     InspectSlap = 22,
     InspectSettle = 23,
-    Count = 24,
+    ShotMcw = 24,
+    ShotKastov762 = 25,
+    ShotRam7 = 26,
+    ShotHrm9 = 27,
+    ShotStriker = 28,
+    ShotKattAmr = 29,
+    ShotKar98k = 30,
+    ShotBruenMk9 = 31,
+    ShotLockwood680 = 32,
+    ShotRenetti = 33,
+    ShotCor45 = 34,
+    ArmorCrack = 35,
+    Count = 36,
 };
 
 class AudioEngine {

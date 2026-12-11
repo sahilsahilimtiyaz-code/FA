@@ -171,7 +171,7 @@ struct RangeTargetMeshIndices {
 };
 
 struct LoadedSceneData {
-    static constexpr u32 kMaxWeaponSlots = 2;
+    static constexpr u32 kMaxWeaponSlots = 12;
 
     std::vector<Vertex> vertices;
     std::vector<u32> indices;

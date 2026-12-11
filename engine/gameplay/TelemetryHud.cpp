@@ -226,29 +226,43 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
     const f32 pillH = 34.0f * L.uiScale;
     L.telemetryPill = {L.margin, L.margin, pillW, pillH};
 
-    // Top-right QUALITY button
-    const f32 qW = 136.0f * L.uiScale;
-    const f32 qH = 40.0f * L.uiScale;
+    // Top-right SETTINGS & ARMORY quick-access buttons (zero overlap)
+    const f32 qW = 128.0f * L.uiScale;
+    const f32 qH = 38.0f * L.uiScale;
     L.qualityBtn = {L.screenWidth - L.margin - qW, L.margin, qW, qH};
+    const f32 armW = 122.0f * L.uiScale;
+    L.hudArmoryBtn = {L.qualityBtn.x - armW - 8.0f * L.uiScale, L.margin, armW, qH};
 
     // Expanded telemetry diagnostic card directly beneath the FPS pill
-    const f32 maxPanelRight = std::min(L.screenWidth * 0.62f, L.qualityBtn.x - L.margin);
-    const f32 boxW = std::clamp(460.0f * L.uiScale, 240.0f * L.uiScale,
+    const f32 maxPanelRight = std::min(L.screenWidth * 0.60f, L.hudArmoryBtn.x - L.margin);
+    const f32 boxW = std::clamp(440.0f * L.uiScale, 240.0f * L.uiScale,
                                 std::max(240.0f * L.uiScale, maxPanelRight - L.margin));
     const f32 boxH = 142.0f * L.uiScale;
     L.telemetryPanel = {L.margin, L.telemetryPill.y + L.telemetryPill.h + 8.0f * L.uiScale, boxW, boxH};
 
-    // Bottom-right Android tactical combat touch cluster (FIRE, ADS, SLIDE, RELOAD, SWAP)
-    const f32 btnSize = 86.0f * L.uiScale;
-    const f32 btnGap = 14.0f * L.uiScale;
+    // Bottom-right Android tactical combat touch cluster (curved Warzone Mobile thumb arc)
+    const f32 btnSize = 84.0f * L.uiScale;
+    const f32 btnGap = 12.0f * L.uiScale;
     L.fireBtn   = {L.screenWidth - L.margin - btnSize, L.screenHeight - L.margin - btnSize, btnSize, btnSize};
     L.adsBtn    = {L.fireBtn.x - btnSize - btnGap, L.fireBtn.y, btnSize, btnSize};
     L.slideBtn  = {L.fireBtn.x, L.fireBtn.y - btnSize - btnGap, btnSize, btnSize};
     L.reloadBtn = {L.adsBtn.x, L.slideBtn.y, btnSize, btnSize};
-    const f32 swapW = 78.0f * L.uiScale;
-    const f32 swapH = 66.0f * L.uiScale;
+    const f32 swapW = 76.0f * L.uiScale;
+    const f32 swapH = 62.0f * L.uiScale;
     L.swapBtn    = {L.reloadBtn.x - swapW - btnGap, L.reloadBtn.y + (btnSize - swapH) * 0.5f, swapW, swapH};
     L.inspectBtn = {L.swapBtn.x, L.adsBtn.y + (btnSize - swapH) * 0.5f, swapW, swapH};
+
+    // Bottom-right Warzone Mobile Dual Primary/Secondary Weapon Slot Dock cards (1-tap swap)
+    {
+        const f32 dockW = 248.0f * L.uiScale;
+        const f32 dockX = L.screenWidth - L.margin - dockW;
+        const f32 slotGap = 6.0f * L.uiScale;
+        const f32 slotW = (dockW - slotGap) * 0.5f;
+        const f32 slotH = 26.0f * L.uiScale;
+        const f32 dockBotY = L.screenHeight - L.margin;
+        L.hudSlot0Btn = {dockX, dockBotY - slotH, slotW, slotH};
+        L.hudSlot1Btn = {dockX + slotW + slotGap, dockBotY - slotH, slotW, slotH};
+    }
 
     // Centered interactive Graphics Settings modal (fits phones & desktop cleanly)
     const f32 modalW = std::min(L.screenWidth - 40.0f * L.uiScale, 520.0f * L.uiScale);
@@ -290,16 +304,85 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
     };
 
     // -------------------------------------------------------------------------
+    // Interactive 12-Gun Warzone Mobile Armory / Loadout Modal
+    // -------------------------------------------------------------------------
+    {
+        const f32 armModalW = std::min(L.screenWidth - 32.0f * L.uiScale, 860.0f * L.uiScale);
+        const f32 armModalH = std::min(L.screenHeight - 28.0f * L.uiScale, 560.0f * L.uiScale);
+        L.armoryModal = {(L.screenWidth - armModalW) * 0.5f, (L.screenHeight - armModalH) * 0.5f, armModalW, armModalH};
+
+        const f32 aHdrH = std::clamp(armModalH * 0.088f, 34.0f * L.uiScale, 46.0f * L.uiScale);
+        const f32 aCloseW = 88.0f * L.uiScale;
+        const f32 aCloseH = std::max(22.0f * L.uiScale, aHdrH - 12.0f * L.uiScale);
+        L.armoryCloseBtn = {
+            L.armoryModal.x + L.armoryModal.w - aCloseW - 10.0f * L.uiScale,
+            L.armoryModal.y + (aHdrH - aCloseH) * 0.5f,
+            aCloseW,
+            aCloseH
+        };
+
+        const f32 aPad = 14.0f * L.uiScale;
+        const f32 slotTabY = L.armoryModal.y + aHdrH + 8.0f * L.uiScale;
+        const f32 slotTabH = 30.0f * L.uiScale;
+        const f32 slotTabGap = 8.0f * L.uiScale;
+        const f32 slotTabW = (L.armoryModal.w - aPad * 2.0f - slotTabGap) * 0.5f;
+        L.armorySlotTabs[0] = {L.armoryModal.x + aPad, slotTabY, slotTabW, slotTabH};
+        L.armorySlotTabs[1] = {L.armoryModal.x + aPad + slotTabW + slotTabGap, slotTabY, slotTabW, slotTabH};
+
+        const f32 clsTabY = slotTabY + slotTabH + 6.0f * L.uiScale;
+        const f32 clsTabH = 24.0f * L.uiScale;
+        const f32 clsGap = 5.0f * L.uiScale;
+        const f32 clsW = (L.armoryModal.w - aPad * 2.0f - clsGap * static_cast<f32>(HudLayout::kArmoryClassTabCount - 1u)) /
+                         static_cast<f32>(HudLayout::kArmoryClassTabCount);
+        for (u32 c = 0; c < HudLayout::kArmoryClassTabCount; ++c) {
+            L.armoryClassTabs[c] = {
+                L.armoryModal.x + aPad + static_cast<f32>(c) * (clsW + clsGap),
+                clsTabY,
+                clsW,
+                clsTabH
+            };
+        }
+
+        const f32 gridTop = clsTabY + clsTabH + 8.0f * L.uiScale;
+        const f32 gridBot = L.armoryModal.y + L.armoryModal.h - 24.0f * L.uiScale;
+        const f32 gridAvailH = std::max(140.0f, gridBot - gridTop);
+        constexpr u32 kCols = 2u;
+        constexpr u32 kRows = 6u;
+        const f32 colGap = 10.0f * L.uiScale;
+        const f32 rowGapG = 6.0f * L.uiScale;
+        const f32 cardW = (L.armoryModal.w - aPad * 2.0f - colGap) / static_cast<f32>(kCols);
+        const f32 cardH = std::max(28.0f, (gridAvailH - rowGapG * static_cast<f32>(kRows - 1u)) / static_cast<f32>(kRows));
+        for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
+            const u32 col = i % kCols;
+            const u32 row = i / kCols;
+            L.armoryCards[i] = {
+                L.armoryModal.x + aPad + static_cast<f32>(col) * (cardW + colGap),
+                gridTop + static_cast<f32>(row) * (cardH + rowGapG),
+                cardW,
+                cardH
+            };
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // Frontend Lobby hitboxes (bottom-left Loadout card + bottom-right Map/Start)
     // -------------------------------------------------------------------------
-    const f32 loadoutW = std::min(290.0f * L.uiScale, L.screenWidth * 0.34f);
+    const f32 loadoutW = std::min(308.0f * L.uiScale, L.screenWidth * 0.35f);
     const f32 loadoutH = 166.0f * L.uiScale;
     const f32 loadoutX = L.margin;
     const f32 loadoutY = L.screenHeight - L.margin - loadoutH;
+    const f32 lBtnGap = 8.0f * L.uiScale;
+    const f32 lBtnHalfW = (loadoutW - 24.0f * L.uiScale - lBtnGap) * 0.5f;
     L.lobbyWeaponBtn = {
         loadoutX + 12.0f * L.uiScale,
         loadoutY + loadoutH - 42.0f * L.uiScale,
-        loadoutW - 24.0f * L.uiScale,
+        lBtnHalfW,
+        32.0f * L.uiScale
+    };
+    L.lobbyArmoryBtn = {
+        L.lobbyWeaponBtn.x + lBtnHalfW + lBtnGap,
+        loadoutY + loadoutH - 42.0f * L.uiScale,
+        lBtnHalfW,
         32.0f * L.uiScale
     };
 
@@ -331,18 +414,18 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
     };
 
     // -------------------------------------------------------------------------
-    // Delta Force Firing Range top-center 4-button tactical control bar
+    // Delta Force Firing Range 4-button tactical control bar (cleanly below Warzone Compass)
     // -------------------------------------------------------------------------
     {
-        const f32 barLeft = L.telemetryPill.x + L.telemetryPill.w + 14.0f * L.uiScale;
-        const f32 barRight = L.qualityBtn.x - 14.0f * L.uiScale;
+        const f32 barLeft = L.telemetryPill.x + L.telemetryPill.w + 18.0f * L.uiScale;
+        const f32 barRight = L.hudArmoryBtn.x - 18.0f * L.uiScale;
         const f32 availW = std::max(280.0f * L.uiScale, barRight - barLeft);
-        const f32 totalW = std::min(availW, 600.0f * L.uiScale);
+        const f32 totalW = std::min(availW, 560.0f * L.uiScale);
         const f32 gap = 8.0f * L.uiScale;
         const f32 btnW = (totalW - gap * 3.0f) * 0.25f;
-        const f32 btnH = 34.0f * L.uiScale;
+        const f32 btnH = 30.0f * L.uiScale;
         const f32 startX = barLeft + (availW - totalW) * 0.5f;
-        const f32 y = L.margin;
+        const f32 y = L.margin + 54.0f * L.uiScale;
         L.rangeArmorBtn = {startX + 0.0f * (btnW + gap), y, btnW, btnH};
         L.rangeMoveBtn  = {startX + 1.0f * (btnW + gap), y, btnW, btnH};
         L.rangeDrillBtn = {startX + 2.0f * (btnW + gap), y, btnW, btnH};
@@ -553,9 +636,25 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 1B. Top-Right SETTINGS Button (visible on Lobby, MapSelect, and Playing)
+    // 1B. Top-Right ARMORY & SETTINGS Buttons (visible on Lobby, MapSelect, and Playing)
     // -------------------------------------------------------------------------
     {
+        const HudRect& ab = L.hudArmoryBtn;
+        const bool armActive = stats.armoryOpen || input.armoryBtnHeld;
+        const glm::vec4 armBg = armActive
+            ? glm::vec4(0.32f, 0.22f, 0.06f, 0.92f)
+            : glm::vec4(0.04f, 0.06f, 0.09f, 0.74f);
+        const glm::vec4 armBorder = armActive
+            ? glm::vec4(1.00f, 0.84f, 0.34f, 0.98f)
+            : glm::vec4(0.96f, 0.74f, 0.24f, 0.78f);
+        pushSolidRect(ab.x, ab.y, ab.w, ab.h, armBg);
+        pushRectOutline(ab.x, ab.y, ab.w, ab.h, (armActive ? 2.2f : 1.4f) * uiScale, armBorder);
+        const char* aLabel = stats.isAndroid ? "ARMORY" : "[B] ARMORY";
+        const f32 als = textScale * 0.82f;
+        pushText(ab.x + (ab.w - measureTextWidth(aLabel, als)) * 0.5f,
+                 ab.y + (ab.h - 7.0f * als) * 0.5f, als,
+                 {1.00f, 0.92f, 0.68f, 0.98f}, aLabel);
+
         const HudRect& sb = L.qualityBtn;
         const bool active = stats.settingsOpen || input.settingsBtnHeld || input.qualityHeld;
         const f32 hl = active ? 1.0f : std::clamp(stats.qualityFlash, 0.0f, 1.0f);
@@ -571,7 +670,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushRectOutline(sb.x, sb.y, sb.w, sb.h, glm::mix(1.5f, 2.6f, hl) * uiScale, border);
 
         const char* sLabel = stats.isAndroid ? "SETTINGS" : "[F2] GFX";
-        const f32 ls = textScale * 0.88f;
+        const f32 ls = textScale * 0.86f;
         const f32 lw = measureTextWidth(sLabel, ls);
         pushText(sb.x + (sb.w - lw) * 0.5f, sb.y + (sb.h - 7.0f * ls) * 0.5f, ls,
                  {0.96f, 0.98f, 1.0f, 0.98f}, sLabel);
@@ -686,23 +785,28 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
 
         // Bottom-left OPERATOR LOADOUT card
         {
-            const f32 cardW = std::min(290.0f * uiScale, W * 0.34f);
+            const f32 cardW = std::min(308.0f * uiScale, W * 0.35f);
             const f32 cardH = 166.0f * uiScale;
             const f32 cardX = L.margin;
             const f32 cardY = H - L.margin - cardH;
-            pushSolidRect(cardX, cardY, cardW, cardH, {0.03f, 0.055f, 0.09f, 0.84f});
-            pushSolidRect(cardX, cardY, cardW, 2.5f * uiScale, {0.26f, 0.86f, 0.98f, 0.92f});
+            pushSolidRect(cardX, cardY, cardW, cardH, {0.03f, 0.055f, 0.09f, 0.86f});
+            pushSolidRect(cardX, cardY, cardW, 2.5f * uiScale, {0.96f, 0.74f, 0.24f, 0.94f});
             pushRectOutline(cardX, cardY, cardW, cardH, 1.4f * uiScale, {0.32f, 0.74f, 0.92f, 0.72f});
 
-            const f32 hdrS = textScale * 0.82f;
+            const f32 hdrS = textScale * 0.80f;
             pushText(cardX + 12.0f * uiScale, cardY + 12.0f * uiScale, hdrS,
-                     {0.58f, 0.88f, 1.00f, 0.98f}, "OPERATOR LOADOUT");
+                     {0.98f, 0.86f, 0.48f, 0.98f}, "WARZONE LOADOUT");
 
             const char* slotNames[2] = {
-                stats.primaryWeaponName ? stats.primaryWeaponName : "M4A1",
-                stats.secondaryWeaponName ? stats.secondaryWeaponName : "MP5-9MM"
+                stats.primaryWeaponName ? stats.primaryWeaponName : "MCW",
+                stats.secondaryWeaponName ? stats.secondaryWeaponName : "LACHMANN SUB"
             };
-            const char* slotRoles[2] = {"PRIMARY", "SECONDARY"};
+            const WarzoneWeaponDef& pDef = WarzoneArsenal::get(stats.primaryWeaponId);
+            const WarzoneWeaponDef& sDef = WarzoneArsenal::get(stats.secondaryWeaponId);
+            const char* slotTags[2] = {
+                WarzoneArsenal::classShortTag(pDef.weaponClass),
+                WarzoneArsenal::classShortTag(sDef.weaponClass)
+            };
             for (u32 s = 0; s < 2u; ++s) {
                 const bool active = (stats.weaponSlot == s);
                 const f32 ry = cardY + (36.0f + static_cast<f32>(s) * 40.0f) * uiScale;
@@ -715,28 +819,35 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
                                 active ? glm::vec4(0.32f, 0.90f, 1.00f, 0.95f)
                                        : glm::vec4(0.28f, 0.36f, 0.44f, 0.62f));
                 char wb[48];
-                std::snprintf(wb, sizeof(wb), "[%u] %s", s + 1u, slotNames[s]);
-                const f32 ws = textScale * 0.78f;
-                pushText(cardX + 20.0f * uiScale, ry + (rh - 7.0f * ws) * 0.5f, ws,
+                std::snprintf(wb, sizeof(wb), "[%u] %.13s", s + 1u, slotNames[s]);
+                const f32 ws = textScale * 0.76f;
+                pushText(cardX + 18.0f * uiScale, ry + (rh - 7.0f * ws) * 0.5f, ws,
                          active ? glm::vec4(0.96f, 1.0f, 1.0f, 1.0f) : glm::vec4(0.76f, 0.82f, 0.88f, 0.90f), wb);
                 const f32 rs = textScale * 0.62f;
-                const char* rtag = active ? "EQUIPPED" : slotRoles[s];
+                const char* rtag = slotTags[s];
                 pushText(cardX + 12.0f * uiScale + rw - measureTextWidth(rtag, rs) - 8.0f * uiScale,
                          ry + (rh - 7.0f * rs) * 0.5f, rs,
-                         active ? glm::vec4(0.36f, 0.96f, 0.72f, 1.0f) : glm::vec4(0.56f, 0.64f, 0.72f, 0.85f), rtag);
+                         active ? glm::vec4(0.36f, 0.96f, 0.72f, 1.0f) : glm::vec4(0.96f, 0.78f, 0.34f, 0.88f), rtag);
             }
 
-            // SWAP ACTIVE button
+            // SWAP button + ARMORY (12 GUNS) button
             const HudRect& wb = L.lobbyWeaponBtn;
             const f32 wFlash = (stats.frontendFlashBtn == 0 && stats.frontendFlashTimer > 0.0f)
                 ? std::clamp(stats.frontendFlashTimer * 4.0f, 0.0f, 1.0f) : 0.0f;
             pushSolidRect(wb.x, wb.y, wb.w, wb.h,
                           glm::mix(glm::vec4(0.08f, 0.16f, 0.24f, 0.92f), glm::vec4(0.20f, 0.52f, 0.66f, 0.96f), wFlash));
             pushRectOutline(wb.x, wb.y, wb.w, wb.h, 1.3f * uiScale, {0.34f, 0.82f, 0.98f, 0.85f});
-            const char* swapTxt = "SWAP ACTIVE WEAPON";
-            const f32 sws = textScale * 0.74f;
+            const char* swapTxt = "SWAP SLOT";
+            const f32 sws = textScale * 0.70f;
             pushText(wb.x + (wb.w - measureTextWidth(swapTxt, sws)) * 0.5f,
                      wb.y + (wb.h - 7.0f * sws) * 0.5f, sws, {0.92f, 0.98f, 1.0f, 1.0f}, swapTxt);
+
+            const HudRect& ab = L.lobbyArmoryBtn;
+            pushSolidRect(ab.x, ab.y, ab.w, ab.h, {0.26f, 0.18f, 0.05f, 0.94f});
+            pushRectOutline(ab.x, ab.y, ab.w, ab.h, 1.4f * uiScale, {0.98f, 0.76f, 0.26f, 0.92f});
+            const char* armTxt = "ARMORY (12)";
+            pushText(ab.x + (ab.w - measureTextWidth(armTxt, sws)) * 0.5f,
+                     ab.y + (ab.h - 7.0f * sws) * 0.5f, sws, {1.00f, 0.92f, 0.64f, 1.0f}, armTxt);
         }
 
         // Bottom-right FIRING RANGE shortcut + DEPLOYMENT MAP SUMMARY + SELECT MAP + PRIMARY START CTA
@@ -1089,53 +1200,108 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 1D. Top-Center Compass + Safe Zone Timer + Alive Counter + POI/Storm Banners
+    // 1D. Top-Center Authentic Warzone Mobile Scrolling Horizontal Compass + Match Status Strip
     // -------------------------------------------------------------------------
     {
-        const f32 maxHeaderW = std::max(210.0f * uiScale, L.qualityBtn.x - (L.telemetryPill.x + L.telemetryPill.w) - 24.0f * uiScale);
-        const f32 hdrW = std::min(388.0f * uiScale, maxHeaderW);
-        const f32 hdrH = 34.0f * uiScale;
-        const f32 hdrX = cx - hdrW * 0.5f;
-        const f32 hdrY = L.margin;
+        const f32 leftBound = L.telemetryPill.x + L.telemetryPill.w + 18.0f * uiScale;
+        const f32 rightBound = L.hudArmoryBtn.x - 18.0f * uiScale;
+        const f32 maxCompassW = std::max(220.0f * uiScale, rightBound - leftBound);
+        const f32 compW = std::min(430.0f * uiScale, maxCompassW);
+        const f32 compH = 26.0f * uiScale;
+        const f32 compX = cx - compW * 0.5f;
+        const f32 compY = L.margin;
 
-        // Compute clockwise compass bearing from North (yaw = 0 -> North -Z)
+        // Clockwise heading from North (yaw = 0 -> North -Z)
         f32 bearingDeg = std::fmod(-glm::degrees(stats.br.playerYawRad), 360.0f);
         if (bearingDeg < 0.0f) bearingDeg += 360.0f;
         const u32 bearingInt = static_cast<u32>(std::lround(bearingDeg)) % 360u;
-        static constexpr const char* kCardinals[8] = {"N ", "NE", "E ", "SE", "S ", "SW", "W ", "NW"};
-        const u32 cardIdx = ((bearingInt + 22u) / 45u) % 8u;
 
+        // Sleek translucent Warzone compass bar
+        pushSolidRect(compX, compY, compW, compH, {0.02f, 0.035f, 0.055f, 0.58f});
+        pushSolidRect(compX, compY + compH - 1.2f * uiScale, compW, 1.2f * uiScale, {0.72f, 0.80f, 0.88f, 0.28f});
+
+        // Scrolling degree ticks & cardinal labels across +/- 65 deg FOV span
+        constexpr f32 kHalfSpanDeg = 65.0f;
+        const f32 pxPerDeg = (compW - 18.0f * uiScale) / (kHalfSpanDeg * 2.0f);
+        const i32 startStep = static_cast<i32>(std::floor((bearingDeg - kHalfSpanDeg) / 5.0f));
+        const i32 endStep   = static_cast<i32>(std::ceil((bearingDeg + kHalfSpanDeg) / 5.0f));
+        const f32 lblScale = textScale * 0.66f;
+        const f32 degScale = textScale * 0.54f;
+
+        for (i32 step = startStep; step <= endStep; ++step) {
+            const f32 degRaw = static_cast<f32>(step) * 5.0f;
+            const f32 diff = degRaw - bearingDeg;
+            if (std::abs(diff) > kHalfSpanDeg - 2.0f) continue;
+
+            const f32 tx = cx + diff * pxPerDeg;
+            const f32 edgeFade = std::clamp(1.0f - (std::abs(diff) / kHalfSpanDeg) * 0.85f, 0.15f, 1.0f);
+            i32 normDeg = (step * 5) % 360;
+            if (normDeg < 0) normDeg += 360;
+
+            const bool isCardinal = (normDeg % 45 == 0);
+            const bool isMajor15  = (normDeg % 15 == 0);
+            const f32 tickH = isCardinal ? (6.5f * uiScale) : (isMajor15 ? (4.8f * uiScale) : (2.8f * uiScale));
+            const f32 tickW = isCardinal ? (1.8f * uiScale) : (1.1f * uiScale);
+            pushSolidRect(tx - tickW * 0.5f, compY + compH - tickH - 1.5f * uiScale, tickW, tickH,
+                          {0.92f, 0.96f, 1.0f, (isCardinal ? 0.90f : 0.45f) * edgeFade});
+
+            if (isCardinal) {
+                static constexpr const char* kCardNames[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+                const char* cStr = kCardNames[(normDeg / 45) % 8];
+                const glm::vec4 cCol = (normDeg == 0)
+                    ? glm::vec4(1.00f, 0.82f, 0.30f, 0.98f * edgeFade)
+                    : glm::vec4(0.95f, 0.98f, 1.00f, 0.94f * edgeFade);
+                pushText(tx - measureTextWidth(cStr, lblScale) * 0.5f, compY + 4.0f * uiScale, lblScale, cCol, cStr);
+            } else if (normDeg % 30 == 0) {
+                char dBuf[8];
+                std::snprintf(dBuf, sizeof(dBuf), "%03d", normDeg);
+                pushText(tx - measureTextWidth(dBuf, degScale) * 0.5f, compY + 6.0f * uiScale, degScale,
+                         {0.72f, 0.80f, 0.88f, 0.78f * edgeFade}, dBuf);
+            }
+        }
+
+        // Center white Warzone heading caret & compact digital bearing readout
+        pushSolidRect(cx - 1.5f * uiScale, compY - 2.0f * uiScale, 3.0f * uiScale, 6.0f * uiScale, {1.0f, 0.92f, 0.42f, 0.98f});
+        char bearBuf[12];
+        std::snprintf(bearBuf, sizeof(bearBuf), "%03u", bearingInt);
+        const f32 bS = textScale * 0.64f;
+        const f32 bBoxW = measureTextWidth(bearBuf, bS) + 12.0f * uiScale;
+        const f32 bBoxH = 15.0f * uiScale;
+        const f32 stripY = compY + compH + 3.0f * uiScale;
+        pushSolidRect(cx - bBoxW * 0.5f, stripY, bBoxW, bBoxH, {0.03f, 0.05f, 0.08f, 0.84f});
+        pushRectOutline(cx - bBoxW * 0.5f, stripY, bBoxW, bBoxH, 1.0f * uiScale, {0.86f, 0.92f, 0.98f, 0.60f});
+        pushText(cx - measureTextWidth(bearBuf, bS) * 0.5f, stripY + (bBoxH - 7.0f * bS) * 0.5f, bS,
+                 {0.98f, 0.99f, 1.0f, 1.0f}, bearBuf);
+
+        // Compact Warzone Match Telemetry chips beside center heading (ALIVE / ELIMS / GAS TIMER)
         const u32 timerTotal = static_cast<u32>(std::max(0.0f, std::ceil(stats.br.zoneTimerSec)));
         const u32 mins = timerTotal / 60u;
         const u32 secs = timerTotal % 60u;
         const u32 totalAlive = stats.aliveBots + (stats.playerHealth > 0.0f ? 1u : 0u);
-
-        const glm::vec4 hdrBorder = stats.br.playerInStorm
-            ? glm::vec4(1.0f, 0.58f, 0.14f, 0.92f)
-            : (stats.br.zoneShrinking ? glm::vec4(0.24f, 0.86f, 1.0f, 0.88f)
-                                      : glm::vec4(0.40f, 0.50f, 0.60f, 0.65f));
-        pushSolidRect(hdrX, hdrY, hdrW, hdrH, {0.03f, 0.05f, 0.09f, 0.76f});
-        pushRectOutline(hdrX, hdrY, hdrW, hdrH, 1.4f * uiScale, hdrBorder);
-
-        char hdrBuf[64];
-        if (stats.br.hasStormZone) {
-            std::snprintf(hdrBuf, sizeof(hdrBuf), "%s %03u  /  ALIVE %02u  /  %s%u %u:%02u",
-                          kCardinals[cardIdx], bearingInt, totalAlive,
-                          stats.br.zoneShrinking ? "CLOSE Z" : "ZONE ",
-                          stats.br.zonePhase, mins, secs);
+        char leftChip[32];
+        char rightChip[32];
+        if (stats.firingRangeActive) {
+            std::snprintf(leftChip, sizeof(leftChip), "BLACK SITE RANGE");
+            std::snprintf(rightChip, sizeof(rightChip), "DOWN %02u", stats.range.targetsDown);
+        } else if (stats.br.hasStormZone) {
+            std::snprintf(leftChip, sizeof(leftChip), "%s%u %u:%02u",
+                          stats.br.zoneShrinking ? "GAS Z" : "ZONE ", stats.br.zonePhase, mins, secs);
+            std::snprintf(rightChip, sizeof(rightChip), "ALIVE %02u | KILLS %02u", totalAlive, stats.playerKills);
         } else {
-            std::snprintf(hdrBuf, sizeof(hdrBuf), "%s %03u  /  ALIVE %02u  /  CQB SKIRMISH",
-                          kCardinals[cardIdx], bearingInt, totalAlive);
+            std::snprintf(leftChip, sizeof(leftChip), "CQB SKIRMISH");
+            std::snprintf(rightChip, sizeof(rightChip), "ALIVE %02u | KILLS %02u", totalAlive, stats.playerKills);
         }
-        const f32 fitHdr = std::min(1.0f, (hdrW - 16.0f * uiScale) / std::max(1.0f, measureTextWidth(hdrBuf, textScale * 0.82f)));
-        const f32 hs = textScale * 0.82f * fitHdr;
-        const glm::vec4 hdrTextCol = stats.br.playerInStorm
-            ? glm::vec4(1.0f, 0.78f, 0.34f, 1.0f)
-            : (stats.br.zoneShrinking ? glm::vec4(0.62f, 0.94f, 1.0f, 1.0f)
-                                      : glm::vec4(0.94f, 0.96f, 0.98f, 0.98f));
-        pushText(cx - measureTextWidth(hdrBuf, hs) * 0.5f, hdrY + (hdrH - 7.0f * hs) * 0.5f, hs, hdrTextCol, hdrBuf);
+        const f32 chipS = textScale * 0.62f;
+        const f32 lcW = measureTextWidth(leftChip, chipS) + 12.0f * uiScale;
+        const f32 rcW = measureTextWidth(rightChip, chipS) + 12.0f * uiScale;
+        pushSolidRect(cx - bBoxW * 0.5f - lcW - 6.0f * uiScale, stripY, lcW, bBoxH, {0.03f, 0.05f, 0.08f, 0.72f});
+        pushText(cx - bBoxW * 0.5f - lcW, stripY + (bBoxH - 7.0f * chipS) * 0.5f, chipS,
+                 stats.br.playerInStorm ? glm::vec4(1.0f, 0.68f, 0.22f, 1.0f) : glm::vec4(0.62f, 0.92f, 1.0f, 0.96f), leftChip);
+        pushSolidRect(cx + bBoxW * 0.5f + 6.0f * uiScale, stripY, rcW, bBoxH, {0.03f, 0.05f, 0.08f, 0.72f});
+        pushText(cx + bBoxW * 0.5f + 12.0f * uiScale, stripY + (bBoxH - 7.0f * chipS) * 0.5f, chipS,
+                 {0.94f, 0.97f, 1.0f, 0.96f}, rightChip);
 
-        f32 bannerY = hdrY + hdrH + 6.0f * uiScale;
+        f32 bannerY = (stats.firingRangeActive ? (L.rangeArmorBtn.y + L.rangeArmorBtn.h) : (stripY + bBoxH)) + 6.0f * uiScale;
 
         // Named POI arrival banner (fades cleanly after arrival)
         if (stats.br.poiBannerAlpha > 0.02f && stats.br.currentPoiName && stats.br.currentPoiName[0] != '\0') {
@@ -1150,9 +1316,9 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             bannerY += ph + 5.0f * uiScale;
         }
 
-        // Priority alert banner: Victory -> Storm Warning -> Contract/Loot Toast
+        // Priority alert banner: Victory -> Storm Warning -> HUD Toast -> Contract/Loot Toast
         if (stats.br.victoryAchieved) {
-            const char* vicTxt = "VICTORY - MATCH CHAMPION";
+            const char* vicTxt = "WARZONE VICTORY - CHAMPION";
             const f32 vs = textScale * 1.05f;
             const f32 vw = measureTextWidth(vicTxt, vs) + 32.0f * uiScale;
             const f32 vh = 32.0f * uiScale;
@@ -1162,7 +1328,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
                      vs, {1.0f, 0.92f, 0.46f, 1.0f}, vicTxt);
         } else if (stats.br.playerInStorm) {
             const f32 pulse = 0.62f + 0.38f * std::sin(stats.timeSec * 8.0f);
-            const char* stTxt = "OUTSIDE SAFE ZONE - MOVE TO CIRCLE";
+            const char* stTxt = "GAS CLOSING - MOVE TO SAFE ZONE";
             const f32 ss = textScale * 0.78f;
             const f32 sw = measureTextWidth(stTxt, ss) + 24.0f * uiScale;
             const f32 sh = 24.0f * uiScale;
@@ -1170,6 +1336,15 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             pushRectOutline(cx - sw * 0.5f, bannerY, sw, sh, 1.5f * uiScale, {1.0f, 0.64f, 0.16f, 0.96f * pulse});
             pushText(cx - measureTextWidth(stTxt, ss) * 0.5f, bannerY + (sh - 7.0f * ss) * 0.5f,
                      ss, {1.0f, 0.90f, 0.62f, 1.0f}, stTxt);
+        } else if (stats.hudToastAlpha > 0.02f && stats.hudToastText && stats.hudToastText[0] != '\0') {
+            const f32 a = std::clamp(stats.hudToastAlpha, 0.0f, 1.0f);
+            const f32 ss = textScale * 0.78f;
+            const f32 sw = measureTextWidth(stats.hudToastText, ss) + 24.0f * uiScale;
+            const f32 sh = 24.0f * uiScale;
+            pushSolidRect(cx - sw * 0.5f, bannerY, sw, sh, {0.06f, 0.12f, 0.18f, 0.84f * a});
+            pushRectOutline(cx - sw * 0.5f, bannerY, sw, sh, 1.3f * uiScale, {0.98f, 0.80f, 0.30f, 0.92f * a});
+            pushText(cx - measureTextWidth(stats.hudToastText, ss) * 0.5f,
+                     bannerY + (sh - 7.0f * ss) * 0.5f, ss, {1.0f, 0.95f, 0.78f, a}, stats.hudToastText);
         } else if (stats.br.statusBannerAlpha > 0.02f && stats.br.statusBannerText && stats.br.statusBannerText[0] != '\0') {
             const f32 a = std::clamp(stats.br.statusBannerAlpha, 0.0f, 1.0f);
             const f32 ss = textScale * 0.76f;
@@ -1243,6 +1418,92 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             pushRotatedRect(cx + outerDist * kDiag, cy - outerDist * kDiag, outerLen, thick * 0.85f, kAng2, outerCol);
             pushRotatedRect(cx - outerDist * kDiag, cy + outerDist * kDiag, outerLen, thick * 0.85f, kAng2, outerCol);
         }
+
+        // Authentic Warzone Blue Shattered-Plate indicator beside crosshair when enemy armor breaks
+        if (stats.hitMarkerArmorBreak) {
+            const f32 px = cx + 22.0f * uiScale;
+            const f32 py = cy - 9.0f * uiScale;
+            const glm::vec4 plateCol(0.18f, 0.78f, 1.00f, hmA);
+            pushSolidRect(px, py, 7.0f * uiScale, 15.0f * uiScale, plateCol);
+            pushSolidRect(px + 9.0f * uiScale, py + 2.0f * uiScale, 7.0f * uiScale, 15.0f * uiScale, plateCol);
+            pushRotatedRect(px + 8.0f * uiScale, py + 8.0f * uiScale, 16.0f * uiScale, 1.8f * uiScale, 0.55f, {0.96f, 0.99f, 1.0f, hmA});
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 3B. Warzone Sniper Scope Mil-Dot Reticle (KATT-AMR 6x / Kar98k 4x)
+    // -------------------------------------------------------------------------
+    if (stats.sniperScopeBlend > 0.30f) {
+        const f32 sa = std::clamp((stats.sniperScopeBlend - 0.30f) / 0.55f, 0.0f, 1.0f);
+        const f32 scopeR = H * 0.388f;
+        const glm::vec4 hairCol(0.04f, 0.05f, 0.06f, 0.94f * sa);
+        const glm::vec4 heavyCol(0.02f, 0.03f, 0.04f, 0.98f * sa);
+
+        // Fine inner hairlines + heavy outer stadia posts
+        pushSolidRect(cx - scopeR, cy - 0.8f * uiScale, scopeR * 2.0f, 1.6f * uiScale, hairCol);
+        pushSolidRect(cx - 0.8f * uiScale, cy - scopeR, 1.6f * uiScale, scopeR * 2.0f, hairCol);
+        pushSolidRect(cx - scopeR, cy - 2.6f * uiScale, scopeR * 0.44f, 5.2f * uiScale, heavyCol);
+        pushSolidRect(cx + scopeR * 0.56f, cy - 2.6f * uiScale, scopeR * 0.44f, 5.2f * uiScale, heavyCol);
+        pushSolidRect(cx - 2.6f * uiScale, cy + scopeR * 0.56f, 5.2f * uiScale, scopeR * 0.44f, heavyCol);
+
+        // Mil-dot rangefinder ticks along horizontal & lower vertical axes
+        for (i32 m = 1; m <= 4; ++m) {
+            const f32 off = static_cast<f32>(m) * 26.0f * uiScale;
+            const f32 th = (m % 2 == 0) ? (9.0f * uiScale) : (5.5f * uiScale);
+            pushSolidRect(cx - off - 0.8f * uiScale, cy - th * 0.5f, 1.6f * uiScale, th, hairCol);
+            pushSolidRect(cx + off - 0.8f * uiScale, cy - th * 0.5f, 1.6f * uiScale, th, hairCol);
+            pushSolidRect(cx - th * 0.5f, cy + off - 0.8f * uiScale, th, 1.6f * uiScale, hairCol);
+        }
+
+        // Illuminated crisp crimson center aiming dot + magnification readout
+        const f32 dotSz = 3.2f * uiScale;
+        pushSolidRect(cx - dotSz * 0.5f, cy - dotSz * 0.5f, dotSz, dotSz, {1.00f, 0.14f, 0.10f, sa});
+        const WarzoneWeaponId activeId = (stats.weaponSlot == 0u) ? stats.primaryWeaponId : stats.secondaryWeaponId;
+        const char* magLbl = (activeId == WarzoneWeaponId::KattAmr) ? "6.0X" : "4.0X";
+        pushText(cx + scopeR * 0.46f, cy + scopeR * 0.56f, textScale * 0.68f, {0.42f, 0.96f, 0.82f, 0.86f * sa}, magLbl);
+    }
+
+    // -------------------------------------------------------------------------
+    // 3C. Authentic Warzone Directional Armor Damage Indicator Arcs
+    //     (Blue = Armor Plates, Orange = Tempered 2-Plate, Red = Base Health)
+    // -------------------------------------------------------------------------
+    if (stats.damageArcs && stats.damageArcCount > 0u) {
+        const f32 ringR = 112.0f * uiScale;
+        for (u32 i = 0; i < stats.damageArcCount; ++i) {
+            const DamageIndicatorArc& arc = stats.damageArcs[i];
+            if (!arc.active || arc.ageSec >= arc.durationSec) continue;
+
+            const f32 rem = std::max(0.0f, arc.durationSec - arc.ageSec);
+            const f32 alpha = std::clamp(rem / std::max(arc.durationSec, 0.05f), 0.0f, 1.0f);
+            // Relative threat angle: 0 = top (ahead), +PI/2 = right, -PI/2 = left, +/-PI = bottom
+            const f32 threatAng = computeRelativeThreatAngleRad(
+                arc.attackerDirX, arc.attackerDirZ,
+                stats.playerFwdXZ.x, stats.playerFwdXZ.y,
+                stats.playerRightXZ.x, stats.playerRightXZ.y);
+            const f32 screenAngle = threatAng - 1.5707963f;
+            const f32 ax = cx + std::cos(screenAngle) * ringR;
+            const f32 ay = cy + std::sin(screenAngle) * ringR;
+
+            const DamageColorRgb rgb = damageIndicatorRgb(arc.hitType, stats.damageIndicatorMode);
+            const glm::vec4 col(rgb.r, rgb.g, rgb.b, alpha * 0.94f);
+            const f32 tangentAngle = screenAngle + 1.5707963f;
+            const f32 arcLen = (arc.armorBrokenOnHit ? 54.0f : 46.0f) * uiScale * std::clamp(arc.strength, 0.75f, 1.25f);
+            pushRotatedRect(ax, ay, arcLen, 8.5f * uiScale, tangentAngle, col);
+            pushRotatedRect(ax, ay, arcLen * 0.72f, 3.2f * uiScale, tangentAngle, {1.0f, 1.0f, 1.0f, alpha * 0.45f});
+        }
+    }
+
+    if (stats.armorBrokenBannerAlpha > 0.02f) {
+        const f32 ba = std::clamp(stats.armorBrokenBannerAlpha, 0.0f, 1.0f);
+        const char* abTxt = "ARMOR BROKEN";
+        const f32 abs = textScale * 0.92f;
+        const f32 abw = measureTextWidth(abTxt, abs) + 26.0f * uiScale;
+        const f32 abh = 24.0f * uiScale;
+        const f32 aby = cy - 78.0f * uiScale;
+        pushSolidRect(cx - abw * 0.5f, aby, abw, abh, {0.06f, 0.14f, 0.24f, 0.80f * ba});
+        pushRectOutline(cx - abw * 0.5f, aby, abw, abh, 1.5f * uiScale, {0.22f, 0.78f, 1.00f, 0.94f * ba});
+        pushText(cx - measureTextWidth(abTxt, abs) * 0.5f, aby + (abh - 7.0f * abs) * 0.5f, abs,
+                 {0.76f, 0.96f, 1.0f, ba}, abTxt);
     }
 
     // -------------------------------------------------------------------------
@@ -1266,77 +1527,81 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 5. Bottom-Left Player Survival Panel (3-Plate Armor Shield + HP + BR Stats)
+    // 5. Bottom-Left Iconic Warzone Mobile Survival Plate Dock
+    //    (3 Blue Armor Plates OR 2 Orange Tempered Plates stacked over crisp White Health Bar)
     // -------------------------------------------------------------------------
     {
         const f32 hpRatio = std::clamp(stats.playerHealth / std::max(stats.playerMaxHealth, 1.0f), 0.0f, 1.0f);
         const f32 armorRatio = std::clamp(stats.br.playerArmor / std::max(stats.br.playerMaxArmor, 1.0f), 0.0f, 1.0f);
-        const f32 hpW = 216.0f * uiScale;
-        const f32 hpH = 44.0f * uiScale;
-        const f32 armH = 15.0f * uiScale;
-        const f32 armGap = 4.0f * uiScale;
-        // On Android, place cleanly to the right of the left joystick; on desktop, bottom-left corner
+        const u32 plateCount = stats.temperedPerkEnabled ? 2u : 3u;
+        const f32 dockW = 234.0f * uiScale;
+        const f32 dockH = 56.0f * uiScale;
         const f32 hpX = stats.isAndroid ? (L.margin + 196.0f * uiScale) : L.margin;
-        const f32 hpY = H - L.margin - hpH;
-        const f32 armY = hpY - armH - armGap;
+        const f32 dockY = H - L.margin - dockH;
 
         const bool lowHp = hpRatio <= 0.25f;
         const f32 pulse = lowHp ? (0.55f + 0.45f * std::sin(stats.timeSec * 12.0f)) : 1.0f;
-        const glm::vec4 barCol = lowHp
-            ? glm::vec4(0.98f, 0.20f, 0.16f, 0.95f * pulse)
-            : (hpRatio <= 0.48f ? glm::vec4(0.98f, 0.74f, 0.22f, 0.95f) : glm::vec4(0.86f, 0.94f, 0.92f, 0.95f));
 
-        // Compact ELIMS / CONTRACTS header strip cleanly above the Armor Shield bar
-        char matchBuf[48];
-        std::snprintf(matchBuf, sizeof(matchBuf), "ELIMS %02u  CTR %u  HOSTILES %u",
-                      stats.playerKills, stats.br.contractsCompleted, stats.aliveBots);
-        const f32 ms = textScale * 0.72f;
-        pushText(hpX + 2.0f * uiScale, armY - 13.0f * uiScale, ms, {0.80f, 0.88f, 0.94f, 0.92f}, matchBuf);
+        // Sleek Warzone dark-slate left-accent plate card
+        pushSolidRect(hpX, dockY, dockW, dockH, {0.03f, 0.045f, 0.07f, 0.76f});
+        pushSolidRect(hpX, dockY, 3.5f * uiScale, dockH,
+                      stats.temperedPerkEnabled ? glm::vec4(1.00f, 0.58f, 0.12f, 0.96f)
+                                                : glm::vec4(0.16f, 0.72f, 1.00f, 0.96f));
 
-        // 3-Segment Cyan Armor Shield Plate Bar
-        pushSolidRect(hpX, armY, hpW, armH, {0.03f, 0.06f, 0.10f, 0.78f});
-        pushRectOutline(hpX, armY, hpW, armH, 1.2f * uiScale,
-                        armorRatio > 0.01f ? glm::vec4(0.24f, 0.80f, 1.00f, 0.82f)
-                                           : glm::vec4(0.32f, 0.40f, 0.48f, 0.50f));
-        const f32 platePad = 6.0f * uiScale;
+        // Top row: Operator callsign + Stance badge + Tempered badge
+        const f32 topS = textScale * 0.64f;
+        pushText(hpX + 10.0f * uiScale, dockY + 6.0f * uiScale, topS,
+                 {0.88f, 0.94f, 0.98f, 0.94f}, stats.temperedPerkEnabled ? "OPERATOR [TEMPERED]" : "OPERATOR");
+        const char* stanceTxt = stats.isCrouchingOrSliding ? "CROUCH" : "STAND";
+        pushText(hpX + dockW - measureTextWidth(stanceTxt, topS) - 10.0f * uiScale, dockY + 6.0f * uiScale,
+                 topS, {0.62f, 0.78f, 0.88f, 0.90f}, stanceTxt);
+
+        // Middle row: Iconic Segmented Blue (or Orange Tempered) Armor Plates
+        const f32 plateX0 = hpX + 10.0f * uiScale;
+        const f32 plateY = dockY + 21.0f * uiScale;
+        const f32 plateH = 11.0f * uiScale;
         const f32 plateGap = 4.0f * uiScale;
-        const f32 platesTotalW = hpW - 44.0f * uiScale - platePad;
-        const f32 plateW = (platesTotalW - plateGap * 2.0f) / 3.0f;
-        const f32 plateH = armH - 6.0f * uiScale;
-        const f32 plateY = armY + 3.0f * uiScale;
-        for (u32 p = 0; p < 3u; ++p) {
-            const f32 px = hpX + platePad + static_cast<f32>(p) * (plateW + plateGap);
-            const f32 segFill = std::clamp(armorRatio * 3.0f - static_cast<f32>(p), 0.0f, 1.0f);
-            pushSolidRect(px, plateY, plateW, plateH, {0.10f, 0.16f, 0.22f, 0.88f});
+        const f32 platesTotalW = dockW - 56.0f * uiScale;
+        const f32 plateW = (platesTotalW - plateGap * static_cast<f32>(plateCount - 1u)) / static_cast<f32>(plateCount);
+        const glm::vec4 plateCol = stats.temperedPerkEnabled
+            ? glm::vec4(1.00f, 0.58f, 0.14f, 0.98f)
+            : glm::vec4(0.18f, 0.72f, 1.00f, 0.98f);
+
+        for (u32 p = 0; p < plateCount; ++p) {
+            const f32 px = plateX0 + static_cast<f32>(p) * (plateW + plateGap);
+            const f32 segFill = std::clamp(armorRatio * static_cast<f32>(plateCount) - static_cast<f32>(p), 0.0f, 1.0f);
+            pushSolidRect(px, plateY, plateW, plateH, {0.10f, 0.14f, 0.20f, 0.90f});
             if (segFill > 0.01f) {
-                pushSolidRect(px, plateY, plateW * segFill, plateH, {0.20f, 0.82f, 1.00f, 0.96f});
+                pushSolidRect(px, plateY, plateW * segFill, plateH, plateCol);
+                pushSolidRect(px, plateY, plateW * segFill, 2.0f * uiScale, {0.92f, 0.98f, 1.0f, 0.45f});
             }
         }
+
+        // Armor numeric readout on right
         char armBuf[12];
         std::snprintf(armBuf, sizeof(armBuf), "%3.0f", std::ceil(std::max(0.0f, stats.br.playerArmor)));
-        const f32 as = textScale * 0.66f;
-        pushText(hpX + hpW - measureTextWidth(armBuf, as) - 6.0f * uiScale,
-                 armY + (armH - 7.0f * as) * 0.5f, as, {0.62f, 0.92f, 1.0f, 0.96f}, armBuf);
+        const f32 numS = textScale * 0.66f;
+        pushText(hpX + dockW - measureTextWidth(armBuf, numS) - 10.0f * uiScale, plateY + 1.0f * uiScale,
+                 numS, plateCol, armBuf);
 
-        // Main Health Bar
-        pushSolidRect(hpX, hpY, hpW, hpH, {0.03f, 0.05f, 0.08f, 0.76f});
-        pushRectOutline(hpX, hpY, hpW, hpH, 1.5f * uiScale,
-                        lowHp ? glm::vec4(0.98f, 0.24f, 0.18f, 0.85f * pulse) : glm::vec4(0.38f, 0.48f, 0.56f, 0.62f));
+        // Bottom row: Crisp Warzone White Health Bar
+        const f32 hpBarY = dockY + 37.0f * uiScale;
+        const f32 hpBarH = 10.0f * uiScale;
+        const glm::vec4 hpCol = lowHp
+            ? glm::vec4(0.98f, 0.22f, 0.18f, 0.96f * pulse)
+            : glm::vec4(0.96f, 0.98f, 1.00f, 0.98f);
+        pushSolidRect(plateX0, hpBarY, platesTotalW, hpBarH, {0.12f, 0.14f, 0.18f, 0.88f});
+        pushSolidRect(plateX0, hpBarY, platesTotalW * hpRatio, hpBarH, hpCol);
 
-        char hpBuf[16];
-        std::snprintf(hpBuf, sizeof(hpBuf), "+ %3.0f", std::ceil(std::max(0.0f, stats.playerHealth)));
-        pushText(hpX + 10.0f * uiScale, hpY + 8.0f * uiScale, textScale * 0.95f, barCol, hpBuf);
-
-        const f32 fillX = hpX + 10.0f * uiScale;
-        const f32 fillY = hpY + hpH - 12.0f * uiScale;
-        const f32 fillMaxW = hpW - 20.0f * uiScale;
-        const f32 fillH = 6.0f * uiScale;
-        pushSolidRect(fillX, fillY, fillMaxW, fillH, {0.14f, 0.18f, 0.22f, 0.85f});
-        pushSolidRect(fillX, fillY, fillMaxW * hpRatio, fillH, barCol);
+        char hpBuf[12];
+        std::snprintf(hpBuf, sizeof(hpBuf), "%3.0f", std::ceil(std::max(0.0f, stats.playerHealth)));
+        pushText(hpX + dockW - measureTextWidth(hpBuf, numS) - 10.0f * uiScale, hpBarY + 0.5f * uiScale,
+                 numS, hpCol, hpBuf);
     }
 
     // -------------------------------------------------------------------------
-    // 6. Bottom-Right Ammo & Active Weapon Counter (amber/red pulse at <= 25%)
+    // 6. Bottom-Right Authentic Warzone Mobile Weapon & Ammo Dock
+    //    (Large Mag / Reserve + Weapon Name + Class & Fire Mode + Dual Slot Cards)
     // -------------------------------------------------------------------------
     {
         const u32 cap = std::max(stats.magCapacity, 1u);
@@ -1345,51 +1610,87 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const bool emptyAmmo = (stats.magAmmo == 0);
         const f32 pulse = lowAmmo ? (0.52f + 0.48f * std::sin(stats.timeSec * 10.0f)) : 1.0f;
 
-        const f32 abW = 216.0f * uiScale;
-        const f32 abH = 54.0f * uiScale;
+        const WarzoneWeaponId activeId = (stats.weaponSlot == 0u) ? stats.primaryWeaponId : stats.secondaryWeaponId;
+        const WarzoneWeaponDef& activeDef = WarzoneArsenal::get(activeId);
+
+        const f32 abW = 248.0f * uiScale;
+        const f32 abH = 62.0f * uiScale;
         const f32 abX = W - L.margin - abW;
         const f32 abY = stats.isAndroid
             ? (L.slideBtn.y - abH - 14.0f * uiScale)
-            : (H - L.margin - abH);
+            : (L.hudSlot0Btn.y - abH - 6.0f * uiScale);
 
-        const glm::vec4 borderCol = emptyAmmo
-            ? glm::vec4(1.0f, 0.22f, 0.16f, 0.95f * pulse)
-            : (lowAmmo ? glm::vec4(0.98f, 0.62f, 0.16f, 0.92f * pulse) : glm::vec4(0.38f, 0.48f, 0.56f, 0.62f));
+        const glm::vec4 accentCol = emptyAmmo
+            ? glm::vec4(1.0f, 0.22f, 0.16f, 0.96f * pulse)
+            : (lowAmmo ? glm::vec4(0.98f, 0.66f, 0.16f, 0.94f * pulse) : glm::vec4(0.96f, 0.80f, 0.28f, 0.92f));
 
-        pushSolidRect(abX, abY, abW, abH, {0.03f, 0.05f, 0.08f, 0.74f});
-        pushRectOutline(abX, abY, abW, abH, 1.5f * uiScale, borderCol);
+        pushSolidRect(abX, abY, abW, abH, {0.03f, 0.045f, 0.07f, 0.78f});
+        pushSolidRect(abX + abW - 3.5f * uiScale, abY, 3.5f * uiScale, abH, accentCol);
+        pushRectOutline(abX, abY, abW, abH, 1.2f * uiScale, {0.36f, 0.46f, 0.56f, 0.55f});
 
-        // Weapon slot & name header
-        char wpnBuf[40];
-        std::snprintf(wpnBuf, sizeof(wpnBuf), "[%u] %.14s", stats.weaponSlot + 1u,
-                      stats.weaponName ? stats.weaponName : "RIFLE");
-        pushText(abX + 10.0f * uiScale, abY + 7.0f * uiScale, textScale * 0.78f,
-                 {0.68f, 0.84f, 0.96f, 0.95f}, wpnBuf);
+        // Left side: Weapon Name, Class tag, Caliber & Fire Mode
+        const f32 nameS = textScale * 0.82f;
+        pushText(abX + 10.0f * uiScale, abY + 8.0f * uiScale, nameS,
+                 {0.96f, 0.99f, 1.00f, 1.0f}, stats.weaponName ? stats.weaponName : activeDef.displayName);
 
-        // Crisp ammo readout
+        char metaBuf[36];
+        std::snprintf(metaBuf, sizeof(metaBuf), "%s | %s",
+                      WarzoneArsenal::classShortTag(activeDef.weaponClass),
+                      WarzoneArsenal::fireModeLabel(activeDef.fireMode));
+        const f32 metaS = textScale * 0.62f;
+        pushText(abX + 10.0f * uiScale, abY + 26.0f * uiScale, metaS,
+                 {0.96f, 0.80f, 0.34f, 0.92f}, metaBuf);
+
+        pushText(abX + 10.0f * uiScale, abY + 42.0f * uiScale, textScale * 0.58f,
+                 {0.62f, 0.74f, 0.84f, 0.88f}, activeDef.caliberLabel);
+
+        // Right side: Huge bold Warzone Mag readout + Reserve count
         char magBuf[16];
         char resBuf[16];
         std::snprintf(magBuf, sizeof(magBuf), "%02u", stats.magAmmo);
-        std::snprintf(resBuf, sizeof(resBuf), "/ %03u", stats.reserveAmmo);
+        std::snprintf(resBuf, sizeof(resBuf), "%03u", stats.reserveAmmo);
 
         const glm::vec4 magCol = emptyAmmo
             ? glm::vec4(1.0f, 0.24f, 0.18f, 0.98f * pulse)
-            : (lowAmmo ? glm::vec4(1.0f, 0.68f, 0.18f, 0.98f * pulse) : glm::vec4(0.96f, 0.98f, 1.0f, 1.0f));
+            : (lowAmmo ? glm::vec4(1.0f, 0.68f, 0.18f, 0.98f * pulse) : glm::vec4(0.98f, 0.99f, 1.0f, 1.0f));
 
-        const f32 bigScale = textScale * 1.45f;
-        const f32 resScale = textScale * 0.92f;
+        const f32 bigScale = textScale * 1.65f;
+        const f32 resScale = textScale * 0.86f;
+        const f32 rightPad = abX + abW - 14.0f * uiScale;
         const f32 resW = measureTextWidth(resBuf, resScale);
         const f32 magW = measureTextWidth(magBuf, bigScale);
-        const f32 rightPad = abX + abW - 12.0f * uiScale;
-        pushText(rightPad - resW, abY + 28.0f * uiScale, resScale, {0.64f, 0.70f, 0.76f, 0.92f}, resBuf);
-        pushText(rightPad - resW - 10.0f * uiScale - magW, abY + 23.0f * uiScale, bigScale, magCol, magBuf);
+        pushText(rightPad - resW, abY + 34.0f * uiScale, resScale, {0.64f, 0.72f, 0.78f, 0.94f}, resBuf);
+        pushSolidRect(rightPad - resW - 7.0f * uiScale, abY + 18.0f * uiScale, 1.5f * uiScale, 28.0f * uiScale, {0.58f, 0.66f, 0.74f, 0.45f});
+        pushText(rightPad - resW - 14.0f * uiScale - magW, abY + 18.0f * uiScale, bigScale, magCol, magBuf);
 
+        // Interactive Dual Primary/Secondary Weapon Slot Cards (Desktop; Android has dedicated SWAP button)
         if (!stats.isAndroid) {
-            const char* inspCue = stats.inspecting ? "INSPECTING" : "[I] INSPECT";
-            const f32 cueScale = textScale * 0.68f;
+            const HudRect slotRects[2] = {L.hudSlot0Btn, L.hudSlot1Btn};
+            const char* slotNames[2] = {
+                stats.primaryWeaponName ? stats.primaryWeaponName : "MCW",
+                stats.secondaryWeaponName ? stats.secondaryWeaponName : "LACHMANN SUB"
+            };
+            for (u32 s = 0; s < 2u; ++s) {
+                const bool active = (stats.weaponSlot == s);
+                const HudRect& sr = slotRects[s];
+                pushSolidRect(sr.x, sr.y, sr.w, sr.h,
+                              active ? glm::vec4(0.10f, 0.22f, 0.30f, 0.88f)
+                                     : glm::vec4(0.03f, 0.045f, 0.07f, 0.70f));
+                pushSolidRect(sr.x, sr.y, sr.w, active ? 2.5f * uiScale : 1.0f * uiScale,
+                              active ? glm::vec4(0.98f, 0.80f, 0.28f, 0.98f)
+                                     : glm::vec4(0.32f, 0.40f, 0.48f, 0.55f));
+                char sBuf[28];
+                std::snprintf(sBuf, sizeof(sBuf), "[%u] %.10s", s + 1u, slotNames[s]);
+                const f32 sS = textScale * 0.60f;
+                pushText(sr.x + 6.0f * uiScale, sr.y + (sr.h - 7.0f * sS) * 0.5f, sS,
+                         active ? glm::vec4(0.98f, 0.99f, 1.0f, 1.0f) : glm::vec4(0.68f, 0.74f, 0.80f, 0.88f), sBuf);
+            }
+
+            const char* inspCue = stats.inspecting ? "INSPECTING" : "[I] INSPECT  |  [B] ARMORY";
+            const f32 cueScale = textScale * 0.62f;
             const glm::vec4 cueCol = stats.inspecting
                 ? glm::vec4(0.38f, 0.94f, 1.0f, 0.96f)
-                : glm::vec4(0.62f, 0.72f, 0.82f, 0.78f);
+                : glm::vec4(0.68f, 0.78f, 0.86f, 0.82f);
             pushText(abX + 2.0f * uiScale, abY - 13.0f * uiScale, cueScale, cueCol, inspCue);
         }
     }
@@ -1769,6 +2070,141 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushText(m.x + (m.w - measureTextWidth(footTxt, footScale)) * 0.5f,
                  m.y + m.h - footerH + (footerH - 7.0f * footScale) * 0.5f,
                  footScale, {0.60f, 0.72f, 0.82f, 0.90f}, footTxt);
+    }
+
+    // -------------------------------------------------------------------------
+    // 10. Interactive 12-Gun Warzone Mobile Armory / Loadout Modal
+    // -------------------------------------------------------------------------
+    if (stats.armoryOpen) {
+        pushSolidRect(0.0f, 0.0f, W, H, {0.015f, 0.025f, 0.042f, 0.78f});
+
+        const HudRect& m = L.armoryModal;
+        const f32 aHdrH = std::clamp(m.h * 0.088f, 34.0f * uiScale, 46.0f * uiScale);
+        pushSolidRect(m.x, m.y, m.w, m.h, {0.032f, 0.048f, 0.072f, 0.96f});
+        pushSolidRect(m.x, m.y, m.w, aHdrH, {0.06f, 0.088f, 0.128f, 0.98f});
+        pushSolidRect(m.x, m.y, m.w, 3.0f * uiScale, {0.98f, 0.76f, 0.24f, 0.98f});
+        pushRectOutline(m.x, m.y, m.w, m.h, 1.8f * uiScale, {0.96f, 0.74f, 0.24f, 0.86f});
+
+        const f32 titleS = textScale * 0.94f;
+        pushText(m.x + 16.0f * uiScale, m.y + (aHdrH - 7.0f * titleS) * 0.5f, titleS,
+                 {0.98f, 0.96f, 0.88f, 1.0f}, "WARZONE MOBILE // ARMORY (12 WEAPONS)");
+
+        const HudRect& cb = L.armoryCloseBtn;
+        pushSolidRect(cb.x, cb.y, cb.w, cb.h, {0.42f, 0.12f, 0.12f, 0.88f});
+        pushRectOutline(cb.x, cb.y, cb.w, cb.h, 1.3f * uiScale, {0.98f, 0.36f, 0.32f, 0.92f});
+        const f32 closeS = textScale * 0.76f;
+        pushText(cb.x + (cb.w - measureTextWidth("X CLOSE", closeS)) * 0.5f,
+                 cb.y + (cb.h - 7.0f * closeS) * 0.5f, closeS, {1.0f, 0.92f, 0.92f, 1.0f}, "X CLOSE");
+
+        // Primary / Secondary Target Slot Selector Tabs
+        const char* curNames[2] = {
+            stats.primaryWeaponName ? stats.primaryWeaponName : "MCW",
+            stats.secondaryWeaponName ? stats.secondaryWeaponName : "LACHMANN SUB"
+        };
+        for (u32 s = 0; s < 2u; ++s) {
+            const HudRect& st = L.armorySlotTabs[s];
+            const bool active = (stats.armoryTargetSlot == s);
+            pushSolidRect(st.x, st.y, st.w, st.h,
+                          active ? glm::vec4(0.18f, 0.34f, 0.44f, 0.96f)
+                                 : glm::vec4(0.05f, 0.08f, 0.12f, 0.90f));
+            pushRectOutline(st.x, st.y, st.w, st.h, (active ? 1.8f : 1.1f) * uiScale,
+                            active ? glm::vec4(0.98f, 0.82f, 0.32f, 0.98f)
+                                   : glm::vec4(0.30f, 0.40f, 0.50f, 0.65f));
+            char stBuf[48];
+            std::snprintf(stBuf, sizeof(stBuf), "%s: %s", s == 0u ? "EQUIP PRIMARY [1]" : "EQUIP SECONDARY [2]", curNames[s]);
+            const f32 sts = textScale * 0.72f;
+            pushText(st.x + (st.w - measureTextWidth(stBuf, sts)) * 0.5f,
+                     st.y + (st.h - 7.0f * sts) * 0.5f, sts,
+                     active ? glm::vec4(1.0f, 0.96f, 0.76f, 1.0f) : glm::vec4(0.76f, 0.84f, 0.90f, 0.90f), stBuf);
+        }
+
+        // 7 Weapon Class Filter Tabs
+        static constexpr const char* kClassTabs[HudLayout::kArmoryClassTabCount] = {
+            "ALL", "AR", "SMG", "SNIPER", "LMG", "SHOTGUN", "PISTOL"
+        };
+        for (u32 c = 0; c < HudLayout::kArmoryClassTabCount; ++c) {
+            const HudRect& ct = L.armoryClassTabs[c];
+            const bool active = (stats.armoryClassFilter == c);
+            pushSolidRect(ct.x, ct.y, ct.w, ct.h,
+                          active ? glm::vec4(0.34f, 0.24f, 0.06f, 0.96f)
+                                 : glm::vec4(0.05f, 0.075f, 0.11f, 0.88f));
+            pushRectOutline(ct.x, ct.y, ct.w, ct.h, 1.1f * uiScale,
+                            active ? glm::vec4(0.98f, 0.80f, 0.28f, 0.96f)
+                                   : glm::vec4(0.28f, 0.36f, 0.46f, 0.55f));
+            const f32 cts = textScale * 0.64f;
+            pushText(ct.x + (ct.w - measureTextWidth(kClassTabs[c], cts)) * 0.5f,
+                     ct.y + (ct.h - 7.0f * cts) * 0.5f, cts,
+                     active ? glm::vec4(1.0f, 0.94f, 0.66f, 1.0f) : glm::vec4(0.76f, 0.82f, 0.88f, 0.88f), kClassTabs[c]);
+        }
+
+        // 12 Interactive Warzone Mobile Weapon Cards (2x6 grid)
+        for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
+            const WarzoneWeaponDef& def = WarzoneArsenal::getByIndex(i);
+            const HudRect& r = L.armoryCards[i];
+            const bool matchesFilter = (stats.armoryClassFilter == 0u) ||
+                                       (static_cast<u32>(def.weaponClass) + 1u == stats.armoryClassFilter);
+            const bool isPrimary = (stats.primaryWeaponId == def.id);
+            const bool isSecondary = (stats.secondaryWeaponId == def.id);
+            const bool flashed = (stats.armoryFlashWeapon == static_cast<i32>(i)) && (stats.armoryFlashTimer > 0.0f);
+            const f32 dim = matchesFilter ? 1.0f : 0.34f;
+
+            glm::vec4 bg = (isPrimary || isSecondary)
+                ? glm::vec4(0.08f, 0.20f, 0.28f, 0.94f * dim)
+                : glm::vec4(0.055f, 0.08f, 0.115f, 0.90f * dim);
+            if (flashed) {
+                bg = {0.26f, 0.44f, 0.30f, 0.98f};
+            }
+            const glm::vec4 border = (isPrimary || isSecondary)
+                ? glm::vec4(0.32f, 0.94f, 0.72f, 0.96f * dim)
+                : glm::vec4(0.28f, 0.38f, 0.48f, 0.68f * dim);
+
+            pushSolidRect(r.x, r.y, r.w, r.h, bg);
+            pushRectOutline(r.x, r.y, r.w, r.h, ((isPrimary || isSecondary) ? 1.7f : 1.1f) * uiScale, border);
+
+            // Weapon name + Class tag + Equipped badge
+            const f32 ws = std::min(textScale * 0.76f, (r.h * 0.28f) / 6.5f);
+            pushText(r.x + 8.0f * uiScale, r.y + 6.0f * uiScale, ws,
+                     {0.96f, 0.98f, 1.0f, dim}, def.displayName);
+
+            char meta[44];
+            std::snprintf(meta, sizeof(meta), "%s  %uRPM  %uRD",
+                          WarzoneArsenal::classShortTag(def.weaponClass), def.rpm, def.magCapacity);
+            const f32 ms = ws * 0.78f;
+            pushText(r.x + 8.0f * uiScale, r.y + 6.0f * uiScale + 9.0f * ws, ms,
+                     {0.66f, 0.80f, 0.90f, 0.92f * dim}, meta);
+
+            if (isPrimary || isSecondary) {
+                const char* eqTag = isPrimary ? "SLOT 1" : "SLOT 2";
+                const f32 eqW = measureTextWidth(eqTag, ms) + 10.0f * uiScale;
+                pushSolidRect(r.x + r.w - eqW - 6.0f * uiScale, r.y + 5.0f * uiScale, eqW, 14.0f * uiScale,
+                              {0.10f, 0.42f, 0.30f, 0.95f});
+                pushText(r.x + r.w - eqW - 1.0f * uiScale, r.y + 7.5f * uiScale, ms,
+                         {0.72f, 1.0f, 0.86f, 1.0f}, eqTag);
+            }
+
+            // Compact Warzone Stat Bars on right half of each card (DMG / RPM / RNG / CTL)
+            const f32 barsX = r.x + r.w * 0.56f;
+            const f32 barW = r.w * 0.40f - 8.0f * uiScale;
+            const u32 statsVals[4] = {def.statDamage, def.statFireRate, def.statRange, def.statControl};
+            const glm::vec4 barCols[4] = {
+                {0.98f, 0.42f, 0.28f, 0.92f * dim},
+                {0.98f, 0.78f, 0.24f, 0.92f * dim},
+                {0.26f, 0.84f, 0.98f, 0.92f * dim},
+                {0.34f, 0.94f, 0.64f, 0.92f * dim}
+            };
+            const f32 bRowH = std::max(3.5f, (r.h - 24.0f * uiScale) / 4.0f);
+            for (u32 b = 0; b < 4u; ++b) {
+                const f32 by = r.y + 19.0f * uiScale + static_cast<f32>(b) * bRowH;
+                const f32 bh = std::max(2.2f, bRowH - 2.2f * uiScale);
+                pushSolidRect(barsX, by, barW, bh, {0.10f, 0.14f, 0.20f, 0.86f * dim});
+                pushSolidRect(barsX, by, barW * (static_cast<f32>(statsVals[b]) * 0.01f), bh, barCols[b]);
+            }
+        }
+
+        const f32 footS = textScale * 0.66f;
+        const char* footTxt = "CLICK ANY WEAPON TO EQUIP IMMEDIATELY  |  [B] OR ESC TO CLOSE";
+        pushText(m.x + (m.w - measureTextWidth(footTxt, footS)) * 0.5f,
+                 m.y + m.h - 17.0f * uiScale, footS, {0.70f, 0.78f, 0.86f, 0.92f}, footTxt);
     }
 }
 

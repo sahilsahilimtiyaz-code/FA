@@ -9,8 +9,8 @@ namespace g68 {
 
 static constexpr u32 kFramesInFlight = 2;
 static constexpr u32 kMaxVisibleInstances = 4096;
-static constexpr u32 kMaxHudVertices = 16384;
-static constexpr u32 kMaxHudIndices = 24576;
+static constexpr u32 kMaxHudVertices = 24576;
+static constexpr u32 kMaxHudIndices = 36864;
 
 struct GPUFrameUBO {
     f32 viewProj[16];

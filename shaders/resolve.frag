@@ -11,21 +11,32 @@ layout(push_constant) uniform ResolvePush {
     highp mat4 preTransform;
     highp vec4 params;       // x = encodeSrgb, y = shootBlur, z = damageVignette, w = damageAngleRad
     mediump vec4 postParams; // x = fxaaEnabled, y = bloomStrength, z = ssaoStrength, w = colorGradeEnabled
-    highp vec4 invSceneSize; // x = 1/sceneW, y = 1/sceneH, z = exposure, w = vignetteStrength
-    mediump vec4 extraParams; // x = inspectDofStrength (0..1), y = reserved, z = reserved, w = reserved
+    highp vec4 invSceneSize;  // x = 1/sceneW, y = 1/sceneH, z = exposure, w = vignetteStrength
+    mediump vec4 extraParams; // x = inspectDofStrength, y = sniperScopeBlend, z = chromaticAbStrength, w = timeSec
 } pc;
 
 layout(location = 0) in highp vec2 inUv;
 layout(location = 0) out mediump vec4 outColor;
 
-// ACES Narkowicz Filmic Tone Mapping (prevents blown-out sunlit walls & muzzle flashes)
-vec3 acesFilmic(vec3 x) {
+// Warzone PC AgX-inspired Filmic Tone Mapping (rich shadow contrast + creamy highlight desaturation)
+vec3 warzoneFilmicAgx(vec3 x) {
+    // Soft inset matrix prevents oversaturated neon clip on bright muzzle flashes & sunlit sky
+    const mat3 inset = mat3(
+        0.856, 0.095, 0.049,
+        0.048, 0.876, 0.076,
+        0.032, 0.078, 0.890);
+    const mat3 outset = mat3(
+        1.178, -0.123, -0.055,
+       -0.061,  1.153, -0.092,
+       -0.037, -0.097,  1.134);
+    vec3 v = max(inset * x, vec3(0.0));
     const float a = 2.51;
     const float b = 0.03;
     const float c = 2.43;
     const float d = 0.59;
     const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    v = clamp((v * (a * v + b)) / (v * (c * v + d) + e), 0.0, 1.0);
+    return clamp(outset * v, 0.0, 1.0);
 }
 
 float luma(vec3 c) {
@@ -74,18 +85,19 @@ vec3 sampleFxaa(highp vec2 uv, highp vec2 invSize) {
     return (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
 }
 
-// Gritty Warzone Tactical Color Grade (tight shadow contrast, desaturated dust mids, warm sunlight)
+// Gritty Warzone PC (IW9) Tactical Color Grade (cool steel shadows, crisp contrast, warm desert/urban highlights)
 vec3 warzoneColorGrade(vec3 c) {
     float lum = luma(c);
-    vec3 shadowTint = vec3(0.95, 0.98, 1.04);
-    vec3 midTint = vec3(1.01, 1.00, 0.98);
-    vec3 hiTint = vec3(1.03, 1.01, 0.96);
-    vec3 grade = mix(shadowTint, midTint, smoothstep(0.04, 0.45, lum));
-    grade = mix(grade, hiTint, smoothstep(0.45, 0.92, lum));
+    vec3 shadowTint = vec3(0.93, 0.97, 1.05);
+    vec3 midTint    = vec3(1.01, 1.00, 0.98);
+    vec3 hiTint     = vec3(1.05, 1.01, 0.95);
+    vec3 grade = mix(shadowTint, midTint, smoothstep(0.04, 0.42, lum));
+    grade = mix(grade, hiTint, smoothstep(0.42, 0.90, lum));
     c *= grade;
-    c = clamp((c - 0.5) * 1.08 + 0.5, 0.0, 1.0);
+    // Crisp S-curve micro-contrast without crushing shadow readability
+    c = clamp((c - 0.5) * 1.10 + 0.5, 0.0, 1.0);
     float gLum = luma(c);
-    return clamp(mix(vec3(gLum), c, 1.03), 0.0, 1.0);
+    return clamp(mix(vec3(gLum), c, 1.05), 0.0, 1.0);
 }
 
 void main() {
@@ -101,6 +113,8 @@ void main() {
 
     vec4 centerTap = texture(sceneTex, inUv);
     float inspectDof = clamp(pc.extraParams.x, 0.0, 1.0);
+    float scopeBlend = clamp(pc.extraParams.y, 0.0, 1.0);
+    float chromaAmt  = clamp(pc.extraParams.z, 0.0, 1.0);
     bool isViewmodelPx = (centerTap.a > 0.5);
 
     vec3 hdr;
@@ -126,14 +140,22 @@ void main() {
         hdr = mix(centerTap.rgb, blurredBg, inspectDof);
     } else if (blurAmt > 0.005) {
         // Subtle 3-tap radial recoil blur when firing
-        highp vec2 stepUv = delta * (blurAmt * 0.011);
-        hdr  = centerTap.rgb * 0.54;
-        hdr += texture(sceneTex, inUv - stepUv).rgb * 0.28;
-        hdr += texture(sceneTex, inUv - stepUv * 2.0).rgb * 0.18;
+        highp vec2 stepUv = delta * (blurAmt * 0.010);
+        hdr  = centerTap.rgb * 0.56;
+        hdr += texture(sceneTex, inUv - stepUv).rgb * 0.27;
+        hdr += texture(sceneTex, inUv - stepUv * 2.0).rgb * 0.17;
     } else if (fxaaOn) {
         hdr = sampleFxaa(inUv, pc.invSceneSize.xy);
     } else {
         hdr = centerTap.rgb;
+    }
+
+    // Subtle Warzone combat/sniper lens edge chromatic aberration (only active during recoil, damage, or scoped)
+    float activeChroma = max(chromaAmt * 0.0042, scopeBlend * 0.0028);
+    if (activeChroma > 0.0002 && dist > 0.18) {
+        highp vec2 caOff = delta * (activeChroma * smoothstep(0.18, 0.65, dist));
+        hdr.r = mix(hdr.r, texture(sceneTex, inUv + caOff).r, 0.65);
+        hdr.b = mix(hdr.b, texture(sceneTex, inUv - caOff).b, 0.65);
     }
 
     // Apply Half-Res SSAO (Ultra tier only)
@@ -148,17 +170,30 @@ void main() {
         hdr += bloom * bloomSt;
     }
 
-    // Gritty Warzone Exposure (0.90 default) + ACES Filmic Tone Mapping
-    float exposure = (pc.invSceneSize.z > 0.05) ? float(pc.invSceneSize.z) : 0.90;
-    vec3 col = acesFilmic(hdr * exposure);
+    // Gritty Warzone PC Exposure + AgX-inspired Filmic Tone Mapping
+    float exposure = (pc.invSceneSize.z > 0.05) ? float(pc.invSceneSize.z) : 0.92;
+    vec3 col = warzoneFilmicAgx(hdr * exposure);
 
     if (gradeOn) {
         col = warzoneColorGrade(col);
     }
 
     // Tactical subtle edge vignette
-    float vig = 1.0 - smoothstep(0.50, 0.98, dist) * float(pc.invSceneSize.w);
+    float vig = 1.0 - smoothstep(0.48, 0.98, dist) * float(pc.invSceneSize.w);
     col *= vig;
+
+    // Authentic Warzone Sniper Optical Lens Vignette & Eyepiece Mask (KATT-AMR 6x / Kar98k 4x)
+    if (scopeBlend > 0.01) {
+        highp float aspect = pc.invSceneSize.y / max(pc.invSceneSize.x, 1e-6);
+        highp vec2 aspectDelta = vec2(delta.x * aspect, delta.y);
+        float scopeR = length(aspectDelta);
+        // Subtle green-cyan AR lens coating rim + razor-sharp black optical tube mask outside lens radius 0.39
+        float lensEdgeShadow = 1.0 - smoothstep(0.31, 0.395, scopeR) * 0.42;
+        float tubeMask = 1.0 - smoothstep(0.382, 0.402, scopeR);
+        vec3 scopedCol = col * lensEdgeShadow * vec3(0.96, 1.01, 0.99);
+        scopedCol *= mix(0.03, 1.0, tubeMask);
+        col = mix(col, scopedCol, scopeBlend);
+    }
 
     // Directional combat hit vignette (crimson pulse on flesh hit)
     float dmg = clamp(float(pc.params.z), 0.0, 1.0);
@@ -174,6 +209,10 @@ void main() {
     if (pc.params.x > 0.5) {
         col = pow(col, vec3(1.0 / 2.2));
     }
+
+    // Interleaved triangular micro-dither (±0.5/255) kills 8-bit sky/fog gradient banding cleanly
+    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    col = clamp(col + vec3(dither / 255.0), 0.0, 1.0);
 
     outColor = vec4(col, 1.0);
 }

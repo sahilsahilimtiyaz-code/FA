@@ -41,69 +41,53 @@ void SpringVec3::step(f32 dt, f32 stiffness, f32 damping) noexcept {
 }
 
 WeaponViewmodel::WeaponViewmodel() noexcept {
-    // Slot 0: Primary Tactical Rifle (M4A1 — 750 RPM, 30/120, crisp mid-range punch)
-    {
-        auto& s = m_slots[0];
-        s.spec.displayName = "M4A1";
-        s.spec.magCapacity = 30;
-        s.spec.startingReserve = 120;
-        s.spec.fireIntervalSec = 0.080f;
-        s.spec.reloadTacticalSec = 1.95f;
-        s.spec.reloadEmptySec = 2.45f;
-        s.spec.recoilPosScale = 1.00f;
-        s.spec.recoilRotScale = 1.00f;
-        s.spec.cameraKickScale = 1.00f;
-        s.spec.springStiffness = 240.0f;
-        s.spec.springDamping = 28.0f;
-        s.spec.bloomPerShot = 0.19f;
-        s.spec.headDamage = 85.0f;
-        s.spec.bodyDamage = 32.0f;
-        s.spec.limbDamage = 22.0f;
-        s.spec.falloffStartDist = 35.0f;
-        s.spec.falloffEndDist = 85.0f;
-        s.spec.adsFovDeg = 46.0f;
-        s.spec.hipPose = {0.19f, -0.175f, -0.33f};
-        s.spec.adsPose = {0.0f, -0.165f, -0.10f};
-        s.spec.inspectDurationSec = kRifleInspectDurationSec;
-        std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%s", s.spec.displayName);
-        s.magAmmo = s.spec.magCapacity;
-        s.reserveAmmo = s.spec.startingReserve;
-    }
-
-    // Slot 1: Secondary Compact Tactical SMG (MP5-9MM — 923 RPM, 25/125, agile CQB handling)
-    {
-        auto& s = m_slots[1];
-        s.spec.displayName = "MP5-9MM";
-        s.spec.magCapacity = 25;
-        s.spec.startingReserve = 125;
-        s.spec.fireIntervalSec = 0.065f;
-        s.spec.reloadTacticalSec = 1.55f;
-        s.spec.reloadEmptySec = 2.00f;
-        s.spec.recoilPosScale = 0.72f;
-        s.spec.recoilRotScale = 0.78f;
-        s.spec.cameraKickScale = 0.74f;
-        s.spec.springStiffness = 290.0f;
-        s.spec.springDamping = 31.0f;
-        s.spec.bloomPerShot = 0.14f;
-        s.spec.headDamage = 68.0f;
-        s.spec.bodyDamage = 25.0f;
-        s.spec.limbDamage = 18.0f;
-        s.spec.falloffStartDist = 25.0f;
-        s.spec.falloffEndDist = 65.0f;
-        s.spec.adsFovDeg = 56.0f;
-        s.spec.hipPose = {0.17f, -0.165f, -0.30f};
-        s.spec.adsPose = {0.0f, -0.155f, -0.09f};
-        s.spec.inspectDurationSec = kSmgInspectDurationSec;
-        std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%s", s.spec.displayName);
-        s.magAmmo = s.spec.magCapacity;
-        s.reserveAmmo = s.spec.startingReserve;
-    }
-
     for (u32 i = 0; i < kSlotCount; ++i) {
-        const auto& sp = m_slots[i].spec;
-        m_animators[i].setRig(SkeletalRig::buildUnifiedFpsWeaponRig(
-            i != 0u, sp.magAnchor, sp.leftHandAnchor, sp.rightHandAnchor, sp.chargingHandleAnchor));
+        applyArsenalDef(i, WarzoneArsenal::getByIndex(i));
     }
+    m_loadoutArsenal[0] = WarzoneArsenal::defaultPrimaryIndex();
+    m_loadoutArsenal[1] = WarzoneArsenal::defaultSecondaryIndex();
+    m_activeLoadoutIdx = 0;
+    m_pendingLoadoutIdx = 0;
+    m_activeSlot = m_loadoutArsenal[0];
+    m_pendingSlot = m_activeSlot;
+}
+
+void WeaponViewmodel::applyArsenalDef(u32 arsenalIdx, const WarzoneWeaponDef& def) noexcept {
+    if (arsenalIdx >= kSlotCount) {
+        return;
+    }
+    auto& s = m_slots[arsenalIdx];
+    s.spec.displayName = def.displayName;
+    s.spec.magCapacity = def.magCapacity;
+    s.spec.startingReserve = def.startingReserve;
+    s.spec.fireIntervalSec = 60.0f / static_cast<f32>(std::max(def.rpm, 1u));
+    s.spec.reloadTacticalSec = def.reloadTacticalSec;
+    s.spec.reloadEmptySec = def.reloadEmptySec;
+    s.spec.recoilPosScale = def.recoilPosScale;
+    s.spec.recoilRotScale = def.recoilRotScale;
+    s.spec.cameraKickScale = def.cameraKickScale;
+    const bool compact = (def.weaponClass == WeaponClass::Smg || def.weaponClass == WeaponClass::Pistol);
+    s.spec.springStiffness = compact ? 290.0f : ((def.weaponClass == WeaponClass::Sniper || def.weaponClass == WeaponClass::Lmg) ? 205.0f : 240.0f);
+    s.spec.springDamping = compact ? 31.0f : ((def.weaponClass == WeaponClass::Sniper || def.weaponClass == WeaponClass::Lmg) ? 25.0f : 28.0f);
+    s.spec.bloomPerShot = def.bloomPerShot;
+    s.spec.headDamage = def.headDamage;
+    s.spec.bodyDamage = def.bodyDamage;
+    s.spec.limbDamage = def.limbDamage;
+    s.spec.falloffStartDist = def.falloffStartDist;
+    s.spec.falloffEndDist = def.falloffEndDist;
+    s.spec.adsFovDeg = def.adsFovDeg;
+    s.spec.hipPose = compact ? glm::vec3{0.17f, -0.165f, -0.30f} : glm::vec3{0.19f, -0.175f, -0.33f};
+    s.spec.adsPose = compact ? glm::vec3{0.0f, -0.155f, -0.09f} : glm::vec3{0.0f, -0.165f, -0.10f};
+    s.spec.inspectDurationSec = def.usesSmgInspectRig ? kSmgInspectDurationSec : kRifleInspectDurationSec;
+    s.usesSmgInspectRig = def.usesSmgInspectRig;
+    s.hasSniperScopeOverlay = def.hasSniperScopeOverlay;
+    s.fireMode = def.fireMode;
+    s.smokeEveryNShots = std::max(def.smokeEveryNShots, 1u);
+    std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%.20s", def.displayName);
+    s.magAmmo = s.spec.magCapacity;
+    s.reserveAmmo = m_unlimitedReserve ? 999u : s.spec.startingReserve;
+    m_animators[arsenalIdx].setRig(SkeletalRig::buildUnifiedFpsWeaponRig(
+        s.usesSmgInspectRig, s.spec.magAnchor, s.spec.leftHandAnchor, s.spec.rightHandAnchor, s.spec.chargingHandleAnchor));
 }
 
 void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelData) noexcept {
@@ -132,7 +116,52 @@ void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelDat
         m_animators[slotIdx].setRig(modelData.rig);
     } else {
         m_animators[slotIdx].setRig(SkeletalRig::buildUnifiedFpsWeaponRig(
-            slotIdx != 0u, s.spec.magAnchor, s.spec.leftHandAnchor, s.spec.rightHandAnchor, s.spec.chargingHandleAnchor));
+            s.usesSmgInspectRig, s.spec.magAnchor, s.spec.leftHandAnchor, s.spec.rightHandAnchor, s.spec.chargingHandleAnchor));
+    }
+}
+
+void WeaponViewmodel::configureArsenalSlot(u32 arsenalIdx, const WarzoneWeaponDef& def, const WeaponModelData& modelData) noexcept {
+    if (arsenalIdx >= kSlotCount) {
+        return;
+    }
+    applyArsenalDef(arsenalIdx, def);
+    configureSlot(arsenalIdx, modelData);
+    // Preserve authoritative Warzone ballistic ADS FOV (e.g. 22 deg for KATT-AMR 6x scope)
+    m_slots[arsenalIdx].spec.adsFovDeg = def.adsFovDeg;
+    std::snprintf(m_slots[arsenalIdx].nameBuf, sizeof(m_slots[arsenalIdx].nameBuf), "%.20s", def.displayName);
+}
+
+void WeaponViewmodel::equipLoadoutWeapon(u32 loadoutSlot, WarzoneWeaponId id) noexcept {
+    const u32 slot = (loadoutSlot < kLoadoutSlots) ? loadoutSlot : 0u;
+    const u32 arsenalIdx = static_cast<u32>(id) < kSlotCount ? static_cast<u32>(id) : 0u;
+    const u32 otherSlot = 1u - slot;
+    // Prevent identical duplicate in both loadout slots by swapping if already in the other slot
+    if (m_loadoutArsenal[otherSlot] == arsenalIdx) {
+        m_loadoutArsenal[otherSlot] = m_loadoutArsenal[slot];
+    }
+    m_loadoutArsenal[slot] = arsenalIdx;
+
+    // Ensure freshly equipped weapon has a full magazine ready for immediate combat
+    auto& runtime = m_slots[arsenalIdx];
+    runtime.magAmmo = runtime.spec.magCapacity;
+    runtime.reserveAmmo = m_unlimitedReserve ? 999u : std::max(runtime.reserveAmmo, runtime.spec.startingReserve);
+
+    if (slot == m_activeLoadoutIdx) {
+        m_pendingLoadoutIdx = slot;
+        m_pendingSlot = arsenalIdx;
+        m_activeSlot = arsenalIdx;
+        m_state = WeaponState::SwappingIn;
+        m_swapTimer = 0.0f;
+        m_reloadTimer = 0.0f;
+        m_inspectTimer = 0.0f;
+        m_barrelHeat = 0.0f;
+        m_postShotSmokeTimer = 0.0f;
+        m_lingerSmokeAccum = 0.0f;
+        m_shotCounter = 0;
+        m_weaponSwapTriggered = true;
+        m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.08f);
+        m_posSpring.impulse({0.0f, 0.22f, -0.05f});
+        m_rotSpring.impulse({-0.22f, 0.0f, 0.12f});
     }
 }
 
@@ -159,29 +188,39 @@ void WeaponViewmodel::refillAllAmmo() noexcept {
     m_barrelHeat = 0.0f;
     m_postShotSmokeTimer = 0.0f;
     m_lingerSmokeAccum = 0.0f;
+    m_shotCounter = 0;
     m_emptyLockOpen = false;
     for (auto& anim : m_animators) {
         anim.interruptInspect(AnimClipState::Idle, 0.05f);
     }
 }
 
-void WeaponViewmodel::requestSwap(u32 targetSlot) noexcept {
-    if (targetSlot >= kSlotCount) {
+void WeaponViewmodel::requestSwap(u32 targetLoadoutSlot) noexcept {
+    if (targetLoadoutSlot >= kLoadoutSlots) {
         return;
     }
-    if (targetSlot == m_activeSlot && !isSwapping()) {
+    const u32 targetArsenal = m_loadoutArsenal[targetLoadoutSlot];
+    if (targetLoadoutSlot == m_activeLoadoutIdx && m_activeSlot == targetArsenal && !isSwapping()) {
         return;
     }
-    if (isSwapping() && targetSlot == m_pendingSlot) {
+    if (isSwapping() && targetLoadoutSlot == m_pendingLoadoutIdx) {
         return;
     }
-    m_pendingSlot = targetSlot;
+    m_pendingLoadoutIdx = targetLoadoutSlot;
+    m_pendingSlot = targetArsenal;
     m_state = WeaponState::SwappingOut;
     m_swapTimer = 0.0f;
     m_reloadTimer = 0.0f;
     m_inspectTimer = 0.0f;
     m_weaponSwapTriggered = true;
     m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.10f);
+}
+
+f32 WeaponViewmodel::sniperScopeBlend() const noexcept {
+    if (!m_slots[m_activeSlot].hasSniperScopeOverlay || isReloading() || isSwapping() || isInspecting()) {
+        return 0.0f;
+    }
+    return smoothStep01((m_adsBlend - 0.62f) / 0.34f);
 }
 
 void WeaponViewmodel::beginReload(bool emptyReload) noexcept {
@@ -213,12 +252,12 @@ void WeaponViewmodel::beginInspect() noexcept {
     m_cueInspectSlapPlayed = false;
     m_cueInspectSettlePlayed = false;
     m_animators[m_activeSlot].transitionTo(AnimClipState::Inspect, 0.12f, true);
-    if (m_activeSlot == 0u) {
-        // M4A1: weighty tactical rifle lift
+    if (!m_slots[m_activeSlot].usesSmgInspectRig) {
+        // Weighty tactical rifle / sniper / LMG lift
         m_posSpring.impulse({-0.07f, 0.14f, 0.09f});
         m_rotSpring.impulse({0.16f, -0.22f, -0.32f});
     } else {
-        // MP5-9MM: snappy agile CQB raise
+        // Snappy agile CQB SMG / pistol raise
         m_posSpring.impulse({-0.09f, 0.17f, 0.12f});
         m_rotSpring.impulse({0.22f, -0.28f, -0.40f});
     }
@@ -227,6 +266,7 @@ void WeaponViewmodel::beginInspect() noexcept {
 void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps) noexcept {
     dt = std::clamp(dt, 0.0001f, 0.05f);
     m_firedThisFrame = false;
+    m_spawnShotSmokeThisFrame = false;
     m_dryFireTriggered = false;
     m_reloadMagOutTriggered = false;
     m_reloadMagInTriggered = false;
@@ -242,7 +282,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_recoilBloom = std::max(0.0f, m_recoilBloom - dt * 2.6f);
     m_boltCycle = std::max(0.0f, m_boltCycle - dt * 16.0f);
     m_triggerPull = std::max(0.0f, m_triggerPull - dt * 12.0f);
-    m_barrelHeat = std::max(0.0f, m_barrelHeat - dt * 0.16f);
+    m_barrelHeat = std::max(0.0f, m_barrelHeat - dt * 0.24f);
     m_postShotSmokeTimer = std::max(0.0f, m_postShotSmokeTimer - dt);
 
     if (fps.landedThisFrame()) {
@@ -250,24 +290,26 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         m_rotSpring.impulse({-0.55f, 0.0f, 0.25f});
     }
 
-    // Handle weapon swap request (SWAP button or 1/2 keys)
-    if (input.selectWeaponSlot >= 0 && input.selectWeaponSlot < static_cast<i32>(kSlotCount)) {
+    // Handle Primary/Secondary loadout weapon swap (SWAP button or 1/2 keys)
+    if (input.selectWeaponSlot >= 0 && input.selectWeaponSlot < static_cast<i32>(kLoadoutSlots)) {
         requestSwap(static_cast<u32>(input.selectWeaponSlot));
     } else if (input.swapWeaponPressed) {
-        requestSwap((m_activeSlot + 1u) % kSlotCount);
+        requestSwap((m_activeLoadoutIdx + 1u) % kLoadoutSlots);
     }
 
     // Smooth drop / raise weapon swap transition
     if (m_state == WeaponState::SwappingOut) {
         m_swapTimer += dt;
         if (m_swapTimer >= kSwapHalfDurationSec) {
+            m_activeLoadoutIdx = m_pendingLoadoutIdx;
             m_activeSlot = m_pendingSlot;
             m_state = WeaponState::SwappingIn;
             m_swapTimer = 0.0f;
             m_fireCooldown = 0.08f;
-            m_barrelHeat *= 0.35f;
+            m_barrelHeat *= 0.25f;
             m_postShotSmokeTimer = 0.0f;
             m_lingerSmokeAccum = 0.0f;
+            m_shotCounter = 0;
             m_posSpring.impulse({0.0f, 0.24f, -0.05f});
             m_rotSpring.impulse({-0.25f, 0.0f, 0.14f});
         }
@@ -347,8 +389,8 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         m_inspectTimer += dt;
         const f32 ip = inspectProgress();
 
-        if (m_activeSlot == 0u) {
-            // ==================== M4A1 WARZONE TACTICAL INSPECTION CUES ====================
+        if (!cur.usesSmgInspectRig) {
+            // ==================== RIFLE / SNIPER / LMG WARZONE INSPECTION CUES ====================
             // 1. STANAG Mag release & draw out for brass inspection
             if (!m_cueInspectMagOutPlayed && ip >= 0.18f) {
                 m_cueInspectMagOutPlayed = true;
@@ -452,28 +494,34 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_bobX = glm::mix(m_bobX, targetBobX, 1.0f - std::exp(-16.0f * dt));
     m_bobY = glm::mix(m_bobY, targetBobY, 1.0f - std::exp(-16.0f * dt));
 
-    // Full-auto firing + weapon-specific spring recoil, bloom & barrel heat
+    // Firing (respects FullAuto vs SemiAuto / BoltAction / PumpAction) + Warzone smoke throttling
     m_fireCooldown = std::max(0.0f, m_fireCooldown - dt);
     if (!isReloading() && !isSwapping()) {
-        if ((input.fireHeld || input.fireJustPressed) && m_fireCooldown <= 0.0f) {
+        const bool triggerPulled = (cur.fireMode == WeaponFireMode::FullAuto)
+            ? (input.fireHeld || input.fireJustPressed)
+            : input.fireJustPressed;
+        if (triggerPulled && m_fireCooldown <= 0.0f) {
             if (cur.magAmmo > 0) {
                 --cur.magAmmo;
+                ++m_shotCounter;
                 m_state = WeaponState::Firing;
                 m_inspectTimer = 0.0f;
                 m_fireCooldown = spec.fireIntervalSec;
                 m_muzzleFlash = 1.0f;
-                m_shootBlur = 0.85f * spec.recoilPosScale;
+                m_shootBlur = 0.72f * spec.recoilPosScale;
                 m_recoilBloom = std::min(1.0f, m_recoilBloom + spec.bloomPerShot);
                 m_boltCycle = 1.0f;
                 m_triggerPull = 1.0f;
                 m_firedThisFrame = true;
 
-                // Heat & post-shot pipe/barrel smoke memory (heavier on final 5 rounds & empty lockback)
-                m_barrelHeat = std::min(1.0f, m_barrelHeat + 0.14f);
-                const bool lastFive = (cur.magAmmo <= 5u);
-                m_postShotSmokeTimer = std::max(m_postShotSmokeTimer, lastFive ? 3.50f : 1.75f);
+                // Warzone-authentic smoke throttling: never choke the sightline every frame
+                m_spawnShotSmokeThisFrame = (m_shotCounter == 1u) || ((m_shotCounter % cur.smokeEveryNShots) == 0u);
 
-                const f32 adsMult = glm::mix(1.0f, 0.50f, m_adsBlend);
+                // Barrel heat builds gradually during sustained automatic fire; thin heat wisps only after 5+ consecutive rounds
+                m_barrelHeat = std::min(1.0f, m_barrelHeat + 0.11f);
+                m_postShotSmokeTimer = std::max(m_postShotSmokeTimer, (m_barrelHeat > 0.55f) ? 1.45f : 0.45f);
+
+                const f32 adsMult = glm::mix(1.0f, 0.48f, m_adsBlend);
                 const f32 rSide = nextSignedRand(m_rngState);
                 const f32 rYaw = nextSignedRand(m_rngState);
                 const f32 rRoll = nextSignedRand(m_rngState);
@@ -497,6 +545,9 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
             }
         } else if (!input.fireHeld && !isInspecting()) {
             m_state = WeaponState::Ready;
+            if (m_fireCooldown <= 0.0f && m_barrelHeat < 0.15f) {
+                m_shotCounter = 0;
+            }
         }
     }
 
@@ -519,19 +570,19 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
 bool WeaponViewmodel::sampleLingeringSmoke(f32 dt, u32& outCount, f32& outHeat) noexcept {
     outCount = 0;
     outHeat = 0.0f;
-    if (m_postShotSmokeTimer <= 0.0f || m_barrelHeat <= 0.05f || isSwapping()) {
+    // Authentic Warzone behavior: ONLY emit a subtle thin heat wisp after sustained bursts (5+ shots)
+    // and suppress lingering haze while ADSing so reticle visibility stays 100% crisp.
+    if (m_postShotSmokeTimer <= 0.0f || m_barrelHeat <= 0.56f || isSwapping() || m_adsBlend > 0.45f) {
         m_lingerSmokeAccum = 0.0f;
         return false;
     }
 
-    const auto& cur = m_slots[m_activeSlot];
-    const f32 lastRoundMult = (cur.magAmmo == 0u) ? 2.25f : ((cur.magAmmo <= 5u) ? 1.55f : 1.0f);
-    const f32 rateHz = (8.0f + 16.0f * m_barrelHeat) * lastRoundMult;
+    const f32 rateHz = 3.2f + 2.8f * std::clamp((m_barrelHeat - 0.56f) / 0.44f, 0.0f, 1.0f);
     m_lingerSmokeAccum += std::clamp(dt, 0.0f, 0.05f) * rateHz;
     if (m_lingerSmokeAccum >= 1.0f) {
-        outCount = std::min(3u, static_cast<u32>(m_lingerSmokeAccum));
-        m_lingerSmokeAccum -= static_cast<f32>(outCount);
-        outHeat = std::clamp(m_barrelHeat * lastRoundMult, 0.25f, 1.35f);
+        outCount = 1u;
+        m_lingerSmokeAccum -= 1.0f;
+        outHeat = std::clamp((m_barrelHeat - 0.50f) * 1.15f, 0.15f, 0.55f);
         return true;
     }
     return false;
@@ -619,8 +670,9 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
             {1.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}}, // Stage 5b: CQB ready settle
         };
 
-        const Kf* frames = (m_activeSlot == 0u) ? kRifleFrames : kSmgFrames;
-        const size_t kNum = (m_activeSlot == 0u)
+        const bool useSmgFrames = m_slots[m_activeSlot].usesSmgInspectRig;
+        const Kf* frames = !useSmgFrames ? kRifleFrames : kSmgFrames;
+        const size_t kNum = !useSmgFrames
             ? (sizeof(kRifleFrames) / sizeof(kRifleFrames[0]))
             : (sizeof(kSmgFrames) / sizeof(kSmgFrames[0]));
 
@@ -676,7 +728,7 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
 
 glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcept {
     const WeaponSpec& spec = m_slots[m_activeSlot].spec;
-    const bool isSmg = (m_activeSlot != 0u);
+    const bool isSmg = m_slots[m_activeSlot].usesSmgInspectRig;
 
     auto pivotTransform = [](glm::vec3 pivot, glm::vec3 trans, glm::vec3 rotDeg) noexcept -> glm::mat4 {
         glm::mat4 mat(1.0f);

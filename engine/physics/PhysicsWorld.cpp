@@ -812,15 +812,15 @@ void PhysicsWorld::spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 
 }
 
 void PhysicsWorld::spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize, f32 initialHeat) noexcept {
-    const f32 h = std::clamp(initialHeat, 0.15f, 2.2f);
-    const f32 maxLife = (0.78f + nextRandFloat(m_rngState) * 0.52f) * (0.85f + 0.30f * h);
-    // Realistic lateral compensator dispersion: horizontal spread only, near-zero vertical launch
+    // Warzone clarity-first gas dispersion: snappy short-lived lateral compensator puffs (0.22-0.44s)
+    const f32 h = std::clamp(initialHeat, 0.08f, 1.35f);
+    const f32 maxLife = (0.22f + nextRandFloat(m_rngState) * 0.16f) * (0.88f + 0.18f * h);
     const glm::vec3 jitter(
-        (nextRandFloat(m_rngState) - 0.5f) * 0.24f,
-        (nextRandFloat(m_rngState) - 0.5f) * 0.05f,
-        (nextRandFloat(m_rngState) - 0.5f) * 0.24f);
+        (nextRandFloat(m_rngState) - 0.5f) * 0.22f,
+        (nextRandFloat(m_rngState) - 0.5f) * 0.03f,
+        (nextRandFloat(m_rngState) - 0.5f) * 0.22f);
     const f32 seed = nextRandFloat(m_rngState) * 6.2831853f;
-    const f32 growth = (0.16f + nextRandFloat(m_rngState) * 0.09f) * (0.85f + 0.25f * h);
+    const f32 growth = (0.09f + nextRandFloat(m_rngState) * 0.06f) * (0.82f + 0.22f * h);
     SmokePuff p{pos, initialVel + jitter, initialSize, growth, maxLife, maxLife, h, seed};
     if (m_smoke.size() >= kMaxSmoke) {
         for (size_t i = 1; i < m_smoke.size(); ++i) {
@@ -1014,39 +1014,39 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
     }
     m_decals.truncate(dWrite);
 
-    // Drifting buoyant gunsmoke wisps with lazy heat curl (mode = 0)
+    // Warzone clarity-first lateral muzzle gas jets & subtle heat wisps (mode = 0)
     size_t smWrite = 0;
     for (size_t i = 0; i < m_smoke.size(); ++i) {
         SmokePuff& sm = m_smoke[i];
         sm.life -= dt;
         if (sm.life > 0.0f) {
             const f32 ageFrac = 1.0f - std::clamp(sm.life / std::max(sm.maxLife, 1e-4f), 0.0f, 1.0f);
-            // Lateral turbulent vortex dispersion (spreads sideways left/right instead of rocketing skyward)
-            const f32 curlPhase = sm.phaseSeed + ageFrac * 6.8f;
-            const f32 lateralSwirl = 0.44f + 0.18f * std::clamp(sm.heat, 0.0f, 1.4f);
+            const f32 curlPhase = sm.phaseSeed + ageFrac * 5.2f;
+            const f32 lateralSwirl = 0.32f + 0.14f * std::clamp(sm.heat, 0.0f, 1.2f);
             const glm::vec3 curlForce(
                 std::sin(curlPhase) * lateralSwirl,
-                std::sin(curlPhase * 1.35f + 0.6f) * 0.035f + 0.020f * (1.0f - ageFrac),
-                std::cos(curlPhase * 0.85f + 1.1f) * lateralSwirl);
+                std::sin(curlPhase * 1.2f + 0.5f) * 0.025f + 0.015f * (1.0f - ageFrac),
+                std::cos(curlPhase * 0.9f + 1.1f) * lateralSwirl);
             sm.vel += curlForce * dt;
-            // Gentle horizontal drag lets left/right muzzle-brake plumes billow sideways; strong Y damping stops skyward climb
-            const f32 horizDamp = std::exp(-1.75f * dt);
+            // Fast horizontal air drag + strong vertical clamp keeps gas drifting cleanly sideways out of ADS sightline
+            const f32 horizDamp = std::exp(-3.40f * dt);
             sm.vel.x *= horizDamp;
-            sm.vel.y *= std::exp(-3.80f * dt);
+            sm.vel.y *= std::exp(-5.20f * dt);
             sm.vel.z *= horizDamp;
             sm.pos += sm.vel * dt;
             sm.size += sm.growth * dt;
 
-            // Smooth fade-in from barrel opening + lingering slow fade-out
-            const f32 fadeIn = std::clamp(ageFrac / 0.12f, 0.35f, 1.0f);
-            const f32 fadeOut = (1.0f - ageFrac) * (1.0f - ageFrac * 0.72f);
-            const f32 baseAlpha = (0.28f + 0.16f * std::clamp(sm.heat, 0.0f, 1.5f));
-            const f32 alpha = std::clamp(fadeIn * fadeOut * baseAlpha, 0.0f, 0.58f);
+            // Crisp muzzle expansion + fast quadratic fade-out so smoke never blinds the player
+            const f32 fadeIn = std::clamp(ageFrac / 0.10f, 0.30f, 1.0f);
+            const f32 rem = 1.0f - ageFrac;
+            const f32 fadeOut = rem * rem;
+            const f32 baseAlpha = 0.11f + 0.14f * std::clamp(sm.heat, 0.0f, 1.1f);
+            const f32 alpha = std::clamp(fadeIn * fadeOut * baseAlpha, 0.0f, 0.25f);
 
-            // Young superheated wisps carry subtle warm sulfur-ember undertone cooling to silver-blue gunsmoke
-            const f32 warm = std::max(0.0f, 1.0f - ageFrac * 3.8f) * std::clamp(sm.heat * 0.55f, 0.0f, 0.85f);
-            const glm::vec3 coolCol(0.78f, 0.82f, 0.88f);
-            const glm::vec3 hotCol(0.96f, 0.84f, 0.72f);
+            // Subtle sunlit warm cordite core cooling quickly into translucent silver-blue haze
+            const f32 warm = std::max(0.0f, 1.0f - ageFrac * 4.5f) * std::clamp(sm.heat * 0.45f, 0.0f, 0.70f);
+            const glm::vec3 coolCol(0.76f, 0.80f, 0.86f);
+            const glm::vec3 hotCol(0.95f, 0.82f, 0.66f);
             const glm::vec3 tint = glm::mix(coolCol, hotCol, warm);
 
             const glm::vec3 toCam = glm::normalize(cameraPos - sm.pos);

@@ -2447,8 +2447,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             }
         }
 
-        // 5. Dedicated 1P weapon viewmodel batches for active weapon slot (Playing state only)
-        if (combat.screen == AppScreen::Playing) {
+        // 5. Dedicated 1P weapon viewmodel batches for active weapon slot (Playing state only; hidden inside full sniper scope lens)
+        if (combat.screen == AppScreen::Playing && viewmodel.sniperScopeBlend() < 0.85f) {
             const u32 activeSlot = std::min(viewmodel.activeSlot(), LoadedSceneData::kMaxWeaponSlots - 1u);
             const auto& activeParts = m_weaponSlotParts[activeSlot];
             if (!activeParts.empty()) {
@@ -2554,8 +2554,14 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.loadReady = combat.loadReady;
     snap.selectedMapId = combat.selectedMapId;
     snap.loadedMapId = combat.loadedMapId;
-    snap.primaryWeaponName = combat.primaryWeaponName;
-    snap.secondaryWeaponName = combat.secondaryWeaponName;
+    snap.primaryWeaponName = viewmodel.loadoutWeaponName(0u);
+    snap.secondaryWeaponName = viewmodel.loadoutWeaponName(1u);
+    snap.primaryWeaponId = viewmodel.loadoutWeaponId(0u);
+    snap.secondaryWeaponId = viewmodel.loadoutWeaponId(1u);
+    snap.primaryMagAmmo = viewmodel.loadoutMagAmmo(0u);
+    snap.primaryReserveAmmo = viewmodel.loadoutReserveAmmo(0u);
+    snap.secondaryMagAmmo = viewmodel.loadoutMagAmmo(1u);
+    snap.secondaryReserveAmmo = viewmodel.loadoutReserveAmmo(1u);
     snap.frontendFlashBtn = combat.frontendFlashBtn;
     snap.frontendFlashTimer = combat.frontendFlashTimer;
 
@@ -2573,7 +2579,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.audioStatus = audioStatus;
     snap.mapName = m_loadedMapName.c_str();
     snap.weaponName = viewmodel.activeWeaponName();
-    snap.weaponSlot = viewmodel.activeSlot();
+    snap.weaponSlot = viewmodel.activeLoadoutSlot();
     snap.magAmmo = viewmodel.magAmmo();
     snap.magCapacity = viewmodel.magCapacity();
     snap.reserveAmmo = viewmodel.reserveAmmo();
@@ -2586,6 +2592,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.qualityFlash = combat.qualityFlash;
     snap.inspecting = viewmodel.isInspecting();
     snap.adsBlend = viewmodel.adsBlend();
+    snap.sniperScopeBlend = viewmodel.sniperScopeBlend();
     snap.moveSpeedNorm = fps.speedNormalized();
     snap.recoilBloom = viewmodel.recoilBloom();
     snap.isCrouchingOrSliding = fps.isCrouching() || fps.isSliding();
@@ -2600,6 +2607,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.hitMarkerAlpha = (hc.active && hc.duration > 1e-4f) ? std::clamp(hc.timer / hc.duration, 0.0f, 1.0f) : 0.0f;
     snap.hitMarkerCritical = hc.active && (hc.zone == HitZone::Head || hc.lethal);
     snap.hitMarkerLethal = hc.active && hc.lethal;
+    snap.hitMarkerArmorBreak = combat.hitMarkerArmorBreak;
     snap.killFeed = bots.killFeed();
     snap.killFeedCount = bots.killFeedCapacity();
     snap.timeSec = timeSec;
@@ -2620,6 +2628,11 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.qualityProfile = m_quality;
     snap.settingsFlashRow = combat.settingsFlashRow;
     snap.settingsFlashTimer = combat.settingsFlashTimer;
+    snap.armoryOpen = combat.armoryOpen;
+    snap.armoryTargetSlot = combat.armoryTargetSlot;
+    snap.armoryClassFilter = combat.armoryClassFilter;
+    snap.armoryFlashWeapon = combat.armoryFlashWeapon;
+    snap.armoryFlashTimer = combat.armoryFlashTimer;
     const f32 playerYawRad = std::atan2(-fwdDir.x, -fwdDir.z);
     br.fillHudState(physics.characterPosition(), playerYawRad, combat.playerArmor, combat.playerMaxArmor, snap.br);
     snap.firingRangeActive = range.isEnabled();
@@ -2910,9 +2923,11 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             },
             {
                 (combat.screen == AppScreen::Playing) ? viewmodel.inspectDofIntensity() : 0.0f,
-                0.0f,
-                0.0f,
-                0.0f
+                (combat.screen == AppScreen::Playing) ? viewmodel.sniperScopeBlend() : 0.0f,
+                (combat.screen == AppScreen::Playing)
+                    ? std::clamp(viewmodel.shootBlurIntensity() * 0.45f + combat.damageVignetteIntensity * 0.65f, 0.0f, 1.0f)
+                    : 0.0f,
+                timeSec
             }
         };
         vkCmdPushConstants(cmd, m_resolvePipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

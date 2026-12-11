@@ -129,6 +129,7 @@ add_library(engine_core STATIC
     engine/audio/AudioEngine.cpp
     engine/physics/PhysicsWorld.cpp
     engine/gameplay/FpsController.cpp
+    engine/gameplay/WarzoneArsenal.cpp
     engine/gameplay/WeaponViewmodel.cpp
     engine/gameplay/BotSystem.cpp
     engine/gameplay/BattleRoyaleSystem.cpp

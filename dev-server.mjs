@@ -123,6 +123,9 @@ function inspectAllGlbs() {
     assets: [
       primary,
       inspectGlbFile('assets/weapons/smg.glb'),
+      inspectGlbFile('assets/weapons/ak_rifle.glb'),
+      inspectGlbFile('assets/weapons/shotgun.glb'),
+      inspectGlbFile('assets/weapons/pistol.glb'),
       inspectGlbFile('assets/characters/operator.glb')
     ]
   };
@@ -161,15 +164,20 @@ const HTML = `<!doctype html>
       display: grid;
       grid-template-rows: 52px 1fr;
       height: 100vh;
+      width: 100%;
+      overflow: hidden;
     }
     header {
       display: flex; align-items: center; justify-content: space-between;
+      gap: 16px;
       padding: 0 18px;
       background: var(--panel);
       border-bottom: 1px solid var(--border);
+      overflow: hidden;
+      white-space: nowrap;
     }
     .brand {
-      display: flex; align-items: center; gap: 12px;
+      display: flex; align-items: center; gap: 12px; flex-shrink: 0;
       font-family: var(--mono); font-weight: 700; letter-spacing: 0.08em;
       font-size: 13px;
     }
@@ -181,19 +189,23 @@ const HTML = `<!doctype html>
     .meta-strip {
       display: flex; gap: 18px; font-family: var(--mono);
       font-size: 11px; color: var(--muted);
+      overflow: hidden; text-overflow: ellipsis;
     }
     .meta-strip strong { color: var(--text); font-weight: 600; }
     .workspace {
       display: grid;
-      grid-template-columns: 270px 1fr 310px;
+      grid-template-columns: 270px minmax(0, 1fr) 310px;
       min-height: 0;
+      min-width: 0;
+      overflow: hidden;
     }
     @media (max-width: 1080px) {
-      .workspace { grid-template-columns: 220px 1fr; }
+      .workspace { grid-template-columns: 220px minmax(0, 1fr); }
       .right-pane { display: none; }
     }
     .pane {
-      display: flex; flex-direction: column; min-height: 0;
+      display: flex; flex-direction: column; min-height: 0; min-width: 0;
+      overflow: hidden;
       border-right: 1px solid var(--border);
       background: var(--panel);
     }
@@ -228,11 +240,14 @@ const HTML = `<!doctype html>
       width: 100%; text-align: left; border: none; background: transparent;
       color: var(--text); padding: 6px 12px;
       font-family: var(--mono); font-size: 12px; cursor: pointer;
-      display: flex; justify-content: space-between; align-items: center;
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    }
+    .file-item > span:first-child {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
     }
     .file-item:hover { background: #1a2029; }
     .file-item.active { background: #202733; color: #fff; border-left: 2px solid var(--accent); padding-left: 10px; }
-    .file-size { color: var(--muted); font-size: 10px; }
+    .file-size { color: var(--muted); font-size: 10px; flex-shrink: 0; }
     .code-pane { background: var(--bg); }
     .code-scroll {
       flex: 1; overflow: auto; padding: 12px 0;
@@ -299,9 +314,9 @@ const HTML = `<!doctype html>
         <span>G68 // VULKAN 1.1 MOBILE FPS ENGINE</span>
       </div>
       <div class="meta-strip">
+        <span>ARSENAL <strong>12 Warzone Mobile Guns</strong></span>
+        <span>PIPELINE <strong>IW9 TBDR Forward + AgX + Vogel PCF</strong></span>
         <span>TARGET <strong>Android arm64-v8a (API 28–36)</strong></span>
-        <span>PIPELINE <strong>TBDR Forward + Prefiltered GGX IBL</strong></span>
-        <span>MODE <strong>Native C++20 Workspace Preview</strong></span>
       </div>
     </header>
 

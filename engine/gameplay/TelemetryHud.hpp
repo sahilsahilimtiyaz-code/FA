@@ -8,6 +8,7 @@
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/gameplay/DamageIndicator.hpp"
 #include "engine/gameplay/FiringRangeSystem.hpp"
+#include "engine/gameplay/WarzoneArsenal.hpp"
 #include "engine/renderer/QualityProfile.hpp"
 #include <glm/glm.hpp>
 #include <vector>
@@ -54,6 +55,11 @@ struct HudLayout {
     HudRect inspectBtn{};
     HudRect qualityBtn{};
 
+    // Warzone Mobile quick Armory & Dual Weapon Slot Dock hitboxes
+    HudRect hudArmoryBtn{};
+    HudRect hudSlot0Btn{};
+    HudRect hudSlot1Btn{};
+
     // Interactive Graphics & Combat HUD Settings modal layout (shared between HUD render & touch/mouse hit-test)
     static constexpr u32 kSettingsRowCount = 10;
     HudRect settingsModal{};
@@ -61,8 +67,17 @@ struct HudLayout {
     HudRect settingsRows[kSettingsRowCount]{};
     HudRect settingsLobbyBtn{};
 
+    // Interactive 12-Gun Warzone Mobile Armory / Loadout modal layout
+    static constexpr u32 kArmoryClassTabCount = 7; // ALL, AR, SMG, SNP, LMG, SG, HG
+    HudRect armoryModal{};
+    HudRect armoryCloseBtn{};
+    HudRect armorySlotTabs[2]{};
+    HudRect armoryClassTabs[kArmoryClassTabCount]{};
+    HudRect armoryCards[kWarzoneArsenalCount]{};
+
     // Frontend Lobby & Select Map hitboxes (shared between render & touch/mouse hit-test)
     HudRect lobbyWeaponBtn{};
+    HudRect lobbyArmoryBtn{};
     HudRect lobbyPerkBtn{};
     HudRect lobbyRangeBtn{};
     HudRect lobbySelectMapBtn{};
@@ -71,7 +86,7 @@ struct HudLayout {
     HudRect mapBackBtn{};
     HudRect mapStartBtn{};
 
-    // Delta Force Firing Range interactive control buttons (top-center / right tactical bar)
+    // Delta Force Firing Range interactive control buttons (positioned cleanly below Warzone compass)
     HudRect rangeArmorBtn{};
     HudRect rangeMoveBtn{};
     HudRect rangeDrillBtn{};
@@ -85,8 +100,14 @@ struct TelemetrySnapshot {
     bool loadReady = true;
     GameMapId selectedMapId = GameMapId::ArborValeBr;
     GameMapId loadedMapId = GameMapId::ArborValeBr;
-    const char* primaryWeaponName = "M4A1";
-    const char* secondaryWeaponName = "MP5-9MM";
+    const char* primaryWeaponName = "MCW";
+    const char* secondaryWeaponName = "LACHMANN SUB";
+    WarzoneWeaponId primaryWeaponId = WarzoneWeaponId::Mcw;
+    WarzoneWeaponId secondaryWeaponId = WarzoneWeaponId::LachmannSub;
+    u32 primaryMagAmmo = 30;
+    u32 primaryReserveAmmo = 150;
+    u32 secondaryMagAmmo = 30;
+    u32 secondaryReserveAmmo = 150;
     i32 frontendFlashBtn = -1;
     f32 frontendFlashTimer = 0.0f;
 
@@ -103,11 +124,11 @@ struct TelemetrySnapshot {
     f32 lastHitDist = 0.0f;
     const char* audioStatus = "OFF";
     const char* mapName = "URBAN_DISTRICT_3LANE";
-    const char* weaponName = "M4A1";
-    u32 weaponSlot = 0;
+    const char* weaponName = "MCW";
+    u32 weaponSlot = 0; // Active loadout slot: 0 = Primary, 1 = Secondary
     u32 magAmmo = 30;
     u32 magCapacity = 30;
-    u32 reserveAmmo = 120;
+    u32 reserveAmmo = 150;
     f32 reloadProgress = 0.0f;
     bool reloading = false;
     f32 fireFlash = 0.0f;
@@ -117,6 +138,7 @@ struct TelemetrySnapshot {
     f32 qualityFlash = 0.0f;
     bool inspecting = false;
     f32 adsBlend = 0.0f;
+    f32 sniperScopeBlend = 0.0f;
     f32 moveSpeedNorm = 0.0f;
     f32 recoilBloom = 0.0f;
     bool isCrouchingOrSliding = false;
@@ -133,6 +155,7 @@ struct TelemetrySnapshot {
     f32 hitMarkerAlpha = 0.0f;
     bool hitMarkerCritical = false; // Headshot or lethal kill -> double-tick
     bool hitMarkerLethal = false;
+    bool hitMarkerArmorBreak = false; // Blue ceramic plate shatter flash
     const KillFeedEntry* killFeed = nullptr;
     u32 killFeedCount = 0;
     f32 timeSec = 0.0f;
@@ -154,6 +177,13 @@ struct TelemetrySnapshot {
     i32 settingsFlashRow = -1;
     f32 settingsFlashTimer = 0.0f;
 
+    // Interactive 12-Gun Warzone Mobile Armory modal state
+    bool armoryOpen = false;
+    u32 armoryTargetSlot = 0;  // 0 = Primary, 1 = Secondary
+    u32 armoryClassFilter = 0; // 0 = ALL, 1..6 = WeaponClass + 1
+    i32 armoryFlashWeapon = -1;
+    f32 armoryFlashTimer = 0.0f;
+
     // Arbor Vale Battle Royale state (Minimap, Safe Zone, Armor, POI Banner, Contracts)
     BrHudState br{};
 
@@ -169,7 +199,7 @@ class TelemetryHud {
 public:
     static constexpr u32 kAtlasWidth = 128;
     static constexpr u32 kAtlasHeight = 64;
-    static constexpr size_t kMaxQuads = 4096;
+    static constexpr size_t kMaxQuads = 6144;
 
     // Single source of truth for HUD panels and virtual touch button rects in logical coordinates
     static HudLayout computeLayout(f32 width, f32 height) noexcept;

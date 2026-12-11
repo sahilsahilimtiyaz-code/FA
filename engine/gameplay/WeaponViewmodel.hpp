@@ -5,6 +5,7 @@
 #include "engine/assets/GltfLoader.hpp"
 #include "engine/animation/SkeletalAnimator.hpp"
 #include "engine/gameplay/FpsController.hpp"
+#include "engine/gameplay/WarzoneArsenal.hpp"
 #include <glm/glm.hpp>
 #include <array>
 
@@ -45,18 +46,18 @@ struct ViewmodelAlignmentConfig {
 };
 
 struct WeaponSpec {
-    const char* displayName = "M4A1";
+    const char* displayName = "MCW";
     u32 magCapacity = 30;
-    u32 startingReserve = 120;
-    f32 fireIntervalSec = 0.080f;      // 750 RPM
-    f32 reloadTacticalSec = 1.95f;
-    f32 reloadEmptySec = 2.45f;
+    u32 startingReserve = 150;
+    f32 fireIntervalSec = 0.083f;      // 720 RPM
+    f32 reloadTacticalSec = 1.85f;
+    f32 reloadEmptySec = 2.35f;
     f32 recoilPosScale = 1.0f;
     f32 recoilRotScale = 1.0f;
     f32 cameraKickScale = 1.0f;
     f32 springStiffness = 240.0f;
     f32 springDamping = 28.0f;
-    f32 bloomPerShot = 0.19f;
+    f32 bloomPerShot = 0.16f;
     f32 headDamage = 85.0f;
     f32 bodyDamage = 32.0f;
     f32 limbDamage = 22.0f;
@@ -78,6 +79,7 @@ struct WeaponSpec {
 class WeaponViewmodel {
 public:
     static constexpr u32 kSlotCount = LoadedSceneData::kMaxWeaponSlots;
+    static constexpr u32 kLoadoutSlots = 2;
     static constexpr f32 kSwapHalfDurationSec = 0.18f; // 0.36s total drop/raise
     static constexpr f32 kRifleInspectDurationSec = 5.10f;
     static constexpr f32 kSmgInspectDurationSec = 4.65f;
@@ -85,13 +87,15 @@ public:
     WeaponViewmodel() noexcept;
 
     void configureSlot(u32 slotIdx, const WeaponModelData& modelData) noexcept;
+    void configureArsenalSlot(u32 arsenalIdx, const WarzoneWeaponDef& def, const WeaponModelData& modelData) noexcept;
+    void equipLoadoutWeapon(u32 loadoutSlot, WarzoneWeaponId id) noexcept;
     void loadInspectNotetracksJson(u32 slotIdx, const std::string& jsonText);
     void setUnlimitedReserveAmmo(bool unlimited) noexcept { m_unlimitedReserve = unlimited; }
     void setConfig(const ViewmodelAlignmentConfig& cfg) noexcept { m_config = cfg; }
     const ViewmodelAlignmentConfig& config() const noexcept { return m_config; }
 
     void refillAllAmmo() noexcept;
-    void requestSwap(u32 targetSlot) noexcept;
+    void requestSwap(u32 targetLoadoutSlot) noexcept;
 
     void update(f32 dt, const InputState& input, FpsController& fps) noexcept;
 
@@ -101,25 +105,49 @@ public:
     glm::vec3 muzzleWorldPos(const FpsController& fps) const noexcept;
     glm::vec3 ejectionPortWorldPos(const FpsController& fps) const noexcept;
 
+    // Active resident arsenal index (0..11) for ForwardRenderer model lookup
     u32 activeSlot() const noexcept { return m_activeSlot; }
+    u32 activeLoadoutSlot() const noexcept { return m_activeLoadoutIdx; }
+    WarzoneWeaponId loadoutWeaponId(u32 loadoutSlot) const noexcept {
+        return static_cast<WarzoneWeaponId>(m_loadoutArsenal[loadoutSlot < kLoadoutSlots ? loadoutSlot : 0u]);
+    }
+    const WarzoneWeaponDef& activeWeaponDef() const noexcept {
+        return WarzoneArsenal::getByIndex(m_activeSlot);
+    }
+    const char* loadoutWeaponName(u32 loadoutSlot) const noexcept {
+        const u32 idx = m_loadoutArsenal[loadoutSlot < kLoadoutSlots ? loadoutSlot : 0u];
+        return m_slots[idx].nameBuf;
+    }
+    u32 loadoutMagAmmo(u32 loadoutSlot) const noexcept {
+        const u32 idx = m_loadoutArsenal[loadoutSlot < kLoadoutSlots ? loadoutSlot : 0u];
+        return m_slots[idx].magAmmo;
+    }
+    u32 loadoutReserveAmmo(u32 loadoutSlot) const noexcept {
+        const u32 idx = m_loadoutArsenal[loadoutSlot < kLoadoutSlots ? loadoutSlot : 0u];
+        return m_slots[idx].reserveAmmo;
+    }
+
     const WeaponSpec& activeSpec() const noexcept { return m_slots[m_activeSlot].spec; }
     const char* activeWeaponName() const noexcept { return m_slots[m_activeSlot].nameBuf; }
 
     f32 fovDegrees() const noexcept { return m_config.viewmodelFovDeg; }
     f32 adsFovDegrees() const noexcept { return m_slots[m_activeSlot].spec.adsFovDeg; }
     f32 adsBlend() const noexcept { return m_adsBlend; }
+    f32 sniperScopeBlend() const noexcept;
     f32 muzzleFlashIntensity() const noexcept { return m_muzzleFlash; }
     f32 shootBlurIntensity() const noexcept { return m_shootBlur; }
     f32 inspectDofIntensity() const noexcept { return m_inspectDofBlend; }
     f32 recoilBloom() const noexcept { return m_recoilBloom; }
     f32 barrelHeat() const noexcept { return m_barrelHeat; }
+    bool shouldSpawnShotSmoke() const noexcept { return m_spawnShotSmokeThisFrame; }
+    u32 shotsFiredInBurst() const noexcept { return m_shotCounter; }
     bool hasExternalSkin() const noexcept { return m_slots[m_activeSlot].hasExternalSkin; }
     const std::array<glm::mat4, kMaxSkeletonBones>& activeSkinMatrices() const noexcept {
         return m_animators[m_activeSlot].skinMatrices();
     }
     u32 triggeredFoleyCount() const noexcept { return m_animators[m_activeSlot].triggeredFoleyCount(); }
     const FoleyTrigger& triggeredFoley(u32 idx) const noexcept { return m_animators[m_activeSlot].triggeredFoley(idx); }
-    bool postShotSmokeActive() const noexcept { return m_postShotSmokeTimer > 0.0f && m_barrelHeat > 0.05f; }
+    bool postShotSmokeActive() const noexcept { return m_postShotSmokeTimer > 0.0f && m_barrelHeat > 0.52f; }
     bool sampleLingeringSmoke(f32 dt, u32& outCount, f32& outHeat) noexcept;
 
     WeaponState state() const noexcept { return m_state; }
@@ -150,20 +178,31 @@ public:
 private:
     struct SlotRuntime {
         WeaponSpec spec{};
-        char nameBuf[24] = "M4A1";
+        char nameBuf[24] = "MCW";
         u32 magAmmo = 30;
-        u32 reserveAmmo = 120;
+        u32 reserveAmmo = 150;
         bool hasExternalSkin = false;
+        bool usesSmgInspectRig = false;
+        bool hasSniperScopeOverlay = false;
+        WeaponFireMode fireMode = WeaponFireMode::FullAuto;
+        u32 smokeEveryNShots = 2;
     };
 
+    void applyArsenalDef(u32 arsenalIdx, const WarzoneWeaponDef& def) noexcept;
     void beginReload(bool emptyReload) noexcept;
     void beginInspect() noexcept;
 
     ViewmodelAlignmentConfig m_config{};
     std::array<SlotRuntime, kSlotCount> m_slots{};
     std::array<SkeletalAnimator, kSlotCount> m_animators{};
-    u32 m_activeSlot = 0;
-    u32 m_pendingSlot = 0;
+    u32 m_loadoutArsenal[kLoadoutSlots] = {
+        WarzoneArsenal::defaultPrimaryIndex(),
+        WarzoneArsenal::defaultSecondaryIndex(),
+    };
+    u32 m_activeLoadoutIdx = 0;
+    u32 m_pendingLoadoutIdx = 0;
+    u32 m_activeSlot = WarzoneArsenal::defaultPrimaryIndex();
+    u32 m_pendingSlot = WarzoneArsenal::defaultPrimaryIndex();
     bool m_unlimitedReserve = false;
 
     WeaponState m_state = WeaponState::Ready;
@@ -192,9 +231,11 @@ private:
     f32 m_swayY = 0.0f;
     f32 m_bobX = 0.0f;
     f32 m_bobY = 0.0f;
+    u32 m_shotCounter = 0;
     u32 m_rngState = 0x7A2B91C3u;
 
     bool m_firedThisFrame = false;
+    bool m_spawnShotSmokeThisFrame = false;
     bool m_dryFireTriggered = false;
     bool m_reloadMagOutTriggered = false;
     bool m_reloadMagInTriggered = false;

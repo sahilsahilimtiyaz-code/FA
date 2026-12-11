@@ -30,7 +30,8 @@ public:
     u32 targetFrameRate() const noexcept { return m_renderer.qualityProfile().targetFrameRate; }
     AppScreen screen() const noexcept { return m_screen; }
     bool isSettingsOpen() const noexcept { return m_settingsOpen; }
-    bool isUiInteractive() const noexcept { return m_settingsOpen || m_screen != AppScreen::Playing; }
+    bool isArmoryOpen() const noexcept { return m_armoryOpen; }
+    bool isUiInteractive() const noexcept { return m_settingsOpen || m_armoryOpen || m_screen != AppScreen::Playing; }
     bool isFiringRangeActive() const noexcept { return m_range.isEnabled() && m_screen == AppScreen::Playing; }
 
 private:
@@ -38,6 +39,7 @@ private:
     void stepLoadingStage(f32 dt);
     void resetMatchForCurrentMap();
     void computeLobbyCamera(glm::vec3& outPos, glm::vec3& outTarget) const noexcept;
+    void handleArmoryTap(f32 tx, f32 ty, f32 screenW, f32 screenH);
 
     const PlatformServices* m_platform = nullptr;
     MapManifest m_manifest{};
@@ -65,8 +67,8 @@ private:
     f32 m_loadReadyHoldTimer = 0.0f;
     std::unique_ptr<LoadedSceneData> m_pendingScene;
 
-    char m_primaryWeaponName[24] = "M4A1";
-    char m_secondaryWeaponName[24] = "MP5-9MM";
+    char m_primaryWeaponName[24] = "MCW";
+    char m_secondaryWeaponName[24] = "LACHMANN SUB";
     i32 m_frontendFlashBtn = -1;
     f32 m_frontendFlashTimer = 0.0f;
 
@@ -76,6 +78,12 @@ private:
     bool m_settingsOpen = false;
     i32 m_settingsFlashRow = -1;
     f32 m_settingsFlashTimer = 0.0f;
+
+    bool m_armoryOpen = false;
+    u32 m_armoryTargetSlot = 0;
+    u32 m_armoryClassFilter = 0;
+    i32 m_armoryFlashWeapon = -1;
+    f32 m_armoryFlashTimer = 0.0f;
 
     // Player combat survival state (100 HP + 100 Armor Shield, 4.5s regen delay, BR match reset)
     static constexpr f32 kPlayerMaxHp = 100.0f;
@@ -92,6 +100,7 @@ private:
     bool m_temperedPerkEnabled = false;
     DamageIndicatorMode m_damageIndicatorMode = DamageIndicatorMode::WarzoneColor;
     f32 m_armorBrokenBannerTimer = 0.0f;
+    f32 m_hitMarkerArmorBreakTimer = 0.0f;
     f32 m_hudToastTimer = 0.0f;
     char m_hudToastBuf[48] = {};
 

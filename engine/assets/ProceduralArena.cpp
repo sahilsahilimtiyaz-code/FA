@@ -619,6 +619,312 @@ void ProceduralArena::buildFallbackWeaponSlot(u32 slotIdx, LoadedSceneData& outS
     slot.adsFovDeg = (slotIdx == 0) ? 50.0f : 56.0f;
 }
 
+void ProceduralArena::buildWarzoneWeaponSilhouette(u32 slotIdx, const WarzoneWeaponDef& def, LoadedSceneData& outScene) {
+    if (slotIdx >= LoadedSceneData::kMaxWeaponSlots || outScene.textures.size() < 3) {
+        return;
+    }
+
+    constexpr i32 whiteTex = 0;
+    constexpr i32 flatNormalTex = 1;
+    constexpr i32 blackTex = 2;
+    const i32 gunAlbedo = (outScene.textures.size() > 11) ? 11 : whiteTex;
+    const i32 gunMR     = (outScene.textures.size() > 12) ? 12 : whiteTex;
+
+    auto makeMat = [&](glm::vec4 color, f32 metal, f32 rough, i32 albedo, i32 mr,
+                       u32 surfaceClass, f32 detailStr, f32 edgeWear, f32 grainScale,
+                       f32 emissiveStr = 0.0f, glm::vec3 emissiveCol = {0.0f, 0.0f, 0.0f}) -> u32 {
+        MaterialDesc md;
+        md.baseColorFactor = color;
+        md.metallicFactor = metal;
+        md.roughnessFactor = rough;
+        md.emissiveStrength = emissiveStr;
+        md.emissiveFactor = emissiveCol;
+        md.alphaCutoff = 0.5f;
+        md.albedoTexIndex = albedo;
+        md.normalTexIndex = flatNormalTex;
+        md.mrTexIndex = mr;
+        md.occlusionTexIndex = whiteTex;
+        md.emissiveTexIndex = (emissiveStr > 0.0f) ? whiteTex : blackTex;
+        md.lightmapTexIndex = -1;
+        md.surfaceClass = surfaceClass;
+        md.detailStrength = detailStr;
+        md.edgeWear = edgeWear;
+        md.grainScale = grainScale;
+        outScene.materials.push_back(md);
+        return static_cast<u32>(outScene.materials.size() - 1);
+    };
+
+    const u32 matReceiver = makeMat({def.receiverTint, 1.0f}, 0.86f, 0.36f, gunAlbedo, gunMR, 1u, 0.92f, 0.72f, 240.0f);
+    const u32 matSteel    = makeMat({0.14f, 0.15f, 0.17f, 1.0f}, 0.92f, 0.30f, whiteTex, whiteTex, 1u, 0.85f, 0.80f, 260.0f);
+    const u32 matFurniture= makeMat({def.furnitureTint, 1.0f}, 0.08f, 0.62f, whiteTex, whiteTex, 2u, 0.88f, 0.25f, 290.0f);
+    const u32 matBolt     = makeMat({0.42f, 0.44f, 0.47f, 1.0f}, 0.95f, 0.24f, whiteTex, whiteTex, 1u, 0.65f, 0.70f, 210.0f);
+    const u32 matBrass    = makeMat({0.88f, 0.66f, 0.22f, 1.0f}, 0.94f, 0.24f, whiteTex, whiteTex, 5u, 0.35f, 0.18f, 280.0f);
+    const u32 matScopeGlass = makeMat({0.04f, 0.10f, 0.14f, 1.0f}, 0.15f, 0.08f, whiteTex, whiteTex, 1u, 0.0f, 0.0f, 120.0f,
+                                      0.35f, {0.10f, 0.35f, 0.45f});
+
+    WeaponModelData& slot = outScene.weaponSlots[slotIdx];
+    slot.parts.clear();
+    slot.displayName = def.displayName;
+    slot.isProceduralFallback = true;
+    slot.hasOpticMount = true;
+    slot.hasAuthoredScope = false;
+    slot.hasCustomAdsPose = false;
+    slot.adsFovDeg = def.adsFovDeg;
+
+    auto addCyl = [&](glm::vec3 a, glm::vec3 b, f32 rA, f32 rB, u32 matIdx, WeaponPartRole role, u32 segs = 12) {
+        const u32 baseVertex = static_cast<u32>(outScene.vertices.size());
+        const u32 firstIndex = static_cast<u32>(outScene.indices.size());
+        appendTaperedLimbVerts(outScene, baseVertex, a, b, {rA, rA}, {rB, rB}, segs);
+        const u32 addedVerts = static_cast<u32>(outScene.vertices.size()) - baseVertex;
+        const u32 addedIndices = static_cast<u32>(outScene.indices.size()) - firstIndex;
+        MeshSubmesh sub;
+        sub.firstIndex = firstIndex;
+        sub.indexCount = addedIndices;
+        sub.vertexOffset = static_cast<i32>(baseVertex);
+        sub.materialIndex = matIdx;
+        sub.localBounds = computeBounds(outScene.vertices.data() + baseVertex, addedVerts);
+        const u32 subIdx = static_cast<u32>(outScene.submeshes.size());
+        outScene.submeshes.push_back(sub);
+
+        SceneInstance inst;
+        inst.model = glm::mat4(1.0f);
+        inst.submeshIndex = subIdx;
+        inst.materialIndex = matIdx;
+        inst.worldBounds = sub.localBounds;
+        inst.castsShadow = false;
+        inst.useLightmap = false;
+        inst.isViewmodel = true;
+        inst.partRole = role;
+        slot.parts.push_back(inst);
+    };
+
+    const glm::mat4 gripTilt = glm::rotate(glm::mat4(1.0f), glm::radians(18.0f), {1.0f, 0.0f, 0.0f});
+
+    switch (def.id) {
+        case WarzoneWeaponId::KattAmr: {
+            // .50 BMG Anti-Materiel Bolt-Action Sniper (heavy fluted barrel, colossal twin-baffle brake, 6x variable optic)
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.010f, -0.02f}, {0.028f, 0.036f, 0.19f}, matReceiver, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.016f, -0.32f}, {0.024f, 0.026f, 0.17f}, matFurniture, WeaponPartRole::Body); // vented chassis shroud
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.048f, -0.10f}, {0.012f, 0.005f, 0.24f}, matSteel, WeaponPartRole::Body); // full picatinny top rail
+            addCyl({0.0f, 0.018f, -0.45f}, {0.0f, 0.018f, -0.78f}, 0.0145f, 0.0125f, matSteel, WeaponPartRole::Body, 14);
+            // Iconic twin-baffle .50 BMG tank muzzle brake
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.018f, -0.81f}, {0.026f, 0.018f, 0.038f}, matSteel, WeaponPartRole::Body);
+            // Heavy skeleton sniper stock + adjustable cheek riser
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.004f, 0.24f}, {0.020f, 0.028f, 0.12f}, matFurniture, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.036f, 0.23f}, {0.018f, 0.010f, 0.065f}, matFurniture, WeaponPartRole::Body);
+            // Pistol grip + trigger
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.056f, 0.095f}, {0.015f, 0.048f, 0.020f}, matFurniture, WeaponPartRole::Body, gripTilt);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.032f, 0.055f}, {0.003f, 0.012f, 0.004f}, matSteel, WeaponPartRole::Trigger);
+            // Wide .50 BMG 5-round box magazine
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.068f, -0.08f}, {0.020f, 0.055f, 0.058f}, matSteel, WeaponPartRole::Magazine);
+            // Oversized sniper bolt knob (right side)
+            addViewmodelBox(outScene, slotIdx, {0.024f, 0.018f, 0.06f}, {0.016f, 0.008f, 0.048f}, matBolt, WeaponPartRole::Bolt);
+            addCyl({0.030f, 0.018f, 0.07f}, {0.058f, 0.002f, 0.08f}, 0.0055f, 0.0105f, matBolt, WeaponPartRole::ChargingHandle, 10);
+            // Authored 6x High-Magnification Variable Sniper Scope
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.064f, -0.04f}, {0.014f, 0.016f, 0.014f}, matSteel, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.064f, -0.14f}, {0.014f, 0.016f, 0.014f}, matSteel, WeaponPartRole::Body);
+            addCyl({0.0f, 0.084f, 0.08f}, {0.0f, 0.084f, -0.20f}, 0.019f, 0.017f, matSteel, WeaponPartRole::Body, 16);
+            addCyl({0.0f, 0.084f, -0.20f}, {0.0f, 0.084f, -0.29f}, 0.018f, 0.027f, matSteel, WeaponPartRole::Body, 16);
+            addCyl({0.0f, 0.084f, 0.082f}, {0.0f, 0.084f, 0.078f}, 0.016f, 0.016f, matScopeGlass, WeaponPartRole::Body, 14);
+            addCyl({0.0f, 0.104f, -0.09f}, {0.0f, 0.118f, -0.09f}, 0.009f, 0.009f, matFurniture, WeaponPartRole::Body, 10); // elevation turret
+            // Folded bipod legs beneath handguard
+            addCyl({-0.026f, -0.012f, -0.45f}, {-0.030f, -0.018f, -0.27f}, 0.005f, 0.005f, matSteel, WeaponPartRole::Body, 8);
+            addCyl({ 0.026f, -0.012f, -0.45f}, { 0.030f, -0.018f, -0.27f}, 0.005f, 0.005f, matSteel, WeaponPartRole::Body, 8);
+
+            slot.muzzleLocalPos = {0.0f, 0.018f, -0.86f};
+            slot.ejectionPortLocalPos = {0.030f, 0.022f, -0.01f};
+            slot.opticMountLocalPos = {0.0f, 0.084f, -0.06f};
+            slot.rightHandAnchor = {0.0f, -0.056f, 0.095f};
+            slot.leftHandAnchor = {0.0f, -0.012f, -0.32f};
+            slot.magAnchor = {0.0f, -0.068f, -0.08f};
+            slot.chargingHandleAnchor = {0.045f, 0.016f, 0.075f};
+            slot.hasAuthoredScope = true;
+            slot.adsPose = {0.0f, -0.084f, -0.18f};
+            slot.hasCustomAdsPose = true;
+            break;
+        }
+        case WarzoneWeaponId::Kar98k: {
+            // Classic 7.92mm Walnut Stock Marksman Bolt Rifle + 4x Quickscope Optic
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.004f, -0.08f}, {0.020f, 0.024f, 0.30f}, matFurniture, WeaponPartRole::Body); // full walnut stock body
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.026f, 0.23f}, {0.018f, 0.034f, 0.14f}, matFurniture, WeaponPartRole::Body,
+                            glm::rotate(glm::mat4(1.0f), glm::radians(-8.0f), {1.0f, 0.0f, 0.0f}));
+            addCyl({0.0f, 0.020f, 0.04f}, {0.0f, 0.020f, -0.12f}, 0.017f, 0.016f, matReceiver, WeaponPartRole::Body, 14); // Mauser steel action
+            addCyl({0.0f, 0.020f, -0.12f}, {0.0f, 0.020f, -0.68f}, 0.0125f, 0.0085f, matSteel, WeaponPartRole::Body, 12); // tapered rifle barrel
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.004f, -0.42f}, {0.015f, 0.012f, 0.14f}, matFurniture, WeaponPartRole::Body); // upper wood handguard
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.032f, 0.04f}, {0.003f, 0.011f, 0.004f}, matSteel, WeaponPartRole::Trigger);
+            // Internal clip magazine well + brass stripper clip accent
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.028f, -0.06f}, {0.014f, 0.020f, 0.045f}, matSteel, WeaponPartRole::Magazine);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.028f, -0.04f}, {0.008f, 0.006f, 0.030f}, matBrass, WeaponPartRole::Bolt);
+            // Curved Mauser bolt handle
+            addCyl({0.018f, 0.022f, 0.03f}, {0.046f, -0.002f, 0.04f}, 0.0045f, 0.0095f, matBolt, WeaponPartRole::ChargingHandle, 10);
+            // Slim 4x Quickscope Marksman Optic
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.046f, -0.02f}, {0.010f, 0.014f, 0.010f}, matSteel, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.046f, -0.14f}, {0.010f, 0.014f, 0.010f}, matSteel, WeaponPartRole::Body);
+            addCyl({0.0f, 0.064f, 0.06f}, {0.0f, 0.064f, -0.22f}, 0.015f, 0.020f, matSteel, WeaponPartRole::Body, 16);
+            addCyl({0.0f, 0.064f, 0.062f}, {0.0f, 0.064f, 0.058f}, 0.013f, 0.013f, matScopeGlass, WeaponPartRole::Body, 14);
+
+            slot.muzzleLocalPos = {0.0f, 0.020f, -0.71f};
+            slot.ejectionPortLocalPos = {0.022f, 0.024f, -0.02f};
+            slot.opticMountLocalPos = {0.0f, 0.064f, -0.06f};
+            slot.rightHandAnchor = {0.0f, -0.036f, 0.11f};
+            slot.leftHandAnchor = {0.0f, -0.012f, -0.32f};
+            slot.magAnchor = {0.0f, -0.028f, -0.06f};
+            slot.chargingHandleAnchor = {0.038f, 0.014f, 0.038f};
+            slot.hasAuthoredScope = true;
+            slot.adsPose = {0.0f, -0.064f, -0.16f};
+            slot.hasCustomAdsPose = true;
+            break;
+        }
+        case WarzoneWeaponId::BruenMk9: {
+            // M249 SAW / Bruen MK9 Squad LMG (heavy receiver, vented heat shield, 60-round box mag + brass ammo belt)
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.008f, -0.02f}, {0.034f, 0.044f, 0.19f}, matReceiver, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.054f, -0.04f}, {0.026f, 0.009f, 0.13f}, matSteel, WeaponPartRole::Body); // hinged feed tray cover
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.016f, -0.32f}, {0.028f, 0.028f, 0.16f}, matSteel, WeaponPartRole::Body); // perforated heat shroud
+            addCyl({0.0f, 0.016f, -0.44f}, {0.0f, 0.016f, -0.64f}, 0.013f, 0.011f, matSteel, WeaponPartRole::Body, 12);
+            addCyl({0.0f, 0.016f, -0.64f}, {0.0f, 0.016f, -0.69f}, 0.015f, 0.015f, matSteel, WeaponPartRole::Body, 10); // birdcage flash hider
+            // Heavy collapsible SAW stock + pistol grip
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.004f, 0.24f}, {0.022f, 0.034f, 0.11f}, matFurniture, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.058f, 0.09f}, {0.016f, 0.050f, 0.022f}, matFurniture, WeaponPartRole::Body, gripTilt);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.032f, 0.048f}, {0.003f, 0.011f, 0.004f}, matSteel, WeaponPartRole::Trigger);
+            // Iconic bulky 60-round OD-green SAW box magazine + exposed brass belt links
+            addViewmodelBox(outScene, slotIdx, {-0.006f, -0.092f, -0.08f}, {0.044f, 0.064f, 0.058f}, matFurniture, WeaponPartRole::Magazine);
+            addViewmodelBox(outScene, slotIdx, {-0.036f, -0.012f, -0.08f}, {0.012f, 0.026f, 0.032f}, matBrass, WeaponPartRole::Magazine); // exposed 5.56 brass belt
+            // Heavy side charging handle
+            addViewmodelBox(outScene, slotIdx, {0.036f, 0.014f, -0.02f}, {0.014f, 0.009f, 0.022f}, matBolt, WeaponPartRole::ChargingHandle);
+            addViewmodelBox(outScene, slotIdx, {0.022f, 0.018f, -0.04f}, {0.008f, 0.014f, 0.042f}, matBolt, WeaponPartRole::Bolt);
+
+            slot.muzzleLocalPos = {0.0f, 0.016f, -0.71f};
+            slot.ejectionPortLocalPos = {0.036f, 0.014f, -0.03f};
+            slot.opticMountLocalPos = {0.0f, 0.062f, -0.03f};
+            slot.rightHandAnchor = {0.0f, -0.058f, 0.09f};
+            slot.leftHandAnchor = {0.0f, -0.018f, -0.30f};
+            slot.magAnchor = {-0.006f, -0.092f, -0.08f};
+            slot.chargingHandleAnchor = {0.038f, 0.016f, -0.02f};
+            break;
+        }
+        case WarzoneWeaponId::Ram7: {
+            // Tavor TAR-21 / RAM-7 Compact Bullpup AR (rear magazine behind grip, sleek monoblock polymer body)
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.012f, -0.04f}, {0.026f, 0.042f, 0.25f}, matFurniture, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.052f, -0.08f}, {0.013f, 0.007f, 0.20f}, matReceiver, WeaponPartRole::Body); // full-length bullpup rail
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.012f, -0.22f}, {0.022f, 0.022f, 0.11f}, matReceiver, WeaponPartRole::Body);
+            addCyl({0.0f, 0.018f, -0.29f}, {0.0f, 0.018f, -0.44f}, 0.0105f, 0.0095f, matSteel, WeaponPartRole::Body, 12);
+            // Cutlass handguard + trigger grip forward of mag
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.052f, -0.04f}, {0.015f, 0.048f, 0.020f}, matFurniture, WeaponPartRole::Body, gripTilt);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.030f, -0.08f}, {0.003f, 0.011f, 0.004f}, matSteel, WeaponPartRole::Trigger);
+            // Bullpup rear magazine BEHIND firing grip!
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.086f, 0.105f}, {0.014f, 0.072f, 0.030f}, matSteel, WeaponPartRole::Magazine,
+                            glm::rotate(glm::mat4(1.0f), glm::radians(10.0f), {1.0f, 0.0f, 0.0f}));
+            addViewmodelBox(outScene, slotIdx, {-0.026f, 0.026f, -0.18f}, {0.012f, 0.007f, 0.016f}, matBolt, WeaponPartRole::ChargingHandle);
+            addViewmodelBox(outScene, slotIdx, {0.022f, 0.016f, 0.08f}, {0.006f, 0.012f, 0.038f}, matBolt, WeaponPartRole::Bolt);
+
+            slot.muzzleLocalPos = {0.0f, 0.018f, -0.46f};
+            slot.ejectionPortLocalPos = {0.028f, 0.018f, 0.08f};
+            slot.opticMountLocalPos = {0.0f, 0.058f, -0.06f};
+            slot.rightHandAnchor = {0.0f, -0.052f, -0.04f};
+            slot.leftHandAnchor = {0.0f, -0.018f, -0.24f};
+            slot.magAnchor = {0.0f, -0.086f, 0.105f};
+            slot.chargingHandleAnchor = {-0.026f, 0.026f, -0.18f};
+            break;
+        }
+        case WarzoneWeaponId::Hrm9:
+        case WarzoneWeaponId::Striker: {
+            // Compact Meta SMGs (HRM-9 crisp 9mm monolithic / Striker heavy .45 ACP UMP profile)
+            const bool isStriker = (def.id == WarzoneWeaponId::Striker);
+            const f32 len = isStriker ? 1.06f : 0.92f;
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.008f, -0.02f}, {0.023f, 0.034f, 0.15f * len}, matReceiver, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.010f, -0.21f * len}, {0.020f, 0.024f, 0.095f * len}, matFurniture, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.044f, -0.06f}, {0.012f, 0.005f, 0.16f * len}, matSteel, WeaponPartRole::Body);
+            addCyl({0.0f, 0.012f, -0.30f * len}, {0.0f, 0.012f, -0.40f * len}, 0.0095f, 0.0095f, matSteel, WeaponPartRole::Body, 12);
+            // Compact folding stock + pistol grip
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.008f, 0.18f}, {0.012f, 0.022f, 0.085f}, matFurniture, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.052f, 0.065f}, {0.014f, 0.046f, 0.019f}, matFurniture, WeaponPartRole::Body, gripTilt);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.028f, 0.028f}, {0.003f, 0.010f, 0.004f}, matSteel, WeaponPartRole::Trigger);
+            // Iconic slim extended stick SMG magazine (angled slightly forward)
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.098f, -0.075f}, {0.012f, 0.082f, 0.019f}, matSteel, WeaponPartRole::Magazine,
+                            glm::rotate(glm::mat4(1.0f), glm::radians(-11.0f), {1.0f, 0.0f, 0.0f}));
+            addViewmodelBox(outScene, slotIdx, {-0.022f, 0.022f, -0.14f}, {0.011f, 0.006f, 0.014f}, matBolt, WeaponPartRole::ChargingHandle);
+            addViewmodelBox(outScene, slotIdx, {0.020f, 0.014f, -0.02f}, {0.006f, 0.011f, 0.032f}, matBolt, WeaponPartRole::Bolt);
+
+            slot.muzzleLocalPos = {0.0f, 0.012f, -0.42f * len};
+            slot.ejectionPortLocalPos = {0.024f, 0.014f, -0.02f};
+            slot.opticMountLocalPos = {0.0f, 0.048f, -0.03f};
+            slot.rightHandAnchor = {0.0f, -0.052f, 0.065f};
+            slot.leftHandAnchor = {0.0f, -0.016f, -0.21f * len};
+            slot.magAnchor = {0.0f, -0.098f, -0.075f};
+            slot.chargingHandleAnchor = {-0.022f, 0.022f, -0.14f};
+            break;
+        }
+        case WarzoneWeaponId::Lockwood680: {
+            // Fallback 12GA Pump Shotgun if shotgun.glb unavailable
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.006f, -0.02f}, {0.022f, 0.030f, 0.14f}, matReceiver, WeaponPartRole::Body);
+            addCyl({0.0f, 0.020f, -0.15f}, {0.0f, 0.020f, -0.62f}, 0.0115f, 0.0110f, matSteel, WeaponPartRole::Body, 12);
+            addCyl({0.0f, -0.004f, -0.15f}, {0.0f, -0.004f, -0.56f}, 0.0105f, 0.0105f, matSteel, WeaponPartRole::Body, 10); // tubular mag
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.006f, -0.34f}, {0.019f, 0.018f, 0.095f}, matFurniture, WeaponPartRole::ChargingHandle); // ribbed pump forend
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.024f, 0.21f}, {0.018f, 0.032f, 0.13f}, matFurniture, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.028f, 0.05f}, {0.003f, 0.010f, 0.004f}, matSteel, WeaponPartRole::Trigger);
+            addViewmodelBox(outScene, slotIdx, {0.020f, 0.010f, -0.02f}, {0.005f, 0.010f, 0.036f}, matBolt, WeaponPartRole::Bolt);
+
+            slot.muzzleLocalPos = {0.0f, 0.020f, -0.64f};
+            slot.ejectionPortLocalPos = {0.024f, 0.012f, -0.02f};
+            slot.opticMountLocalPos = {0.0f, 0.036f, -0.02f};
+            slot.rightHandAnchor = {0.0f, -0.036f, 0.10f};
+            slot.leftHandAnchor = {0.0f, -0.016f, -0.34f};
+            slot.magAnchor = {0.0f, -0.016f, -0.10f};
+            slot.chargingHandleAnchor = {0.0f, -0.006f, -0.34f};
+            break;
+        }
+        case WarzoneWeaponId::Renetti: {
+            // Fallback 9mm Tactical Pistol if pistol.glb unavailable
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.014f, -0.05f}, {0.015f, 0.017f, 0.115f}, matReceiver, WeaponPartRole::Bolt); // reciprocating slide
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.004f, -0.04f}, {0.014f, 0.012f, 0.105f}, matFurniture, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.056f, 0.035f}, {0.014f, 0.050f, 0.021f}, matFurniture, WeaponPartRole::Body, gripTilt);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.068f, 0.035f}, {0.011f, 0.046f, 0.016f}, matSteel, WeaponPartRole::Magazine, gripTilt);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.026f, -0.005f}, {0.003f, 0.010f, 0.004f}, matSteel, WeaponPartRole::Trigger);
+
+            slot.muzzleLocalPos = {0.0f, 0.014f, -0.18f};
+            slot.ejectionPortLocalPos = {0.018f, 0.018f, -0.02f};
+            slot.opticMountLocalPos = {0.0f, 0.032f, 0.00f};
+            slot.rightHandAnchor = {0.0f, -0.056f, 0.035f};
+            slot.leftHandAnchor = {-0.012f, -0.052f, 0.025f};
+            slot.magAnchor = {0.0f, -0.068f, 0.035f};
+            slot.chargingHandleAnchor = {0.0f, 0.014f, -0.02f};
+            slot.hasOpticMount = false;
+            slot.adsPose = {0.0f, -0.032f, -0.22f};
+            slot.hasCustomAdsPose = true;
+            break;
+        }
+        case WarzoneWeaponId::Mcw:
+        default: {
+            // MCW (Bushmaster ACR 5.56) — Monolithic FDE/tan upper receiver, quad-vented M-LOK handguard, folding ACR stock
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.012f, -0.02f}, {0.025f, 0.036f, 0.17f}, matReceiver, WeaponPartRole::Body); // monolithic FDE upper
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.018f, 0.00f}, {0.022f, 0.016f, 0.12f}, matFurniture, WeaponPartRole::Body); // polymer lower
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.048f, -0.10f}, {0.012f, 0.005f, 0.28f}, matSteel, WeaponPartRole::Body); // full monolithic rail
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.012f, -0.29f}, {0.022f, 0.025f, 0.145f}, matReceiver, WeaponPartRole::Body); // ACR handguard
+            addCyl({0.0f, 0.014f, -0.43f}, {0.0f, 0.014f, -0.56f}, 0.0105f, 0.0095f, matSteel, WeaponPartRole::Body, 12);
+            addCyl({0.0f, 0.014f, -0.56f}, {0.0f, 0.014f, -0.61f}, 0.013f, 0.013f, matSteel, WeaponPartRole::Body, 10); // compensator
+            // Iconic ACR folding "Ugg-boot" polymer stock + grip
+            addViewmodelBox(outScene, slotIdx, {0.0f, 0.004f, 0.22f}, {0.020f, 0.032f, 0.105f}, matReceiver, WeaponPartRole::Body);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.056f, 0.075f}, {0.015f, 0.048f, 0.020f}, matFurniture, WeaponPartRole::Body, gripTilt);
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.030f, 0.035f}, {0.003f, 0.011f, 0.004f}, matSteel, WeaponPartRole::Trigger);
+            // PMAG 30-round polymer magazine
+            addViewmodelBox(outScene, slotIdx, {0.0f, -0.094f, -0.065f}, {0.014f, 0.074f, 0.028f}, matFurniture, WeaponPartRole::Magazine,
+                            glm::rotate(glm::mat4(1.0f), glm::radians(9.0f), {1.0f, 0.0f, 0.0f}));
+            // Forward non-reciprocating ACR side charging handle
+            addViewmodelBox(outScene, slotIdx, {-0.026f, 0.024f, -0.17f}, {0.012f, 0.006f, 0.016f}, matBolt, WeaponPartRole::ChargingHandle);
+            addViewmodelBox(outScene, slotIdx, {0.022f, 0.016f, -0.03f}, {0.006f, 0.012f, 0.036f}, matBolt, WeaponPartRole::Bolt);
+
+            slot.muzzleLocalPos = {0.0f, 0.014f, -0.63f};
+            slot.ejectionPortLocalPos = {0.026f, 0.016f, -0.03f};
+            slot.opticMountLocalPos = {0.0f, 0.052f, -0.04f};
+            slot.rightHandAnchor = {0.0f, -0.056f, 0.075f};
+            slot.leftHandAnchor = {0.0f, -0.016f, -0.29f};
+            slot.magAnchor = {0.0f, -0.094f, -0.065f};
+            slot.chargingHandleAnchor = {-0.026f, 0.024f, -0.17f};
+            break;
+        }
+    }
+}
+
 void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slotIdx) {
     if (slotIdx >= LoadedSceneData::kMaxWeaponSlots) {
         return;

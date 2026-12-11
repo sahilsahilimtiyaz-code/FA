@@ -53,8 +53,10 @@ struct CombatRenderState {
     bool loadReady = true;
     GameMapId selectedMapId = GameMapId::ArborValeBr;
     GameMapId loadedMapId = GameMapId::ArborValeBr;
-    const char* primaryWeaponName = "M4A1";
-    const char* secondaryWeaponName = "MP5-9MM";
+    const char* primaryWeaponName = "MCW";
+    const char* secondaryWeaponName = "LACHMANN SUB";
+    WarzoneWeaponId primaryWeaponId = WarzoneWeaponId::Mcw;
+    WarzoneWeaponId secondaryWeaponId = WarzoneWeaponId::LachmannSub;
     i32 frontendFlashBtn = -1;
     f32 frontendFlashTimer = 0.0f;
 
@@ -74,6 +76,7 @@ struct CombatRenderState {
     f32 swapFlash = 0.0f;
     f32 inspectFlash = 0.0f;
     f32 qualityFlash = 0.0f;
+    bool hitMarkerArmorBreak = false;
     const DamageIndicatorArc* damageArcs = nullptr;
     u32 damageArcCount = 0;
     bool temperedPerkEnabled = false;
@@ -85,6 +88,11 @@ struct CombatRenderState {
     bool settingsOpen = false;
     i32 settingsFlashRow = -1;
     f32 settingsFlashTimer = 0.0f;
+    bool armoryOpen = false;
+    u32 armoryTargetSlot = 0;
+    u32 armoryClassFilter = 0;
+    i32 armoryFlashWeapon = -1;
+    f32 armoryFlashTimer = 0.0f;
 };
 
 class ForwardRenderer {

@@ -18,6 +18,7 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     vec4 muzzleLightColorInt;
     mat4 viewmodelViewProj;
     mat4 invViewProj;
+    vec4 inspectParams;
 } frame;
 
 layout(location = 0) out vec4 outColor;
@@ -47,32 +48,32 @@ void main() {
         col = mix(col, coreCol, core);
         outColor = vec4(col, alpha);
     } else {
-        // Dual-octave curling gunsmoke wisp in linear HDR (warm-lit by muzzle flash + sunlit rim)
+        // Warzone translucent wispy muzzle gas curl (soft feathered core, never an opaque grey disc)
         float angle = atan(p.y, p.x);
-        float tPhase = frame.cameraPos.w * 1.45;
+        float tPhase = frame.cameraPos.w * 1.85;
         vec2 swirl = vec2(
-            sin(p.y * 4.2 + inWorldPos.x * 6.5 + tPhase) * 0.14,
-            cos(p.x * 3.9 - inWorldPos.z * 7.2 - tPhase * 0.8) * 0.14);
+            sin(p.y * 4.4 + inWorldPos.x * 7.0 + tPhase) * 0.16,
+            cos(p.x * 4.1 - inWorldPos.z * 7.6 - tPhase * 0.85) * 0.16);
         float warpedR = length(p + swirl);
-        float wisp = 0.74 + 0.15 * sin(angle * 3.0 + inWorldPos.x * 8.0 + tPhase * 0.6)
-                          + 0.09 * cos(angle * 5.0 - inWorldPos.z * 10.5 - tPhase)
-                          + 0.06 * sin(angle * 7.0 + inWorldPos.y * 12.0);
-        float radial = clamp(1.0 - warpedR / max(wisp, 0.24), 0.0, 1.0);
-        float billow = 0.78 + 0.22 * sin(p.x * 5.5 + inWorldPos.z * 9.0) * cos(p.y * 5.5 - inWorldPos.x * 9.0);
-        float feather = pow(radial * radial * (3.0 - 2.0 * radial), 1.15) * billow;
+        float wisp = 0.68 + 0.16 * sin(angle * 3.0 + inWorldPos.x * 8.5 + tPhase * 0.7)
+                          + 0.10 * cos(angle * 5.0 - inWorldPos.z * 11.0 - tPhase)
+                          + 0.06 * sin(angle * 7.0 + inWorldPos.y * 12.5);
+        float radial = clamp(1.0 - warpedR / max(wisp, 0.22), 0.0, 1.0);
+        float billow = 0.72 + 0.28 * sin(p.x * 6.0 + inWorldPos.z * 9.5) * cos(p.y * 6.0 - inWorldPos.x * 9.5);
+        float feather = pow(radial * radial * (3.0 - 2.0 * radial), 1.45) * billow;
 
         float topScatter = clamp(p.y * 0.5 + 0.55, 0.25, 1.15);
-        vec3 skyAmb = mix(frame.shCoeffs[1].rgb, frame.shCoeffs[0].rgb, 0.68) * 0.92;
-        vec3 sunLit = frame.sunColor.rgb * (0.58 * topScatter);
+        vec3 skyAmb = mix(frame.shCoeffs[1].rgb, frame.shCoeffs[0].rgb, 0.72) * 0.88;
+        vec3 sunLit = frame.sunColor.rgb * (0.62 * topScatter);
         vec3 smokeLit = inColor.rgb * (skyAmb + sunLit);
 
-        // Warm golden-orange forward scatter from active muzzle flash (pushes into HDR Bloom)
+        // Warm golden-amber forward scatter from active muzzle flash
         if (frame.muzzleLightColorInt.w > 0.001) {
             float mDist = length(frame.muzzleLightPosRadius.xyz - inWorldPos);
-            float mAtt = 1.0 / (1.0 + mDist * mDist * 5.5);
-            smokeLit += frame.muzzleLightColorInt.rgb * (frame.muzzleLightColorInt.w * mAtt * 0.58);
+            float mAtt = 1.0 / (1.0 + mDist * mDist * 6.2);
+            smokeLit += frame.muzzleLightColorInt.rgb * (frame.muzzleLightColorInt.w * mAtt * 0.52);
         }
 
-        outColor = vec4(smokeLit, clamp(inColor.a * feather, 0.0, 0.92));
+        outColor = vec4(smokeLit, clamp(inColor.a * feather, 0.0, 0.42));
     }
 }

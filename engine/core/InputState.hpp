@@ -30,10 +30,12 @@ struct InputState {
     bool toggleTelemetryPressed = false;
     bool telemetryPillHeld = false;
 
-    // Cycle quality profile debug trigger & interactive Graphics Settings menu
+    // Cycle quality profile debug trigger, Graphics Settings & Warzone Armory modals
     bool cycleQualityPressed = false;
     bool toggleSettingsPressed = false;
     bool settingsBtnHeld = false;
+    bool toggleArmoryPressed = false;
+    bool armoryBtnHeld = false;
     bool uiTapJustPressed = false;
     f32 uiTapX = 0.0f;
     f32 uiTapY = 0.0f;

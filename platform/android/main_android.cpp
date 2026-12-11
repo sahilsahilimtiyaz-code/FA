@@ -47,6 +47,7 @@ struct TouchState {
     int32_t swapPointerId = -1;
     int32_t inspectPointerId = -1;
     int32_t qualityPointerId = -1;
+    int32_t armoryPointerId = -1;
     int32_t telemetryPointerId = -1;
 
     g68::f32 moveOriginX = 0.0f;
@@ -98,11 +99,19 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.touch.telemetryPointerId = ptr.id;
                 rt.input.telemetryPillHeld = true;
                 rt.input.toggleTelemetryPressed = true;
+            } else if (layout.hudArmoryBtn.contains(x, y)) {
+                rt.touch.armoryPointerId = ptr.id;
+                rt.input.armoryBtnHeld = true;
+                rt.input.toggleArmoryPressed = true;
             } else if (layout.qualityBtn.contains(x, y)) {
                 rt.touch.qualityPointerId = ptr.id;
                 rt.input.qualityHeld = true;
                 rt.input.settingsBtnHeld = true;
                 rt.input.toggleSettingsPressed = true;
+            } else if (layout.hudSlot0Btn.contains(x, y)) {
+                rt.input.selectWeaponSlot = 0;
+            } else if (layout.hudSlot1Btn.contains(x, y)) {
+                rt.input.selectWeaponSlot = 1;
             } else if (rt.engine->isFiringRangeActive() && layout.rangeArmorBtn.contains(x, y)) {
                 rt.input.rangeCycleArmorPressed = true;
             } else if (rt.engine->isFiringRangeActive() && layout.rangeMoveBtn.contains(x, y)) {
@@ -221,6 +230,10 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.input.qualityHeld = false;
                 rt.input.settingsBtnHeld = false;
             }
+            if (id == rt.touch.armoryPointerId) {
+                rt.touch.armoryPointerId = -1;
+                rt.input.armoryBtnHeld = false;
+            }
             if (id == rt.touch.telemetryPointerId) {
                 rt.touch.telemetryPointerId = -1;
                 rt.input.telemetryPillHeld = false;
@@ -237,6 +250,7 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             releaseId(rt.touch.swapPointerId);
             releaseId(rt.touch.inspectPointerId);
             releaseId(rt.touch.qualityPointerId);
+            releaseId(rt.touch.armoryPointerId);
             releaseId(rt.touch.telemetryPointerId);
         } else if (actionIndex >= 0 && actionIndex < static_cast<int32_t>(ev.pointerCount)) {
             releaseId(ev.pointers[actionIndex].id);
