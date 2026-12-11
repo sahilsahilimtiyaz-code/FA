@@ -16,7 +16,7 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     }
 
     m_hud.init();
-    if (!m_renderer.initCore(platform, preferFifo, m_hud)) {
+    if (!m_renderer.initCore(platform, preferFifo, m_hud, isAndroid)) {
         return false;
     }
 

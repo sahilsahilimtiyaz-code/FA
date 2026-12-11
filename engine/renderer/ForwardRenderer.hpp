@@ -92,7 +92,7 @@ public:
 
     // Phase 1 core init: creates swapchain, descriptors, render passes, pipelines, font atlas & fallback resources
     // so the Main Loading Screen can render immediately on frame 1.
-    bool initCore(const PlatformServices& platform, bool preferFifo, const TelemetryHud& hud);
+    bool initCore(const PlatformServices& platform, bool preferFifo, const TelemetryHud& hud, bool isAndroid = false);
 
     // Uploads (or swaps on map change) world geometry, PBR textures, HDRI cubemap, materials, and spatial culler.
     bool uploadWorldScene(const LoadedSceneData& sceneData, const MapManifest& manifest);
@@ -134,7 +134,7 @@ private:
 
     bool createDescriptorLayoutsAndPool();
     bool uploadCoreAssets(const TelemetryHud& hud);
-    bool uploadStaticGeometry(const LoadedSceneData& sceneData);
+    bool uploadStaticGeometry(const std::vector<Vertex>& vertices, const std::vector<u32>& indices);
     bool uploadSceneTexturesAndMaterials(const LoadedSceneData& sceneData);
     bool createSamplers();
     bool createRenderPasses();

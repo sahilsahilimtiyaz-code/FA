@@ -1,121 +1,108 @@
 #version 450
 
-layout(location = 0) in vec2 inUv;
+precision mediump float;
 
-layout(set = 0, binding = 0) uniform sampler2D sceneDepthTex;
+layout(set = 0, binding = 0) uniform highp sampler2D depthTex;
 
-layout(push_constant) uniform SsaoPush {
-    mat4 invProj;      // Inverse perspective projection (Vulkan Y-flipped, depth [0..1])
-    vec4 texelParams;  // x = invDepthW, y = invDepthH, z = nearPlane, w = farPlane
-    vec4 aoParams;     // x = radiusMeters, y = biasMeters, z = intensity, w = maxDistMeters
+layout(push_constant) uniform SsaoPC {
+    highp mat4 invProj;
+    highp vec4 texelParams; // xy = invDepthSize, z = nearZ, w = farZ
+    mediump vec4 aoParams;  // x = radiusMeters, y = bias, z = power, w = maxFadeDist
 } pc;
 
-layout(location = 0) out float outAo;
+layout(location = 0) in highp vec2 inUv;
+layout(location = 0) out mediump vec4 outAo;
 
-vec3 reconstructViewPos(vec2 uv, float rawDepth) {
-    // World geometry is rendered into viewport depth range [0.10, 1.00]; unmap to standard NDC [0, 1]
-    float ndcDepth = clamp((rawDepth - 0.10) / 0.90, 0.0, 1.0);
-    vec4 clip = vec4(uv * 2.0 - 1.0, ndcDepth, 1.0);
-    vec4 view = pc.invProj * clip;
-    return view.xyz / max(abs(view.w), 1e-5) * sign(view.w);
+// Reconstruct view-space position from Vulkan depth [0, 1] (remapped from world viewport [0.10, 1.0] when SSAO runs)
+highp vec3 viewPosFromDepth(highp vec2 uv, highp float rawDepth) {
+    highp float ndcZ = clamp((rawDepth - 0.10) / 0.90, 0.0, 1.0);
+    highp vec4 clip = vec4(uv * 2.0 - 1.0, ndcZ, 1.0);
+    highp vec4 view = pc.invProj * clip;
+    return view.xyz / max(view.w, 0.00001);
 }
 
-// Fast Jimenez interleaved gradient noise (zero LUT texture bandwidth on mobile TBDR)
-float interleavedGradientNoise(vec2 pixelPos) {
-    vec3 magic = vec3(0.06711056, 0.00583715, 52.9829189);
-    return fract(magic.z * fract(dot(pixelPos, magic.xy)));
+// Fast screen-space Interleaved Gradient Noise (Jimenez 2014)
+float ign(highp vec2 p) {
+    return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
 }
-
-// 8-direction golden-angle unit disk kernel
-const vec2 KERNEL[8] = vec2[](
-    vec2( 1.0000,  0.0000),
-    vec2(-0.7374,  0.6755),
-    vec2( 0.0875, -0.9962),
-    vec2( 0.6088,  0.7934),
-    vec2(-0.9848, -0.1736),
-    vec2( 0.8434, -0.5373),
-    vec2(-0.2588,  0.9659),
-    vec2(-0.4540, -0.8910)
-);
-
-const float RADII[8] = float[](
-    0.22, 0.34, 0.46, 0.58, 0.70, 0.81, 0.91, 1.00
-);
 
 void main() {
-    float centerDepth = texture(sceneDepthTex, inUv).r;
-    // Skip 1P viewmodel ([0.00..0.08]) and skybox (1.0)
-    if (centerDepth < 0.095 || centerDepth >= 0.9994) {
-        outAo = 1.0;
+    highp float centerDepth = texture(depthTex, inUv).r;
+    // Skip skybox (depth >= 0.9995) and first-person weapon viewmodel ([0.0, 0.08] depth band)
+    if (centerDepth >= 0.9995 || centerDepth < 0.095) {
+        outAo = vec4(1.0);
         return;
     }
 
-    vec3 viewPos = reconstructViewPos(inUv, centerDepth);
-    float dist = -viewPos.z;
-    if (dist < 0.35 || dist > pc.aoParams.w) {
-        outAo = 1.0;
+    highp vec3 P = viewPosFromDepth(inUv, centerDepth);
+    highp float viewDist = abs(P.z);
+    if (viewDist > float(pc.aoParams.w)) {
+        outAo = vec4(1.0);
         return;
     }
 
-    // Edge-preserving view-space normal from closest depth neighbors (prevents corner/edge halos)
-    vec2 texel = pc.texelParams.xy * 1.5;
-    vec2 uvL = clamp(inUv - vec2(texel.x, 0.0), vec2(0.001), vec2(0.999));
-    vec2 uvR = clamp(inUv + vec2(texel.x, 0.0), vec2(0.001), vec2(0.999));
-    vec2 uvU = clamp(inUv - vec2(0.0, texel.y), vec2(0.001), vec2(0.999));
-    vec2 uvD = clamp(inUv + vec2(0.0, texel.y), vec2(0.001), vec2(0.999));
+    // Reconstruct geometric normal from neighbor depth samples
+    highp vec2 dx = vec2(pc.texelParams.x * 2.0, 0.0);
+    highp vec2 dy = vec2(0.0, pc.texelParams.y * 2.0);
+    highp float dR = texture(depthTex, inUv + dx).r;
+    highp float dL = texture(depthTex, inUv - dx).r;
+    highp float dU = texture(depthTex, inUv - dy).r;
+    highp float dD = texture(depthTex, inUv + dy).r;
 
-    float dL = texture(sceneDepthTex, uvL).r;
-    float dR = texture(sceneDepthTex, uvR).r;
-    float dU = texture(sceneDepthTex, uvU).r;
-    float dD = texture(sceneDepthTex, uvD).r;
-    if (dL < 0.095) dL = centerDepth;
-    if (dR < 0.095) dR = centerDepth;
-    if (dU < 0.095) dU = centerDepth;
-    if (dD < 0.095) dD = centerDepth;
+    highp vec3 Pr = viewPosFromDepth(inUv + dx, dR);
+    highp vec3 Pl = viewPosFromDepth(inUv - dx, dL);
+    highp vec3 Pu = viewPosFromDepth(inUv - dy, dU);
+    highp vec3 Pd = viewPosFromDepth(inUv + dy, dD);
 
-    vec3 pL = reconstructViewPos(uvL, dL);
-    vec3 pR = reconstructViewPos(uvR, dR);
-    vec3 pU = reconstructViewPos(uvU, dU);
-    vec3 pD = reconstructViewPos(uvD, dD);
+    highp vec3 dPdx = (abs(dR - centerDepth) < abs(dL - centerDepth)) ? (Pr - P) : (P - Pl);
+    highp vec3 dPdy = (abs(dD - centerDepth) < abs(dU - centerDepth)) ? (Pd - P) : (P - Pu);
+    vec3 N = normalize(vec3(cross(dPdx, dPdy)));
+    if (dot(N, vec3(-P)) < 0.0) {
+        N = -N;
+    }
 
-    vec3 dX = (abs(pR.z - viewPos.z) < abs(pL.z - viewPos.z)) ? (pR - viewPos) : (viewPos - pL);
-    vec3 dY = (abs(pD.z - viewPos.z) < abs(pU.z - viewPos.z)) ? (pD - viewPos) : (viewPos - pU);
-    // Vulkan UV +Y points down, so cross(dY, dX) points toward camera (+Z in view space)
-    vec3 viewNormal = normalize(cross(dY, dX) + vec3(0.0, 0.0, 1e-5));
+    // Project world-space radius to screen-space UV radius
+    float radiusMeters = float(pc.aoParams.x);
+    highp float screenRad = clamp((radiusMeters * 0.42) / max(viewDist, 0.45), 0.004, 0.055);
+    float angle0 = ign(gl_FragCoord.xy) * 6.2831853;
+    float c0 = cos(angle0);
+    float s0 = sin(angle0);
+    mat2 rot = mat2(c0, -s0, s0, c0);
 
-    // Perspective-projected screen-space sampling radius, clamped for mobile cache locality
-    float worldRadius = pc.aoParams.x;
-    float bias = pc.aoParams.y + dist * 0.004;
-    float projScale = 0.68 / max(dist, 0.45);
-    vec2 aspectScale = vec2(pc.texelParams.x / max(pc.texelParams.y, 1e-6), 1.0);
-    vec2 screenRadius = clamp(vec2(worldRadius * projScale) * aspectScale, vec2(0.004), vec2(0.055));
-
-    float angle = interleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
-    float ca = cos(angle);
-    float sa = sin(angle);
-    mat2 rot = mat2(ca, -sa, sa, ca);
+    const vec2 kKernel[8] = vec2[8](
+        vec2( 0.25,  0.10),
+        vec2(-0.18,  0.34),
+        vec2(-0.42, -0.15),
+        vec2( 0.12, -0.48),
+        vec2( 0.58,  0.28),
+        vec2(-0.36,  0.64),
+        vec2(-0.74, -0.32),
+        vec2( 0.44, -0.78)
+    );
 
     float occ = 0.0;
+    float weightSum = 0.001;
+    float bias = float(pc.aoParams.y);
     for (int i = 0; i < 8; ++i) {
-        vec2 offset = (rot * KERNEL[i]) * (screenRadius * RADII[i]);
-        vec2 sUv = clamp(inUv + offset, vec2(0.002), vec2(0.998));
-        float sDepth = texture(sceneDepthTex, sUv).r;
-        if (sDepth < 0.095 || sDepth >= 0.9994) {
+        highp vec2 dir = rot * kKernel[i];
+        highp vec2 suv = clamp(inUv + dir * screenRad, vec2(0.002), vec2(0.998));
+        highp float sd = texture(depthTex, suv).r;
+        if (sd < 0.095 || sd >= 0.9995) {
             continue;
         }
-        vec3 sPos = reconstructViewPos(sUv, sDepth);
-        vec3 v = sPos - viewPos;
-        float vLen2 = dot(v, v);
-        float vLen = sqrt(max(vLen2, 1e-6));
-        float ndotv = dot(viewNormal, v / vLen);
-
-        // Horizon-based elevation falloff + smooth distance attenuation to eliminate silhouette halos
-        float rangeFade = clamp(1.0 - vLen / (worldRadius * 1.45), 0.0, 1.0);
-        float horizon = max(ndotv - bias, 0.0);
-        occ += horizon * rangeFade * rangeFade;
+        highp vec3 S = viewPosFromDepth(suv, sd);
+        vec3 v = vec3(S - P);
+        float lenSq = dot(v, v);
+        float invLen = inversesqrt(max(lenSq, 0.0001));
+        float dist = lenSq * invLen;
+        float ndotv = dot(N, v * invLen);
+        float rangeAtten = clamp(1.0 - (dist / (radiusMeters * 1.45)), 0.0, 1.0);
+        occ += max(ndotv - bias, 0.0) * rangeAtten * rangeAtten;
+        weightSum += 1.0;
     }
 
-    float distFade = 1.0 - smoothstep(pc.aoParams.w * 0.70, pc.aoParams.w, dist);
-    float rawAo = clamp(1.0 - (occ / 8.0) * pc.aoParams.z * distFade, 0.18, 1.0);
-    outAo = rawAo;
+    float rawAo = clamp(1.0 - (occ / weightSum) * 1.95, 0.0, 1.0);
+    float distFade = 1.0 - smoothstep(float(pc.aoParams.w) * 0.65, float(pc.aoParams.w), float(viewDist));
+    float finalAo = mix(1.0, pow(rawAo, float(pc.aoParams.z)), distFade);
+    outAo = vec4(finalAo, finalAo, finalAo, 1.0);
 }

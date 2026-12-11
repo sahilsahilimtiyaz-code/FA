@@ -1,43 +1,42 @@
 #version 450
 
-layout(location = 0) in vec3 inWorldDir;
+precision mediump float;
 
 layout(std140, set = 0, binding = 0) uniform FrameUBO {
-    mat4 viewProj;
-    mat4 preTransform;
-    mat4 lightViewProj;
-    vec4 cameraPos;             // xyz = pos, w = time
-    vec4 sunDir;                // xyz = normalized dir toward sun, w = intensity
-    vec4 sunColor;              // rgb = sun color, a = ambient strength
-    vec4 shCoeffs[4];           // 0: skyColor, 1: groundColor, 2: horizonColor, 3: fogColor
-    vec4 shadowParams;          // x = invShadowRes, y = bias, z = normalBias, w = outputSrgbEncode
-    vec4 muzzleLightPosRadius;  // xyz = world pos, w = radius
-    vec4 muzzleLightColorInt;   // rgb = color, w = intensity
-    mat4 viewmodelViewProj;
-    mat4 invViewProj;
+    highp mat4 viewProj;
+    highp mat4 preTransform;
+    highp mat4 lightViewProj;
+    highp vec4 cameraPos;             // xyz = pos, w = time
+    mediump vec4 sunDir;              // xyz = normalized dir toward sun, w = intensity
+    mediump vec4 sunColor;            // rgb = sun color, a = ambient strength
+    mediump vec4 shCoeffs[4];         // 0: skyColor, 1: groundColor, 2: horizonColor, 3: fogColor
+    highp vec4 shadowParams;
+    highp vec4 muzzleLightPosRadius;
+    mediump vec4 muzzleLightColorInt;
+    highp mat4 viewmodelViewProj;
+    highp mat4 invViewProj;
 } frame;
 
-layout(set = 0, binding = 3) uniform samplerCube envCubemap;
+layout(set = 0, binding = 3) uniform mediump samplerCube envCubemap;
 
-layout(location = 0) out vec4 outColor;
+layout(location = 0) in highp vec3 inWorldDir;
+layout(location = 0) out mediump vec4 outColor;
 
 void main() {
-    vec3 V = normalize(inWorldDir);
-    vec3 sunDir = normalize(frame.sunDir.xyz);
+    vec3 dir = normalize(vec3(inWorldDir));
+    // Sample base mip of prefiltered HDRI skybox cubemap
+    vec3 sky = textureLod(envCubemap, dir, 0.0).rgb;
 
-    // Sample real preloaded Poly Haven HDRI skybox (mip 0 = full-res linear HDR)
-    vec3 sky = textureLod(envCubemap, V, 0.0).rgb;
+    // Subtle crisp atmospheric sun disc + Mie forward halo aligned with directional light
+    vec3 sunDir = frame.sunDir.xyz;
+    float sunDot = max(dot(dir, sunDir), 0.0);
+    float sunDisc = smoothstep(0.99935, 0.99985, sunDot);
+    float sunHalo = pow(sunDot, 128.0) * 0.55 + pow(sunDot, 14.0) * 0.08;
+    sky += frame.sunColor.rgb * (sunDisc * 12.0 + sunHalo * 1.45);
 
-    // Reinforce crisp late-afternoon solar disc & golden corona aligned with directional shadows
-    float mu = max(dot(V, sunDir), 0.0);
-    float corona = pow(mu, 42.0) * 0.65 + pow(mu, 220.0) * 1.45;
-    float sunDisc = smoothstep(0.99945, 0.99982, dot(V, sunDir)) * 9.0;
-    sky += frame.sunColor.rgb * (corona + sunDisc);
+    // Horizon haze band matching PBR exponential distance fog (frame.shCoeffs[3])
+    float horizon = pow(1.0 - abs(dir.y), 6.0);
+    sky = mix(sky, frame.shCoeffs[3].rgb, horizon * 0.24);
 
-    // Soft atmospheric horizon haze so distant perimeter rooftops sit naturally in the HDR sky
-    float horizonBand = exp(-abs(V.y) * 11.0);
-    sky = mix(sky, mix(frame.shCoeffs[3].rgb, frame.sunColor.rgb * 0.95, pow(mu, 4.0) * 0.45), horizonBand * 0.22);
-
-    // Output linear HDR directly to R16G16B16A16_SFLOAT offscreen buffer (Bloom + ACES happen in resolve pass)
-    outColor = vec4(max(sky, vec3(0.0)), 1.0);
+    outColor = vec4(sky, 1.0);
 }

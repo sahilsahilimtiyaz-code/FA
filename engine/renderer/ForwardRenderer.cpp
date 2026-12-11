@@ -1,4 +1,5 @@
 #include "engine/renderer/ForwardRenderer.hpp"
+#include "engine/renderer/StaticBatcher.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <array>
@@ -114,11 +115,16 @@ void ForwardRenderer::destroyGpuTexture(GpuTexture& t) {
     t.alloc = VK_NULL_HANDLE;
 }
 
-bool ForwardRenderer::initCore(const PlatformServices& platform, bool preferFifo, const TelemetryHud& hud) {
+bool ForwardRenderer::initCore(const PlatformServices& platform, bool preferFifo, const TelemetryHud& hud, bool isAndroid) {
     m_platform = &platform;
     m_preferFifo = preferFifo;
     m_sceneReady = false;
     m_envCubemapLoaded = false;
+
+    // Default Android mobile GPUs to Balanced 60 FPS (1024x1024 shadows, 85% scale, TBDR transient depth, SSAO OFF)
+    // so midrange Mali/Adreno devices hit locked 60 FPS out of the box (Ultra remains selectable in Settings).
+    m_quality = GraphicsQualityProfile::fromTier(
+        isAndroid ? QualityTier::Balanced_60FPS : QualityTier::Ultra_Flagship_120FPS);
 
     m_visibleWorldIndices.init(8192);
     m_visibleProxyIndices.init(512);
@@ -249,8 +255,21 @@ void ForwardRenderer::unloadWorldScene() {
 bool ForwardRenderer::uploadWorldScene(const LoadedSceneData& sceneData, const MapManifest& manifest) {
     unloadWorldScene();
 
-    m_submeshes = sceneData.submeshes;
-    m_worldInstances = sceneData.instances;
+    // Merge static map architecture & props sharing material/lightmap/HLOD within 24m spatial chunks
+    // into shared VBO batches to cut draw calls dramatically while keeping tight CPU frustum culling.
+    std::vector<Vertex> batchedVertices;
+    std::vector<u32> batchedIndices;
+    const StaticBatchStats batchStats = StaticBatcher::buildMergedStaticWorld(
+        sceneData.vertices, sceneData.indices, sceneData.submeshes, sceneData.instances,
+        batchedVertices, batchedIndices, m_submeshes, m_worldInstances);
+
+    if (m_platform) {
+        m_platform->logInfo("Renderer",
+                            "StaticBatcher: %u -> %u world instances (%u merged material chunks from %u props)",
+                            batchStats.originalInstances, batchStats.batchedInstances,
+                            batchStats.mergedGroups, batchStats.mergedSourceInstances);
+    }
+
     m_hlodProxies = sceneData.hlodProxies;
     for (u32 s = 0; s < LoadedSceneData::kMaxWeaponSlots; ++s) {
         m_weaponSlotParts[s] = sceneData.weaponSlots[s].parts;
@@ -280,7 +299,7 @@ bool ForwardRenderer::uploadWorldScene(const LoadedSceneData& sceneData, const M
         m_visibleProxyIndices.init(m_hlodProxies.size());
     }
 
-    if (!uploadStaticGeometry(sceneData)) {
+    if (!uploadStaticGeometry(batchedVertices, batchedIndices)) {
         return false;
     }
     if (!uploadSceneTexturesAndMaterials(sceneData)) {
@@ -675,9 +694,9 @@ void ForwardRenderer::transitionImageLayout(VkCommandBuffer cmd, VkImage img, Vk
     vkCmdPipelineBarrier(cmd, srcStage, dstStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
 }
 
-bool ForwardRenderer::uploadStaticGeometry(const LoadedSceneData& sceneData) {
-    const VkDeviceSize vbSize = sceneData.vertices.size() * sizeof(Vertex);
-    const VkDeviceSize ibSize = sceneData.indices.size() * sizeof(u32);
+bool ForwardRenderer::uploadStaticGeometry(const std::vector<Vertex>& vertices, const std::vector<u32>& indices) {
+    const VkDeviceSize vbSize = vertices.size() * sizeof(Vertex);
+    const VkDeviceSize ibSize = indices.size() * sizeof(u32);
 
     auto createGpuBuffer = [&](VkDeviceSize size, const void* srcData, VkBufferUsageFlags usage,
                                VkBuffer& outBuf, VmaAllocation& outAlloc) -> bool {
@@ -724,8 +743,8 @@ bool ForwardRenderer::uploadStaticGeometry(const LoadedSceneData& sceneData) {
         return true;
     };
 
-    return createGpuBuffer(vbSize, sceneData.vertices.data(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, m_vertexBuffer, m_vertexAlloc) &&
-           createGpuBuffer(ibSize, sceneData.indices.data(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, m_indexBuffer, m_indexAlloc);
+    return createGpuBuffer(vbSize, vertices.data(), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, m_vertexBuffer, m_vertexAlloc) &&
+           createGpuBuffer(ibSize, indices.data(), VK_BUFFER_USAGE_INDEX_BUFFER_BIT, m_indexBuffer, m_indexAlloc);
 }
 
 bool ForwardRenderer::uploadCoreAssets(const TelemetryHud& hud) {
@@ -1080,10 +1099,18 @@ bool ForwardRenderer::uploadSceneTexturesAndMaterials(const LoadedSceneData& sce
             return false;
         }
 
+        // Negative occlusionStrength signals pbr_forward.frag to sample separate occlusionMap ONLY when an
+        // asset has an unpacked AO texture; all packed ORM/ARM & procedural materials use single-fetch mrMap.r.
+        const bool hasSeparateAo =
+            (md.occlusionTexIndex >= 0) &&
+            (md.occlusionTexIndex != md.mrTexIndex) &&
+            (static_cast<size_t>(md.occlusionTexIndex) < sceneData.textures.size()) &&
+            (sceneData.textures[static_cast<size_t>(md.occlusionTexIndex)].width > 1u);
+
         MaterialUniform mu;
         mu.baseColorFactor = md.baseColorFactor;
         mu.mrEmissive = {md.metallicFactor, md.roughnessFactor, md.emissiveStrength, md.alphaCutoff};
-        mu.emissiveFactor = glm::vec4(md.emissiveFactor, md.occlusionStrength);
+        mu.emissiveFactor = glm::vec4(md.emissiveFactor, hasSeparateAo ? -md.occlusionStrength : md.occlusionStrength);
         mu.detailParams = {static_cast<f32>(md.surfaceClass), md.detailStrength, md.edgeWear, md.grainScale};
         std::memcpy(res.pMappedData, &mu, sizeof(mu));
 
@@ -2215,20 +2242,20 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     const glm::mat4 vmViewProj = viewmodel.weaponViewProjMatrix(fps, aspect);
     const glm::mat4 invViewProj = glm::inverse(viewProj);
 
-    // Warm Mediterranean golden-afternoon (~28 deg elevation) texel-snapped directional sun
+    // Warm gritty afternoon (~28 deg elevation) texel-snapped directional sun with tight 45m orthographic cascade
     const glm::vec3 sunDir = glm::normalize(glm::vec3(0.68f, 0.47f, 0.56f));
-    const glm::vec3 rawFocus = eyePos + camForward * 20.0f;
-    constexpr f32 kShadowHalfExtent = 44.0f;
+    const glm::vec3 rawFocus = eyePos + camForward * 14.0f;
+    constexpr f32 kShadowHalfExtent = 22.5f; // Tight 45m x 45m shadow box around the player (2x sharper at 1024x1024)
     const f32 shadowTexelWorld = (kShadowHalfExtent * 2.0f) / static_cast<f32>(std::max(1u, m_quality.shadowMapResolution));
 
-    const glm::mat4 baseLightView = glm::lookAt(sunDir * 88.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::mat4 baseLightView = glm::lookAt(sunDir * 58.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     glm::vec4 focusLS = baseLightView * glm::vec4(rawFocus, 1.0f);
     focusLS.x = std::floor(focusLS.x / shadowTexelWorld) * shadowTexelWorld;
     focusLS.y = std::floor(focusLS.y / shadowTexelWorld) * shadowTexelWorld;
     const glm::vec3 snappedFocus = glm::vec3(glm::inverse(baseLightView) * focusLS);
 
-    const glm::mat4 lightView = glm::lookAt(snappedFocus + sunDir * 88.0f, snappedFocus, glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::mat4 lightProj = glm::ortho(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent, 1.0f, 195.0f);
+    const glm::mat4 lightView = glm::lookAt(snappedFocus + sunDir * 58.0f, snappedFocus, glm::vec3(0.0f, 1.0f, 0.0f));
+    glm::mat4 lightProj = glm::ortho(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent, 2.0f, 135.0f);
     lightProj[1][1] *= -1.0f;
     const glm::mat4 lightViewProj = lightProj * lightView;
 
@@ -2421,13 +2448,13 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     std::memcpy(ubo.lightViewProj, &lightViewProj[0][0], sizeof(f32) * 16);
 
     ubo.cameraPos[0] = eyePos.x; ubo.cameraPos[1] = eyePos.y; ubo.cameraPos[2] = eyePos.z; ubo.cameraPos[3] = timeSec;
-    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 3.95f;
+    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 3.65f;
 
     const f32 flash = (combat.screen == AppScreen::Playing) ? viewmodel.muzzleFlashIntensity() : 0.0f;
     ubo.sunColor[0] = 1.00f;
     ubo.sunColor[1] = 0.90f;
     ubo.sunColor[2] = 0.74f;
-    ubo.sunColor[3] = 0.58f;
+    ubo.sunColor[3] = 0.56f;
 
     ubo.shCoeffs[0][0] = 0.30f; ubo.shCoeffs[0][1] = 0.50f; ubo.shCoeffs[0][2] = 0.78f; ubo.shCoeffs[0][3] = 1.0f;
     ubo.shCoeffs[1][0] = 0.30f; ubo.shCoeffs[1][1] = 0.26f; ubo.shCoeffs[1][2] = 0.19f; ubo.shCoeffs[1][3] = 1.0f;
@@ -2623,12 +2650,17 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
 
         if (drawWorld3D) {
-            VkViewport worldVp{0.0f, 0.0f, static_cast<f32>(m_offscreenExtent.width), static_cast<f32>(m_offscreenExtent.height), 0.10f, 1.0f};
+            // On mobile TBDR (Balanced/Low 60 FPS with transient depth), render world in full [0.0, 1.0] depth,
+            // then clear depth in on-chip tile memory before rendering the 60-deg FOV 1P weapon pass.
+            // When SSAO stores world depth (Ultra), isolate world [0.10, 1.0] vs viewmodel [0.0, 0.08] so SSAO
+            // samples clean world depth without projecting wall occlusion onto the weapon.
+            const f32 worldMinDepth = m_offscreenDepthStored ? 0.10f : 0.0f;
+            VkViewport worldVp{0.0f, 0.0f, static_cast<f32>(m_offscreenExtent.width), static_cast<f32>(m_offscreenExtent.height), worldMinDepth, 1.0f};
             VkRect2D sc{{0, 0}, m_offscreenExtent};
             vkCmdSetViewport(cmd, 0, 1, &worldVp);
             vkCmdSetScissor(cmd, 0, 1, &sc);
 
-            // 1. Static world geometry + scanned props + bots + ejecting brass shells in [0.10, 1.0] depth range
+            // 1. Static batched world geometry + scanned props + bots + ejecting brass shells
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pbrOffscreenPipeline);
             recordBatches(cmd, m_drawBatches);
 
@@ -2638,7 +2670,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             vkCmdDraw(cmd, 3, 1, 0, 0);
             ++drawCallsThisFrame;
 
-            // 3. Bullet-hole decals & warm-backlit gunsmoke wisps in [0.10, 1.0] depth range
+            // 3. Bullet-hole decals & warm-backlit gunsmoke wisps
             if (particleVertCount > 0) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleOffscreenPipeline);
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
@@ -2648,7 +2680,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 ++drawCallsThisFrame;
             }
 
-            // 4. Bullet tracers, sparks & crossed-quad muzzle flash in [0.10, 1.0] depth range
+            // 4. Bullet tracers, sparks & crossed-quad muzzle flash
             if (tracerVertCount > 0) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerOffscreenPipeline);
                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
@@ -2658,9 +2690,21 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 ++drawCallsThisFrame;
             }
 
-            // 5. Dedicated 1P weapon viewmodel + holographic optic + gloved hands in [0.0, 0.08] depth range
+            // 5. Dedicated 1P weapon viewmodel + holographic optic + gloved hands (60-deg FOV, zero wall clipping)
             if (!m_viewmodelBatches.empty()) {
-                VkViewport vmVp{0.0f, 0.0f, static_cast<f32>(m_offscreenExtent.width), static_cast<f32>(m_offscreenExtent.height), 0.0f, 0.08f};
+                if (!m_offscreenDepthStored) {
+                    // On-chip TBDR tile depth clear -> full [0.0, 1.0] 24-bit depth precision for the weapon
+                    VkClearAttachment depthClear{};
+                    depthClear.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                    depthClear.clearValue.depthStencil = {1.0f, 0};
+                    VkClearRect clearRect{};
+                    clearRect.rect = {{0, 0}, m_offscreenExtent};
+                    clearRect.baseArrayLayer = 0;
+                    clearRect.layerCount = 1;
+                    vkCmdClearAttachments(cmd, 1, &depthClear, 1, &clearRect);
+                }
+                const f32 vmMaxDepth = m_offscreenDepthStored ? 0.08f : 1.0f;
+                VkViewport vmVp{0.0f, 0.0f, static_cast<f32>(m_offscreenExtent.width), static_cast<f32>(m_offscreenExtent.height), 0.0f, vmMaxDepth};
                 vkCmdSetViewport(cmd, 0, 1, &vmVp);
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_pbrOffscreenPipeline);
                 recordBatches(cmd, m_viewmodelBatches);
@@ -2794,7 +2838,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             {
                 1.0f / static_cast<f32>(m_offscreenExtent.width),
                 1.0f / static_cast<f32>(m_offscreenExtent.height),
-                1.04f,
+                0.90f, // Gritty Warzone exposure drop before ACES Filmic tone mapping
                 0.22f
             }
         };
