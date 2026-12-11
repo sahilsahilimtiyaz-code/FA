@@ -1533,6 +1533,7 @@ const char* MapLoader::mapDisplayName(GameMapId id) noexcept {
         case GameMapId::ArborValeBr:      return "ARBOR VALE";
         case GameMapId::BlacksiteArena:   return "BLACKSITE";
         case GameMapId::PortTemperaBlitz: return "PORT TEMPERA";
+        case GameMapId::DeltaFiringRange: return "BLACK SITE RANGE";
         default:                          return "ARBOR VALE";
     }
 }
@@ -1542,6 +1543,7 @@ const char* MapLoader::mapShortTag(GameMapId id) noexcept {
         case GameMapId::ArborValeBr:      return "BR";
         case GameMapId::BlacksiteArena:   return "CQB";
         case GameMapId::PortTemperaBlitz: return "BLZ";
+        case GameMapId::DeltaFiringRange: return "RNG";
         default:                          return "BR";
     }
 }
@@ -1551,6 +1553,7 @@ const char* MapLoader::mapModeLabel(GameMapId id) noexcept {
         case GameMapId::ArborValeBr:      return "BATTLE ROYALE  |  12 HOSTILES";
         case GameMapId::BlacksiteArena:   return "3-LANE CQB ARENA  |  8 HOSTILES";
         case GameMapId::PortTemperaBlitz: return "HARBOR BLITZ  |  10 HOSTILES";
+        case GameMapId::DeltaFiringRange: return "FIRING RANGE  |  10M-100M LANES";
         default:                          return "BATTLE ROYALE";
     }
 }
@@ -1560,6 +1563,7 @@ const char* MapLoader::mapSizeLabel(GameMapId id) noexcept {
         case GameMapId::ArborValeBr:      return "320X320M ISLAND  |  7 POIS";
         case GameMapId::BlacksiteArena:   return "96X96M COMPOUND  |  TOWERS";
         case GameMapId::PortTemperaBlitz: return "150X150M HARBOR  |  FAST DROP";
+        case GameMapId::DeltaFiringRange: return "108X28M BAY  |  LV.0-6 ARMOR";
         default:                          return "320X320M";
     }
 }
@@ -1569,6 +1573,7 @@ const char* MapLoader::mapSubtitle(GameMapId id) noexcept {
         case GameMapId::ArborValeBr:      return "COASTAL ISLAND  -  RIVER  -  ZONE";
         case GameMapId::BlacksiteArena:   return "CONCRETE TOWERS  -  CATWALKS";
         case GameMapId::PortTemperaBlitz: return "LIGHTHOUSE  -  DOCKS  -  FAST RING";
+        case GameMapId::DeltaFiringRange: return "LV.0-6 ARMOR  -  RAILS  -  DPS/TTK";
         default:                          return "TACTICAL COMBAT";
     }
 }
@@ -1578,6 +1583,7 @@ void MapLoader::populateBlacksiteManifest(MapManifest& outManifest) {
     outManifest.worldHalfExtent = 34.0f;
     outManifest.riverBaseZ = 999.0f;
     outManifest.hasStormZone = false;
+    outManifest.isFiringRange = false;
     outManifest.initialZoneCenter = {0.0f, 0.0f};
     outManifest.initialZoneRadius = 48.0f;
     outManifest.recommendedBotCount = 8u;
@@ -1636,12 +1642,312 @@ void MapLoader::populateBlacksiteManifest(MapManifest& outManifest) {
     };
 }
 
+void MapLoader::populateDeltaRangeManifest(MapManifest& outManifest) {
+    outManifest = MapManifest{};
+    outManifest.worldHalfExtent = 112.0f;
+    outManifest.riverBaseZ = 999.0f;
+    outManifest.hasStormZone = false;
+    outManifest.isFiringRange = true;
+    outManifest.initialZoneCenter = {0.0f, -45.0f};
+    outManifest.initialZoneRadius = 140.0f;
+    outManifest.recommendedBotCount = 0u;
+    outManifest.playerSpawn = {0.0f, 0.05f, 3.0f};
+    outManifest.playerSpawnYaw = 0.0f; // Faces -Z directly downrange toward 10m-100m lanes
+
+    outManifest.pois = {
+        {"FIRING LINE",     "BAY", {0.0f, 0.0f,   2.0f}, 10.0f, 3u},
+        {"10M SPRAY WALL",  "SPR", {9.5f, 0.0f, -10.0f},  8.0f, 2u},
+        {"MID LANES 30M",   "30M", {0.0f, 0.0f, -30.0f}, 14.0f, 2u},
+        {"LONG RANGE 100M", "100", {0.0f, 0.0f,-100.0f}, 14.0f, 3u},
+    };
+}
+
+void MapLoader::buildDeltaForceFiringRange(const PlatformServices& platform,
+                                           bool astcSupported,
+                                           i32 lightmapTexIdx,
+                                           LoadedSceneData& outScene,
+                                           MapManifest& outManifest) {
+    outScene.loadedMapName = "DELTA_FIRING_RANGE";
+    MapBuilder b{outScene, lightmapTexIdx};
+
+    // Load Poly Haven PBR textures for concrete floor, asphalt deck, brick/metal accents
+    struct PbrSet {
+        i32 albedo = -1;
+        i32 normal = -1;
+        i32 mr = -1;
+        i32 ao = -1;
+        bool loaded = false;
+    };
+    auto loadPbrSet = [&](const std::string& folder) -> PbrSet {
+        PbrSet set{};
+        ImageData img{};
+        if (TextureLoader::loadFromAsset(platform, folder + "/diffuse.jpg", true, astcSupported, img)) {
+            outScene.textures.push_back(std::move(img));
+            set.albedo = static_cast<i32>(outScene.textures.size() - 1);
+            set.loaded = true;
+        }
+        img = ImageData{};
+        if (TextureLoader::loadFromAsset(platform, folder + "/normal.jpg", false, astcSupported, img)) {
+            outScene.textures.push_back(std::move(img));
+            set.normal = static_cast<i32>(outScene.textures.size() - 1);
+        }
+        img = ImageData{};
+        if (TextureLoader::loadFromAsset(platform, folder + "/arm.jpg", false, astcSupported, img)) {
+            outScene.textures.push_back(std::move(img));
+            set.mr = static_cast<i32>(outScene.textures.size() - 1);
+            set.ao = set.mr;
+        }
+        return set;
+    };
+
+    const PbrSet pbrConcrete = loadPbrSet("textures/world/concrete");
+    const PbrSet pbrAsphalt  = loadPbrSet("textures/world/asphalt");
+    const PbrSet pbrMetal    = loadPbrSet("textures/world/metal");
+
+    const i32 fbConcrete = pbrConcrete.loaded ? pbrConcrete.albedo : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {146, 148, 146}, 10);
+    const i32 fbAsphalt  = pbrAsphalt.loaded  ? pbrAsphalt.albedo  : b.makeSurfaceTexture(128, SurfaceMaterial::Concrete, {56, 60, 64}, 10);
+    const i32 fbMetal    = pbrMetal.loaded    ? pbrMetal.albedo    : b.makeSurfaceTexture(128, SurfaceMaterial::Metal, {82, 88, 96}, 8);
+    const i32 woodTex    = b.makeSurfaceTexture(128, SurfaceMaterial::Wood, {122, 88, 56}, 12);
+    const i32 dirtTex    = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt, {94, 84, 70}, 16);
+
+    // Build custom high-contrast Spray-Pattern Calibration Board texture (white ballistic grid + concentric rings)
+    i32 sprayBoardTex = -1;
+    {
+        constexpr u32 kSz = 256u;
+        ImageData img{};
+        img.width = kSz;
+        img.height = kSz;
+        img.format = TextureFormat::R8G8B8A8_SRGB;
+        img.pixels.resize(static_cast<size_t>(kSz) * kSz * 4u);
+        for (u32 y = 0; y < kSz; ++y) {
+            for (u32 x = 0; x < kSz; ++x) {
+                const f32 u = (static_cast<f32>(x) + 0.5f) / static_cast<f32>(kSz);
+                const f32 v = (static_cast<f32>(y) + 0.5f) / static_cast<f32>(kSz);
+                const f32 dx = (u - 0.5f) * 2.0f;
+                const f32 dy = (v - 0.5f) * 2.0f;
+                const f32 r = std::hypot(dx, dy);
+
+                u8 cr = 236, cg = 238, cb = 240;
+                // Subtle tactical grid lines every 10cm
+                if ((x % 32u == 0u) || (y % 32u == 0u)) {
+                    cr = 204; cg = 210; cb = 216;
+                }
+                // Crosshair axis lines
+                if (std::abs(static_cast<i32>(x) - static_cast<i32>(kSz / 2u)) <= 1 ||
+                    std::abs(static_cast<i32>(y) - static_cast<i32>(kSz / 2u)) <= 1) {
+                    cr = 128; cg = 142; cb = 156;
+                }
+                // Concentric calibration rings
+                if (std::abs(r - 0.22f) < 0.016f || std::abs(r - 0.48f) < 0.016f || std::abs(r - 0.74f) < 0.018f) {
+                    cr = 38; cg = 44; cb = 52;
+                }
+                // Center aim bullseye dot (Delta Force teal-orange high visibility)
+                if (r < 0.055f) {
+                    cr = 232; cg = 92; cb = 34;
+                }
+                // Outer frame border
+                if (x < 6u || x >= kSz - 6u || y < 6u || y >= kSz - 6u) {
+                    cr = 44; cg = 50; cb = 58;
+                }
+                const size_t idx = (static_cast<size_t>(y) * kSz + x) * 4u;
+                img.pixels[idx + 0] = cr;
+                img.pixels[idx + 1] = cg;
+                img.pixels[idx + 2] = cb;
+                img.pixels[idx + 3] = 255;
+            }
+        }
+        TextureLoader::generateRgba8Mips(img);
+        outScene.textures.push_back(std::move(img));
+        sprayBoardTex = static_cast<i32>(outScene.textures.size() - 1);
+    }
+
+    // Core Black Site Firing Range materials
+    const u32 deckMat       = b.addMaterial({0.68f, 0.70f, 0.72f, 1.0f}, 0.04f, 0.86f, fbAsphalt,  pbrAsphalt.normal,  pbrAsphalt.mr,  pbrAsphalt.ao);
+    const u32 boothFloorMat = b.addMaterial({0.78f, 0.80f, 0.82f, 1.0f}, 0.06f, 0.74f, fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
+    const u32 wallMat       = b.addMaterial({0.62f, 0.65f, 0.68f, 1.0f}, 0.04f, 0.88f, fbConcrete, pbrConcrete.normal, pbrConcrete.mr, pbrConcrete.ao);
+    const u32 baffleMat     = b.addMaterial({0.22f, 0.25f, 0.29f, 1.0f}, 0.12f, 0.78f, fbMetal,    pbrMetal.normal,    pbrMetal.mr,    pbrMetal.ao);
+    const u32 steelMat      = b.addMaterial({0.26f, 0.29f, 0.34f, 1.0f}, 0.78f, 0.38f, fbMetal,    pbrMetal.normal,    pbrMetal.mr,    pbrMetal.ao);
+    const u32 benchTopMat   = b.addMaterial({0.58f, 0.44f, 0.30f, 1.0f}, 0.06f, 0.68f, woodTex,    -1,                 -1,             -1);
+    const u32 bermDirtMat   = b.addMaterial({0.52f, 0.46f, 0.38f, 1.0f}, 0.02f, 0.94f, dirtTex,    -1,                 -1,             -1);
+    const u32 stripeYelMat  = b.addMaterial({0.95f, 0.76f, 0.14f, 1.0f}, 0.08f, 0.50f, -1, -1, -1, -1, {0.32f, 0.25f, 0.04f}, 1.0f);
+    const u32 stripeTealMat = b.addMaterial({0.14f, 0.86f, 0.74f, 1.0f}, 0.10f, 0.42f, -1, -1, -1, -1, {0.10f, 0.58f, 0.48f}, 1.4f);
+    const u32 ledPanelMat   = b.addMaterial({0.96f, 0.98f, 1.00f, 1.0f}, 0.00f, 0.18f, -1, -1, -1, -1, {0.92f, 0.96f, 1.00f}, 2.4f);
+    const u32 sprayBoardMat = b.addMaterial({1.00f, 1.00f, 1.00f, 1.0f}, 0.02f, 0.76f, sprayBoardTex, -1, -1, -1);
+
+    // 1. Main Range Floor Deck (28m wide: x in [-14, 14], 118m long: z in [-108, 10])
+    b.addBox({-14.0f, -0.5f, -108.0f}, {14.0f, 0.0f, -1.0f}, deckMat, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 4.0f);
+    // Covered Firing Bay Floor (z in [-1.0, 9.5])
+    b.addBox({-14.0f, -0.5f, -1.0f}, {14.0f, 0.01f, 9.5f}, boothFloorMat, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 3.0f);
+
+    // 2. Concrete Containment Side Walls + Back Wall + Acoustic Ribbing
+    b.addBox({-14.6f, 0.0f, -108.0f}, {-14.0f, 6.2f, 9.5f}, wallMat, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 4.0f);
+    b.addBox({ 14.0f, 0.0f, -108.0f}, { 14.6f, 6.2f, 9.5f}, wallMat, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 4.0f);
+    b.addBox({-14.6f, 0.0f,    9.5f}, { 14.6f, 5.4f, 10.2f}, wallMat, SurfaceMaterial::Concrete, true, true, UINT32_MAX, false, 3.5f);
+
+    // Overhead Firing Bay Roof Canopy (z in [-2.2, 10.2], y in [4.2, 4.8]) + Bright Tactical LED Strips
+    b.addBox({-14.6f, 4.25f, -2.2f}, {14.6f, 4.80f, 10.2f}, baffleMat, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 3.0f);
+    for (f32 lx : {-8.0f, -3.0f, 3.0f, 8.0f}) {
+        b.addBox({lx - 1.4f, 4.16f, 0.6f}, {lx + 1.4f, 4.24f, 5.2f}, ledPanelMat, SurfaceMaterial::Metal, false, false);
+    }
+
+    // 3. Tactical Shooting Bench & Lane Dividers (open walk-through center-left so player can also walk downrange!)
+    // Center shooting bench right in front of spawn (z in [-0.35, 0.45], y = 0.92m, x in [-2.8, 2.8])
+    b.addBox({-2.8f, 0.84f, -0.35f}, { 2.8f, 0.94f, 0.45f}, benchTopMat, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.8f);
+    b.addBox({-2.6f, 0.00f, -0.25f}, {-2.4f, 0.84f, 0.35f}, steelMat, SurfaceMaterial::Metal, true, true);
+    b.addBox({ 2.4f, 0.00f, -0.25f}, { 2.6f, 0.84f, 0.35f}, steelMat, SurfaceMaterial::Metal, true, true);
+
+    // Right shooting bench (facing 10m spray board) & left gear table
+    b.addBox({ 5.2f, 0.84f, -0.35f}, {11.6f, 0.94f, 0.45f}, benchTopMat, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.8f);
+    b.addBox({ 5.4f, 0.00f, -0.25f}, { 5.6f, 0.84f, 0.35f}, steelMat, SurfaceMaterial::Metal, true, true);
+    b.addBox({11.2f, 0.00f, -0.25f}, {11.4f, 0.84f, 0.35f}, steelMat, SurfaceMaterial::Metal, true, true);
+
+    // Ballistic steel stall divider partitions flanking the center shooting stall
+    b.addBox({-4.8f, 0.0f, -1.2f}, {-4.62f, 2.35f, 3.6f}, baffleMat, SurfaceMaterial::Metal, true, true);
+    b.addBox({ 4.8f, 0.0f, -1.2f}, { 4.98f, 2.35f, 3.6f}, baffleMat, SurfaceMaterial::Metal, true, true);
+    // Glowing Delta Force teal lane accent strips on dividers
+    b.addBox({-4.61f, 1.85f, -1.15f}, {-4.59f, 1.94f, 3.55f}, stripeTealMat, SurfaceMaterial::Metal, false, false);
+    b.addBox({ 4.77f, 1.85f, -1.15f}, { 4.79f, 1.94f, 3.55f}, stripeTealMat, SurfaceMaterial::Metal, false, false);
+
+    // Safety yellow firing-line bar on the floor at z = -0.8m
+    b.addBox({-13.5f, 0.012f, -0.95f}, {13.5f, 0.025f, -0.65f}, stripeYelMat, SurfaceMaterial::Concrete, false, false);
+
+    // 4. Distance Marker Floor Stripes & Side Wall Distance Pillars at 10m, 20m, 30m, 50m, 75m, 100m
+    constexpr f32 kDistMarkers[] = {10.0f, 20.0f, 30.0f, 50.0f, 75.0f, 100.0f};
+    for (f32 dist : kDistMarkers) {
+        const f32 z = -dist;
+        // Crisp floor distance bar
+        b.addBox({-12.6f, 0.006f, z - 0.14f}, {12.6f, 0.020f, z + 0.14f},
+                 (dist == 10.0f || dist == 50.0f || dist == 100.0f) ? stripeYelMat : stripeTealMat,
+                 SurfaceMaterial::Concrete, false, false);
+        // Acoustic concrete buttress columns along left & right walls at every range increment
+        b.addBox({-14.0f, 0.0f, z - 0.45f}, {-13.1f, 6.2f, z + 0.45f}, baffleMat, SurfaceMaterial::Concrete, true, true);
+        b.addBox({ 13.1f, 0.0f, z - 0.45f}, { 14.0f, 6.2f, z + 0.45f}, baffleMat, SurfaceMaterial::Concrete, true, true);
+        // Luminous distance beacon strip on inner pillar face
+        b.addBox({-13.08f, 2.4f, z - 0.25f}, {-13.02f, 2.75f, z + 0.25f}, stripeTealMat, SurfaceMaterial::Metal, false, false);
+        b.addBox({ 13.02f, 2.4f, z - 0.25f}, { 13.08f, 2.75f, z + 0.25f}, stripeTealMat, SurfaceMaterial::Metal, false, false);
+    }
+
+    // 5. Overhead Steel Moving-Target Gantry Trusses at 20m, 30m, and 50m (y = 3.25m)
+    constexpr f32 kRailZ[] = {-20.0f, -30.0f, -50.0f};
+    for (f32 rz : kRailZ) {
+        // Main horizontal steel I-beam rail spanning x in [-13.2, 13.2]
+        b.addBox({-13.2f, 3.20f, rz - 0.16f}, {13.2f, 3.46f, rz + 0.16f}, steelMat, SurfaceMaterial::Metal, false, true);
+        // Under-slung trolley guide track
+        b.addBox({ -7.4f, 3.10f, rz - 0.06f}, { 7.4f, 3.20f, rz + 0.06f}, baffleMat, SurfaceMaterial::Metal, false, false);
+        // Glowing rail-active teal trim on truss
+        b.addBox({ -7.2f, 3.30f, rz + 0.16f}, { 7.2f, 3.37f, rz + 0.19f}, stripeTealMat, SurfaceMaterial::Metal, false, false);
+        // Side steel support stanchions
+        b.addBox({-13.2f, 0.0f, rz - 0.22f}, {-12.8f, 3.46f, rz + 0.22f}, steelMat, SurfaceMaterial::Metal, true, true);
+        b.addBox({ 12.8f, 0.0f, rz - 0.22f}, { 13.2f, 3.46f, rz + 0.22f}, steelMat, SurfaceMaterial::Metal, true, true);
+    }
+
+    // 6. 10m Spray-Pattern / Recoil Testing Board (Right side: x in [7.4, 11.6], y in [0.45, 2.95], z = -10.0m)
+    b.addBox({7.25f, 0.35f, -10.22f}, {11.75f, 3.05f, -10.04f}, steelMat, SurfaceMaterial::Metal, true, true);
+    b.addBox({7.40f, 0.45f, -10.04f}, {11.60f, 2.95f, -9.96f},  sprayBoardMat, SurfaceMaterial::Wood, true, false, UINT32_MAX, false, 4.2f);
+    // Support legs for spray board
+    b.addBox({7.50f, 0.0f, -10.20f}, {7.75f, 0.40f, -10.00f}, steelMat, SurfaceMaterial::Metal, true, true);
+    b.addBox({11.25f, 0.0f, -10.20f}, {11.50f, 0.40f, -10.00f}, steelMat, SurfaceMaterial::Metal, true, true);
+
+    // 7. Sloped Ballistic Sand/Rubber Backstop Berm at z = -105m (stops 100m shots cleanly)
+    b.addRampZ(-14.0f, 14.0f, -102.0f, -107.8f, 0.0f, 5.6f, bermDirtMat, SurfaceMaterial::Dirt);
+    b.addBox({-14.6f, 0.0f, -108.4f}, {14.6f, 6.4f, -107.6f}, wallMat, SurfaceMaterial::Concrete, true, true);
+
+    // 8. Scanned Tactical Props inside Firing Booth (Ammo Boxes & Wooden Crates)
+    const std::vector<PropPlacement> ammoProps = {
+        {{-2.1f, 0.94f, 0.05f},  14.0f, 1.15f, SurfaceMaterial::Metal, false, true},
+        {{ 2.0f, 0.94f, 0.08f}, -22.0f, 1.15f, SurfaceMaterial::Metal, false, true},
+        {{ 6.2f, 0.94f, 0.05f},  10.0f, 1.15f, SurfaceMaterial::Metal, false, true},
+    };
+    GltfLoader::loadPropInstances(platform, "props/ammo_box.glb", astcSupported, lightmapTexIdx, ammoProps, outScene);
+
+    const std::vector<PropPlacement> crateProps = {
+        {{-11.6f, 0.0f, 4.8f},  12.0f, 1.45f, SurfaceMaterial::Wood, true, true},
+        {{-10.2f, 0.0f, 6.2f}, -18.0f, 1.35f, SurfaceMaterial::Wood, true, true},
+        {{ 11.4f, 0.0f, 5.4f},  26.0f, 1.45f, SurfaceMaterial::Wood, true, true},
+    };
+    GltfLoader::loadPropInstances(platform, "props/wooden_crate.glb", astcSupported, lightmapTexIdx, crateProps, outScene);
+
+    // 9. Build Reusable Instanced Submeshes for Delta Force Articulated Targets & Lv.0-6 Armor Plates
+    auto addLocalBoxSubmesh = [&](glm::vec3 minP, glm::vec3 maxP, u32 matIdx) -> u32 {
+        const u32 baseVert = static_cast<u32>(outScene.vertices.size());
+        const u32 firstIndex = static_cast<u32>(outScene.indices.size());
+        auto emitFace = [&](glm::vec3 p0, glm::vec3 p1, glm::vec3 p2, glm::vec3 p3, glm::vec3 n, glm::vec4 tang) {
+            const u32 v0 = static_cast<u32>(outScene.vertices.size()) - baseVert;
+            outScene.vertices.push_back({p0, n, {0.0f, 0.0f}, tang, {0.5f, 0.5f}});
+            outScene.vertices.push_back({p1, n, {1.0f, 0.0f}, tang, {0.5f, 0.5f}});
+            outScene.vertices.push_back({p2, n, {1.0f, 1.0f}, tang, {0.5f, 0.5f}});
+            outScene.vertices.push_back({p3, n, {0.0f, 1.0f}, tang, {0.5f, 0.5f}});
+            outScene.indices.push_back(v0 + 0);
+            outScene.indices.push_back(v0 + 1);
+            outScene.indices.push_back(v0 + 2);
+            outScene.indices.push_back(v0 + 0);
+            outScene.indices.push_back(v0 + 2);
+            outScene.indices.push_back(v0 + 3);
+        };
+        const f32 x0 = minP.x, y0 = minP.y, z0 = minP.z;
+        const f32 x1 = maxP.x, y1 = maxP.y, z1 = maxP.z;
+        emitFace({x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0}, {x0, y1, z0}, {0, 1, 0}, {1, 0, 0, 1});
+        emitFace({x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1}, {x0, y0, z1}, {0,-1, 0}, {1, 0, 0, 1});
+        emitFace({x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}, {0, 0, 1}, {1, 0, 0, 1});
+        emitFace({x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0}, {0, 0,-1}, {-1,0, 0, 1});
+        emitFace({x1, y0, z1}, {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {1, 0, 0}, {0, 0,-1, 1});
+        emitFace({x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {-1,0, 0}, {0, 0, 1, 1});
+
+        MeshSubmesh sub{};
+        sub.firstIndex = firstIndex;
+        sub.indexCount = static_cast<u32>(outScene.indices.size()) - firstIndex;
+        sub.vertexOffset = static_cast<i32>(baseVert);
+        sub.materialIndex = matIdx;
+        sub.localBounds.min[0] = minP.x;
+        sub.localBounds.min[1] = minP.y;
+        sub.localBounds.min[2] = minP.z;
+        sub.localBounds.max[0] = maxP.x;
+        sub.localBounds.max[1] = maxP.y;
+        sub.localBounds.max[2] = maxP.z;
+        const u32 idx = static_cast<u32>(outScene.submeshes.size());
+        outScene.submeshes.push_back(sub);
+        return idx;
+    };
+
+    auto& rm = outScene.rangeMeshes;
+    rm.standMat     = b.addMaterial({0.20f, 0.22f, 0.26f, 1.0f}, 0.80f, 0.42f);
+    rm.trolleyMat   = b.addMaterial({0.32f, 0.36f, 0.42f, 1.0f}, 0.85f, 0.34f);
+    rm.bodyMat      = b.addMaterial({0.84f, 0.80f, 0.72f, 1.0f}, 0.08f, 0.72f); // High-contrast tactical silhouette tan
+    rm.headMat      = b.addMaterial({0.92f, 0.88f, 0.80f, 1.0f}, 0.08f, 0.65f);
+    rm.bullseyeMat  = b.addMaterial({0.94f, 0.28f, 0.16f, 1.0f}, 0.12f, 0.48f, -1, -1, -1, -1, {0.35f, 0.08f, 0.04f}, 1.0f);
+    rm.drillGlowMat = b.addMaterial({0.14f, 0.96f, 0.82f, 1.0f}, 0.10f, 0.25f, -1, -1, -1, -1, {0.16f, 0.96f, 0.82f}, 2.8f);
+    rm.sprayMarkMat = b.addMaterial({0.07f, 0.08f, 0.09f, 1.0f}, 0.10f, 0.92f);
+
+    // Authentic Delta Force Lv.0 - Lv.6 Ballistic Armor Tier Plate Materials
+    rm.armorTierMat[0] = rm.bodyMat; // Lv.0 Unarmored
+    rm.armorTierMat[1] = b.addMaterial({0.62f, 0.66f, 0.70f, 1.0f}, 0.45f, 0.48f); // Lv.1 Gray
+    rm.armorTierMat[2] = b.addMaterial({0.18f, 0.76f, 0.38f, 1.0f}, 0.42f, 0.44f); // Lv.2 Green
+    rm.armorTierMat[3] = b.addMaterial({0.20f, 0.54f, 0.96f, 1.0f}, 0.50f, 0.38f); // Lv.3 Blue
+    rm.armorTierMat[4] = b.addMaterial({0.66f, 0.32f, 0.96f, 1.0f}, 0.56f, 0.34f); // Lv.4 Purple
+    rm.armorTierMat[5] = b.addMaterial({0.96f, 0.68f, 0.14f, 1.0f}, 0.72f, 0.28f, -1, -1, -1, -1, {0.22f, 0.14f, 0.02f}, 1.0f); // Lv.5 Gold
+    rm.armorTierMat[6] = b.addMaterial({0.94f, 0.18f, 0.22f, 1.0f}, 0.78f, 0.26f, -1, -1, -1, -1, {0.32f, 0.05f, 0.06f}, 1.2f); // Lv.6 Red Titanium
+
+    // Local-space target submeshes (hinged at y = 0.0 so pitch rotation cleanly tips target back!)
+    rm.standSub     = addLocalBoxSubmesh({-0.36f, 0.00f, -0.26f}, {0.36f, 0.14f, 0.26f}, rm.standMat);
+    rm.trolleySub   = addLocalBoxSubmesh({-0.28f, 1.76f, -0.10f}, {0.28f, 3.16f, 0.10f}, rm.trolleyMat);
+    rm.bodySub      = addLocalBoxSubmesh({-0.27f, 0.14f, -0.045f}, {0.27f, 1.44f, 0.045f}, rm.bodyMat);
+    rm.headSub      = addLocalBoxSubmesh({-0.13f, 1.46f, -0.050f}, {0.13f, 1.76f, 0.050f}, rm.headMat);
+    rm.bullseyeSub  = addLocalBoxSubmesh({-0.09f, 1.08f,  0.046f}, {0.09f, 1.32f, 0.062f}, rm.bullseyeMat);
+    rm.armorVestSub = addLocalBoxSubmesh({-0.25f, 0.86f, -0.072f}, {0.25f, 1.40f, 0.072f}, rm.armorTierMat[3]);
+    rm.drillGlowSub = addLocalBoxSubmesh({-0.16f, 1.80f, -0.06f},  {0.16f, 1.92f, 0.06f},  rm.drillGlowMat);
+    rm.sprayMarkSub = addLocalBoxSubmesh({-0.028f, -0.028f, -0.006f}, {0.028f, 0.028f, 0.012f}, rm.sprayMarkMat);
+    rm.valid = true;
+
+    populateDeltaRangeManifest(outManifest);
+}
+
 void MapLoader::applyPortTemperaBlitzOverrides(MapManifest& outManifest) {
     auto groundPt = [](f32 x, f32 z, f32 yOff = 0.05f) -> glm::vec3 {
         return {x, sampleArborValeHeight(x, z) + yOff, z};
     };
 
     outManifest.hasStormZone = true;
+    outManifest.isFiringRange = false;
     outManifest.initialZoneCenter = {-32.0f, 92.0f};
     outManifest.initialZoneRadius = 78.0f;
     outManifest.recommendedBotCount = 10u;
@@ -1677,6 +1983,13 @@ bool MapLoader::loadMap(GameMapId mapId,
         ProceduralArena::buildEnvironment(true, false, outScene, lmIdx);
         outScene.loadedMapName = "BLACKSITE_CQB";
         populateBlacksiteManifest(outManifest);
+        return true;
+    }
+
+    if (mapId == GameMapId::DeltaFiringRange) {
+        i32 lmIdx = defaultLightmapTexIdx;
+        ProceduralArena::buildEnvironment(false, false, outScene, lmIdx);
+        buildDeltaForceFiringRange(platform, astcSupported, lmIdx, outScene, outManifest);
         return true;
     }
 

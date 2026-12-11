@@ -474,6 +474,18 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                         localVerts[idx].uv1 = {uv.x(), uv.y()};
                     });
             }
+            if (const auto jIt = prim.findAttribute("JOINTS_0"); jIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::u16vec4>(
+                    asset, asset.accessors[jIt->accessorIndex], [&](fastgltf::math::u16vec4 j, size_t idx) {
+                        localVerts[idx].joints = {j.x(), j.y(), j.z(), j.w()};
+                    });
+            }
+            if (const auto wIt = prim.findAttribute("WEIGHTS_0"); wIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
+                    asset, asset.accessors[wIt->accessorIndex], [&](fastgltf::math::fvec4 w, size_t idx) {
+                        localVerts[idx].weights = {w.x(), w.y(), w.z(), w.w()};
+                    });
+            }
 
             std::vector<u32> localIndices;
             if (prim.indicesAccessor.has_value()) {
@@ -1127,6 +1139,132 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 glm::mix(finalBounds.min[1], finalBounds.max[1], 0.80f),
                 glm::mix(finalBounds.min[2], finalBounds.max[2], 0.69f)
             };
+        }
+
+        // Import glTF 2.0 skeleton hierarchy, inverse bind matrices, and animation clips if packaged in .glb
+        if (!asset.skins.empty()) {
+            const auto& skin = asset.skins[0];
+            SkeletalRig importedRig;
+            importedRig.hasExternalSkin = true;
+            const u32 jointCount = static_cast<u32>(std::min<size_t>(skin.joints.size(), kMaxSkeletonBones));
+            importedRig.boneCount = jointCount;
+
+            std::vector<i32> nodeToBone(asset.nodes.size(), -1);
+            for (u32 bi = 0; bi < jointCount; ++bi) {
+                const size_t nodeIdx = skin.joints[bi];
+                if (nodeIdx < asset.nodes.size()) {
+                    nodeToBone[nodeIdx] = static_cast<i32>(bi);
+                    const auto& node = asset.nodes[nodeIdx];
+                    importedRig.boneNames[bi] = std::string(node.name.begin(), node.name.end());
+                    if (const auto* trs = std::get_if<fastgltf::TRS>(&node.transform)) {
+                        importedRig.restPose[bi].t = {trs->translation.x(), trs->translation.y(), trs->translation.z()};
+                        importedRig.restPose[bi].r = glm::quat(trs->rotation.w(), trs->rotation.x(), trs->rotation.y(), trs->rotation.z());
+                        importedRig.restPose[bi].s = {trs->scale.x(), trs->scale.y(), trs->scale.z()};
+                    }
+                }
+            }
+            // Build bone parent relationships from glTF node children
+            for (size_t ni = 0; ni < asset.nodes.size(); ++ni) {
+                const i32 parentBone = nodeToBone[ni];
+                if (parentBone < 0) continue;
+                for (size_t childIdx : asset.nodes[ni].children) {
+                    if (childIdx < nodeToBone.size() && nodeToBone[childIdx] >= 0) {
+                        importedRig.parentIndices[static_cast<u32>(nodeToBone[childIdx])] = parentBone;
+                    }
+                }
+            }
+            // Load Inverse Bind Matrices (IBMs)
+            if (skin.inverseBindMatrices.has_value()) {
+                const auto& ibmAcc = asset.accessors[*skin.inverseBindMatrices];
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fmat4x4>(
+                    asset, ibmAcc, [&](fastgltf::math::fmat4x4 m, size_t idx) {
+                        if (idx < jointCount) {
+                            glm::mat4 gm(1.0f);
+                            for (int c = 0; c < 4; ++c) {
+                                for (int r = 0; r < 4; ++r) {
+                                    gm[c][r] = m[c][r];
+                                }
+                            }
+                            importedRig.inverseBindMatrices[idx] = gm;
+                        }
+                    });
+            }
+            importedRig.detectCameraBone();
+
+            // Load glTF 2.0 animation channels (translation, rotation, scale) into clip slots
+            for (const auto& anim : asset.animations) {
+                const std::string aName = toLowerAscii(std::string(anim.name.begin(), anim.name.end()));
+                AnimClipState targetState = AnimClipState::Inspect;
+                bool looping = false;
+                if (aName.find("idle") != std::string::npos) { targetState = AnimClipState::Idle; looping = true; }
+                else if (aName.find("walk") != std::string::npos) { targetState = AnimClipState::Walk; looping = true; }
+                else if (aName.find("fire") != std::string::npos || aName.find("shoot") != std::string::npos) { targetState = AnimClipState::Fire; }
+                else if (aName.find("empty") != std::string::npos) { targetState = AnimClipState::ReloadEmpty; }
+                else if (aName.find("reload") != std::string::npos) { targetState = AnimClipState::ReloadTactical; }
+                else if (aName.find("inspect") != std::string::npos) { targetState = AnimClipState::Inspect; }
+
+                SkeletalAnimClip clip;
+                clip.name = std::string(anim.name.begin(), anim.name.end());
+                clip.looping = looping;
+                f32 maxTime = 0.0f;
+
+                for (const auto& ch : anim.channels) {
+                    if (!ch.nodeIndex.has_value() || *ch.nodeIndex >= nodeToBone.size()) continue;
+                    const i32 bIdx = nodeToBone[*ch.nodeIndex];
+                    if (bIdx < 0 || ch.samplerIndex >= anim.samplers.size()) continue;
+
+                    const auto& samp = anim.samplers[ch.samplerIndex];
+                    AnimInterp interp = AnimInterp::Linear;
+                    if (samp.interpolation == fastgltf::AnimationInterpolation::Step) interp = AnimInterp::Step;
+                    else if (samp.interpolation == fastgltf::AnimationInterpolation::CubicSpline) interp = AnimInterp::CubicSpline;
+
+                    BoneAnimChannel* targetCh = nullptr;
+                    for (auto& existing : clip.channels) {
+                        if (existing.boneIndex == bIdx) { targetCh = &existing; break; }
+                    }
+                    if (!targetCh) {
+                        clip.channels.push_back(BoneAnimChannel{});
+                        targetCh = &clip.channels.back();
+                        targetCh->boneIndex = bIdx;
+                    }
+
+                    std::vector<f32> times;
+                    fastgltf::iterateAccessor<f32>(asset, asset.accessors[samp.inputAccessor], [&](f32 t) {
+                        times.push_back(t);
+                        maxTime = std::max(maxTime, t);
+                    });
+
+                    if (ch.path == fastgltf::AnimationPath::Translation) {
+                        targetCh->translation.times = std::move(times);
+                        targetCh->translation.interp = interp;
+                        fastgltf::iterateAccessor<fastgltf::math::fvec3>(asset, asset.accessors[samp.outputAccessor], [&](fastgltf::math::fvec3 v) {
+                            targetCh->translation.values.push_back({v.x(), v.y(), v.z()});
+                        });
+                    } else if (ch.path == fastgltf::AnimationPath::Rotation) {
+                        targetCh->rotation.times = std::move(times);
+                        targetCh->rotation.interp = interp;
+                        fastgltf::iterateAccessor<fastgltf::math::fvec4>(asset, asset.accessors[samp.outputAccessor], [&](fastgltf::math::fvec4 q) {
+                            targetCh->rotation.values.push_back(glm::normalize(glm::quat(q.w(), q.x(), q.y(), q.z())));
+                        });
+                    } else if (ch.path == fastgltf::AnimationPath::Scale) {
+                        targetCh->scale.times = std::move(times);
+                        targetCh->scale.interp = interp;
+                        fastgltf::iterateAccessor<fastgltf::math::fvec3>(asset, asset.accessors[samp.outputAccessor], [&](fastgltf::math::fvec3 s) {
+                            targetCh->scale.values.push_back({s.x(), s.y(), s.z()});
+                        });
+                    }
+                }
+                if (maxTime > 0.01f && !clip.channels.empty()) {
+                    clip.durationSec = maxTime;
+                    importedRig.clips[static_cast<size_t>(targetState)] = std::move(clip);
+                    importedRig.hasClip[static_cast<size_t>(targetState)] = true;
+                }
+            }
+
+            if (importedRig.boneCount > 0) {
+                slot.rig = std::move(importedRig);
+                slot.hasExternalRig = true;
+            }
         }
     }
 

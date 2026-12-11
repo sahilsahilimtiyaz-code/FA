@@ -98,6 +98,12 @@ WeaponViewmodel::WeaponViewmodel() noexcept {
         s.magAmmo = s.spec.magCapacity;
         s.reserveAmmo = s.spec.startingReserve;
     }
+
+    for (u32 i = 0; i < kSlotCount; ++i) {
+        const auto& sp = m_slots[i].spec;
+        m_animators[i].setRig(SkeletalRig::buildUnifiedFpsWeaponRig(
+            i != 0u, sp.magAnchor, sp.leftHandAnchor, sp.rightHandAnchor, sp.chargingHandleAnchor));
+    }
 }
 
 void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelData) noexcept {
@@ -121,21 +127,42 @@ void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelDat
     if (!modelData.displayName.empty()) {
         std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%.20s", modelData.displayName.c_str());
     }
+    s.hasExternalSkin = modelData.hasExternalRig && modelData.rig.hasExternalSkin;
+    if (modelData.hasExternalRig) {
+        m_animators[slotIdx].setRig(modelData.rig);
+    } else {
+        m_animators[slotIdx].setRig(SkeletalRig::buildUnifiedFpsWeaponRig(
+            slotIdx != 0u, s.spec.magAnchor, s.spec.leftHandAnchor, s.spec.rightHandAnchor, s.spec.chargingHandleAnchor));
+    }
+}
+
+void WeaponViewmodel::loadInspectNotetracksJson(u32 slotIdx, const std::string& jsonText) {
+    if (slotIdx >= kSlotCount || jsonText.empty()) {
+        return;
+    }
+    std::vector<FoleyNotetrackEvent> events;
+    if (SkeletalAnimator::parseNotetracksJson(jsonText, events) && !events.empty()) {
+        m_animators[slotIdx].applyNotetracks(AnimClipState::Inspect, events);
+    }
 }
 
 void WeaponViewmodel::refillAllAmmo() noexcept {
     for (auto& s : m_slots) {
         s.magAmmo = s.spec.magCapacity;
-        s.reserveAmmo = s.spec.startingReserve;
+        s.reserveAmmo = m_unlimitedReserve ? 999u : s.spec.startingReserve;
     }
     m_state = WeaponState::Ready;
     m_reloadTimer = 0.0f;
     m_inspectTimer = 0.0f;
+    m_inspectDofBlend = 0.0f;
     m_swapTimer = 0.0f;
     m_barrelHeat = 0.0f;
     m_postShotSmokeTimer = 0.0f;
     m_lingerSmokeAccum = 0.0f;
     m_emptyLockOpen = false;
+    for (auto& anim : m_animators) {
+        anim.interruptInspect(AnimClipState::Idle, 0.05f);
+    }
 }
 
 void WeaponViewmodel::requestSwap(u32 targetSlot) noexcept {
@@ -154,11 +181,12 @@ void WeaponViewmodel::requestSwap(u32 targetSlot) noexcept {
     m_reloadTimer = 0.0f;
     m_inspectTimer = 0.0f;
     m_weaponSwapTriggered = true;
+    m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.10f);
 }
 
 void WeaponViewmodel::beginReload(bool emptyReload) noexcept {
     auto& cur = m_slots[m_activeSlot];
-    if (cur.reserveAmmo == 0 || cur.magAmmo >= cur.spec.magCapacity || isReloading() || isSwapping()) {
+    if ((!m_unlimitedReserve && cur.reserveAmmo == 0) || cur.magAmmo >= cur.spec.magCapacity || isReloading() || isSwapping()) {
         return;
     }
     m_state = emptyReload ? WeaponState::ReloadEmpty : WeaponState::ReloadTactical;
@@ -168,6 +196,7 @@ void WeaponViewmodel::beginReload(bool emptyReload) noexcept {
     m_cueOutPlayed = false;
     m_cueInPlayed = false;
     m_cueBoltPlayed = false;
+    m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.11f);
 }
 
 void WeaponViewmodel::beginInspect() noexcept {
@@ -183,6 +212,7 @@ void WeaponViewmodel::beginInspect() noexcept {
     m_cueInspectBoltPlayed = false;
     m_cueInspectSlapPlayed = false;
     m_cueInspectSettlePlayed = false;
+    m_animators[m_activeSlot].transitionTo(AnimClipState::Inspect, 0.12f, true);
     if (m_activeSlot == 0u) {
         // M4A1: weighty tactical rifle lift
         m_posSpring.impulse({-0.07f, 0.14f, 0.09f});
@@ -259,6 +289,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
          fps.isSprinting() || fps.isSliding())) {
         m_state = WeaponState::Ready;
         m_inspectTimer = 0.0f;
+        m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.11f);
         m_posSpring.impulse({0.04f, -0.08f, -0.04f});
         m_rotSpring.impulse({-0.12f, 0.10f, 0.18f});
     }
@@ -271,7 +302,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
 
     // Manual reload request
     if (input.reloadPressed && !isReloading() && !isSwapping() &&
-        cur.magAmmo < spec.magCapacity && cur.reserveAmmo > 0) {
+        cur.magAmmo < spec.magCapacity && (cur.reserveAmmo > 0 || m_unlimitedReserve)) {
         beginReload(cur.magAmmo == 0);
     }
 
@@ -300,10 +331,15 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         }
 
         if (m_reloadTimer >= m_reloadDuration) {
-            const u32 needed = spec.magCapacity - cur.magAmmo;
-            const u32 take = std::min(needed, cur.reserveAmmo);
-            cur.magAmmo += take;
-            cur.reserveAmmo -= take;
+            if (m_unlimitedReserve) {
+                cur.magAmmo = spec.magCapacity;
+                cur.reserveAmmo = 999u;
+            } else {
+                const u32 needed = spec.magCapacity - cur.magAmmo;
+                const u32 take = std::min(needed, cur.reserveAmmo);
+                cur.magAmmo += take;
+                cur.reserveAmmo -= take;
+            }
             m_state = WeaponState::Ready;
             m_reloadTimer = 0.0f;
         }
@@ -390,6 +426,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         if (m_inspectTimer >= m_inspectDuration) {
             m_state = WeaponState::Ready;
             m_inspectTimer = 0.0f;
+            m_animators[m_activeSlot].transitionTo(AnimClipState::Idle, 0.14f);
         }
     }
 
@@ -452,7 +489,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
                 m_dryFireTriggered = true;
                 m_fireCooldown = 0.25f;
                 m_posSpring.impulse({0.0f, -0.06f, 0.08f});
-                if (cur.reserveAmmo > 0) {
+                if (cur.reserveAmmo > 0 || m_unlimitedReserve) {
                     beginReload(true);
                 }
             } else if (!isInspecting()) {
@@ -464,6 +501,16 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     }
 
     m_emptyLockOpen = (cur.magAmmo == 0u);
+
+    // Smooth Inspect Depth-of-Field blur envelope (fast cut on combat interrupt)
+    const f32 targetDof = isInspecting() ? 1.0f : 0.0f;
+    const f32 dofRate = isInspecting() ? 9.0f : 18.0f;
+    m_inspectDofBlend = glm::mix(m_inspectDofBlend, targetDof, 1.0f - std::exp(-dofRate * dt));
+
+    // Step unified skeletal animation state machine & apply dedicated tag_camera bone motion
+    m_animators[m_activeSlot].update(dt);
+    const CameraBoneDelta& camD = m_animators[m_activeSlot].cameraBoneDelta();
+    fps.setCameraBoneDelta(camD.eulerRad, camD.posOffset);
 
     m_posSpring.step(dt, spec.springStiffness, spec.springDamping);
     m_rotSpring.step(dt, spec.springStiffness * 0.92f, spec.springDamping * 0.90f);

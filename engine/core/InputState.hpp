@@ -40,6 +40,12 @@ struct InputState {
     bool uiConfirmPressed = false;
     bool uiBackPressed = false;
 
+    // Delta Force Firing Range quick-action triggers (desktop keys 7/8/9/0 or HUD touch buttons)
+    bool rangeCycleArmorPressed = false;
+    bool rangeCycleMovePressed = false;
+    bool rangeToggleDrillPressed = false;
+    bool rangeResetPressed = false;
+
     // Logical screen dimensions (in pixels, post-orientation) for touch HUD
     f32 screenWidth = 1280.0f;
     f32 screenHeight = 720.0f;

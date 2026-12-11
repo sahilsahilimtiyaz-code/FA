@@ -7,6 +7,7 @@
 #include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/gameplay/DamageIndicator.hpp"
+#include "engine/gameplay/FiringRangeSystem.hpp"
 #include "engine/renderer/QualityProfile.hpp"
 #include <glm/glm.hpp>
 #include <vector>
@@ -63,11 +64,18 @@ struct HudLayout {
     // Frontend Lobby & Select Map hitboxes (shared between render & touch/mouse hit-test)
     HudRect lobbyWeaponBtn{};
     HudRect lobbyPerkBtn{};
+    HudRect lobbyRangeBtn{};
     HudRect lobbySelectMapBtn{};
     HudRect lobbyStartBtn{};
     HudRect mapCards[kGameMapCount]{};
     HudRect mapBackBtn{};
     HudRect mapStartBtn{};
+
+    // Delta Force Firing Range interactive control buttons (top-center / right tactical bar)
+    HudRect rangeArmorBtn{};
+    HudRect rangeMoveBtn{};
+    HudRect rangeDrillBtn{};
+    HudRect rangeResetBtn{};
 };
 
 struct TelemetrySnapshot {
@@ -148,6 +156,13 @@ struct TelemetrySnapshot {
 
     // Arbor Vale Battle Royale state (Minimap, Safe Zone, Armor, POI Banner, Contracts)
     BrHudState br{};
+
+    // Delta Force Black Site Firing Range state & projected floating damage numbers
+    bool firingRangeActive = false;
+    RangeTelemetry range{};
+    const RangeHitPopup* rangePopups = nullptr;
+    u32 rangePopupCount = 0;
+    glm::mat4 viewProj{1.0f};
 };
 
 class TelemetryHud {

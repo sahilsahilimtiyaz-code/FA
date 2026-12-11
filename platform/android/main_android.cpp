@@ -103,6 +103,14 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.input.qualityHeld = true;
                 rt.input.settingsBtnHeld = true;
                 rt.input.toggleSettingsPressed = true;
+            } else if (rt.engine->isFiringRangeActive() && layout.rangeArmorBtn.contains(x, y)) {
+                rt.input.rangeCycleArmorPressed = true;
+            } else if (rt.engine->isFiringRangeActive() && layout.rangeMoveBtn.contains(x, y)) {
+                rt.input.rangeCycleMovePressed = true;
+            } else if (rt.engine->isFiringRangeActive() && layout.rangeDrillBtn.contains(x, y)) {
+                rt.input.rangeToggleDrillPressed = true;
+            } else if (rt.engine->isFiringRangeActive() && layout.rangeResetBtn.contains(x, y)) {
+                rt.input.rangeResetPressed = true;
             } else if (layout.fireBtn.contains(x, y)) {
                 rt.touch.firePointerId = ptr.id;
                 rt.input.fireHeld = true;

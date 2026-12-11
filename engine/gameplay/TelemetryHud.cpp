@@ -321,8 +321,36 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
         30.0f * L.uiScale
     };
 
+    // 1-tap Delta Force Firing Range quick-launch button right above Deployment Zone box
+    const f32 rangeBtnH = 38.0f * L.uiScale;
+    L.lobbyRangeBtn = {
+        L.lobbyStartBtn.x,
+        mapBoxY - 10.0f * L.uiScale - rangeBtnH,
+        startW,
+        rangeBtnH
+    };
+
     // -------------------------------------------------------------------------
-    // Frontend Select Map screen hitboxes (3 tactical cards + Back / Start)
+    // Delta Force Firing Range top-center 4-button tactical control bar
+    // -------------------------------------------------------------------------
+    {
+        const f32 barLeft = L.telemetryPill.x + L.telemetryPill.w + 14.0f * L.uiScale;
+        const f32 barRight = L.qualityBtn.x - 14.0f * L.uiScale;
+        const f32 availW = std::max(280.0f * L.uiScale, barRight - barLeft);
+        const f32 totalW = std::min(availW, 600.0f * L.uiScale);
+        const f32 gap = 8.0f * L.uiScale;
+        const f32 btnW = (totalW - gap * 3.0f) * 0.25f;
+        const f32 btnH = 34.0f * L.uiScale;
+        const f32 startX = barLeft + (availW - totalW) * 0.5f;
+        const f32 y = L.margin;
+        L.rangeArmorBtn = {startX + 0.0f * (btnW + gap), y, btnW, btnH};
+        L.rangeMoveBtn  = {startX + 1.0f * (btnW + gap), y, btnW, btnH};
+        L.rangeDrillBtn = {startX + 2.0f * (btnW + gap), y, btnW, btnH};
+        L.rangeResetBtn = {startX + 3.0f * (btnW + gap), y, btnW, btnH};
+    }
+
+    // -------------------------------------------------------------------------
+    // Frontend Select Map screen hitboxes (4 tactical cards + Back / Start)
     // -------------------------------------------------------------------------
     const f32 backW = std::clamp(176.0f * L.uiScale, 130.0f * L.uiScale, L.screenWidth * 0.24f);
     const f32 navH = 50.0f * L.uiScale;
@@ -343,9 +371,9 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
     const f32 cardsTop = L.margin + 66.0f * L.uiScale;
     const f32 cardsBot = L.mapStartBtn.y - 16.0f * L.uiScale;
     const f32 cardsAvailH = std::max(170.0f * L.uiScale, cardsBot - cardsTop);
-    const f32 cardH = std::min(388.0f * L.uiScale, cardsAvailH);
-    const f32 cardGap = 14.0f * L.uiScale;
-    const f32 maxRowW = std::min(L.screenWidth - L.margin * 2.0f, 1020.0f * L.uiScale);
+    const f32 cardH = std::min(378.0f * L.uiScale, cardsAvailH);
+    const f32 cardGap = 12.0f * L.uiScale;
+    const f32 maxRowW = std::min(L.screenWidth - L.margin * 2.0f, 1180.0f * L.uiScale);
     const f32 cardW = (maxRowW - cardGap * static_cast<f32>(kGameMapCount - 1u)) / static_cast<f32>(kGameMapCount);
     const f32 rowStartX = (L.screenWidth - (cardW * static_cast<f32>(kGameMapCount) + cardGap * static_cast<f32>(kGameMapCount - 1u))) * 0.5f;
     const f32 cardY = cardsTop + (cardsAvailH - cardH) * 0.5f;
@@ -594,6 +622,28 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             pushSolidRect(box.x + box.w * 0.82f, box.y + box.h * 0.10f, tw, tw, {0.96f, 0.44f, 0.22f, 0.90f});
             pushSolidRect(box.x + box.w * 0.08f, box.y + box.h * 0.78f, tw, tw, {0.24f, 0.84f, 0.98f, 0.90f});
             pushSolidRect(box.x + box.w * 0.82f, box.y + box.h * 0.78f, tw, tw, {0.24f, 0.84f, 0.98f, 0.90f});
+        } else if (id == GameMapId::DeltaFiringRange) {
+            // Delta Force Black Site Firing Range: 10m-100m lanes, gantry rails, spray board & firing bench
+            pushSolidRect(box.x, box.y, box.w, box.h, {0.06f, 0.08f, 0.11f, 0.98f});
+            const f32 padX = box.w * 0.12f;
+            const f32 bayW = box.w - padX * 2.0f;
+            pushSolidRect(box.x + padX, box.y + box.h * 0.08f, bayW, box.h * 0.84f, {0.13f, 0.15f, 0.18f, 0.96f});
+            // Distance lines at 100m, 75m, 50m, 30m, 20m, 10m
+            const f32 laneFracs[6] = {0.16f, 0.28f, 0.42f, 0.55f, 0.67f, 0.78f};
+            for (u32 k = 0; k < 6u; ++k) {
+                const f32 ly = box.y + box.h * laneFracs[k];
+                const glm::vec4 lineCol = (k == 0u || k == 2u || k == 5u)
+                    ? glm::vec4(0.96f, 0.78f, 0.18f, 0.86f)
+                    : glm::vec4(0.16f, 0.88f, 0.76f, 0.78f);
+                pushSolidRect(box.x + padX + 4.0f * uiScale, ly, bayW - 8.0f * uiScale, 1.8f * uiScale, lineCol);
+                // Staggered lane silhouette target dot
+                const f32 tx = box.x + padX + bayW * (0.20f + static_cast<f32>(5u - k) * 0.12f);
+                pushSolidRect(tx - 3.0f * uiScale, ly - 3.0f * uiScale, 6.0f * uiScale, 6.0f * uiScale, {0.98f, 0.34f, 0.24f, 0.96f});
+            }
+            // Right-side 10m white Spray-Pattern Board
+            pushSolidRect(box.x + padX + bayW * 0.74f, box.y + box.h * 0.74f, bayW * 0.20f, 4.0f * uiScale, {0.94f, 0.96f, 0.98f, 0.98f});
+            // Firing bench bar at bottom
+            pushSolidRect(box.x + padX + bayW * 0.16f, box.y + box.h * 0.86f, bayW * 0.68f, 4.0f * uiScale, {0.68f, 0.50f, 0.30f, 0.96f});
         } else {
             // Port Tempera Blitz: Harbor basin + southern coast + blitz ring around port
             pushSolidRect(box.x, box.y, box.w, box.h, {0.05f, 0.16f, 0.28f, 0.96f});
@@ -689,8 +739,21 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
                      wb.y + (wb.h - 7.0f * sws) * 0.5f, sws, {0.92f, 0.98f, 1.0f, 1.0f}, swapTxt);
         }
 
-        // Bottom-right DEPLOYMENT MAP SUMMARY + SELECT MAP button + PRIMARY START CTA
+        // Bottom-right FIRING RANGE shortcut + DEPLOYMENT MAP SUMMARY + SELECT MAP + PRIMARY START CTA
         {
+            // 1-tap Delta Force Firing Range quick-launch button
+            const HudRect& rb = L.lobbyRangeBtn;
+            const f32 rFlash = (stats.frontendFlashBtn == 3 && stats.frontendFlashTimer > 0.0f)
+                ? std::clamp(stats.frontendFlashTimer * 4.0f, 0.0f, 1.0f) : 0.0f;
+            pushSolidRect(rb.x, rb.y, rb.w, rb.h,
+                          glm::mix(glm::vec4(0.04f, 0.14f, 0.16f, 0.90f), glm::vec4(0.14f, 0.52f, 0.48f, 0.98f), rFlash));
+            pushSolidRect(rb.x, rb.y, rb.w, 2.5f * uiScale, {0.18f, 0.94f, 0.80f, 0.96f});
+            pushRectOutline(rb.x, rb.y, rb.w, rb.h, 1.5f * uiScale, {0.20f, 0.90f, 0.78f, 0.88f});
+            const char* rngTxt = "FIRING RANGE  [10M-100M]";
+            const f32 rngS = textScale * 0.76f;
+            pushText(rb.x + (rb.w - measureTextWidth(rngTxt, rngS)) * 0.5f,
+                     rb.y + (rb.h - 7.0f * rngS) * 0.5f, rngS, {0.82f, 1.00f, 0.94f, 1.0f}, rngTxt);
+
             const f32 mapBoxW = L.lobbyStartBtn.w;
             const f32 mapBoxH = 112.0f * uiScale;
             const f32 mapBoxX = L.lobbyStartBtn.x;
@@ -1420,6 +1483,138 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushSolidRect(knobX - knobR, knobY - knobR, knobR * 2.0f, knobR * 2.0f, {0.85f, 0.92f, 1.0f, 0.44f});
     }
 
+    // -------------------------------------------------------------------------
+    // 8B. DELTA FORCE BLACK SITE FIRING RANGE HUD (Control Bar + Ballistics Board + Floating Damage Numbers)
+    // -------------------------------------------------------------------------
+    if (stats.firingRangeActive) {
+        const RangeTelemetry& rt = stats.range;
+        const glm::vec4 armorCol = FiringRangeSystem::armorTierColor(rt.armorTier);
+
+        // 1. Top-Center 4-Button Tactical Control Bar (works via touch & desktop keys 7/8/9/0)
+        auto drawRangeBtn = [&](const HudRect& r, const char* label, glm::vec4 accent, bool active) {
+            pushSolidRect(r.x, r.y, r.w, r.h,
+                          active ? glm::vec4(accent.r * 0.28f, accent.g * 0.28f, accent.b * 0.28f, 0.90f)
+                                 : glm::vec4(0.035f, 0.055f, 0.085f, 0.80f));
+            pushSolidRect(r.x, r.y, r.w, 2.5f * uiScale, accent);
+            pushRectOutline(r.x, r.y, r.w, r.h, (active ? 1.8f : 1.2f) * uiScale, accent);
+            const f32 fit = std::min(1.0f, (r.w - 10.0f * uiScale) / std::max(1.0f, measureTextWidth(label, textScale * 0.72f)));
+            const f32 ls = textScale * 0.72f * fit;
+            pushText(r.x + (r.w - measureTextWidth(label, ls)) * 0.5f,
+                     r.y + (r.h - 7.0f * ls) * 0.5f, ls, {0.96f, 0.99f, 1.0f, 1.0f}, label);
+        };
+
+        char armorBtnLbl[32];
+        char moveBtnLbl[32];
+        char drillBtnLbl[32];
+        std::snprintf(armorBtnLbl, sizeof(armorBtnLbl), "%s%s", stats.isAndroid ? "" : "[7] ", FiringRangeSystem::armorTierLabel(rt.armorTier));
+        std::snprintf(moveBtnLbl, sizeof(moveBtnLbl), "%sRAIL: %s", stats.isAndroid ? "" : "[8] ", FiringRangeSystem::moveModeLabel(rt.moveMode));
+        if (rt.drillActive) {
+            std::snprintf(drillBtnLbl, sizeof(drillBtnLbl), "DRILL %04.1FS", rt.drillTimeRemainingSec);
+        } else {
+            std::snprintf(drillBtnLbl, sizeof(drillBtnLbl), "%s30S DRILL", stats.isAndroid ? "" : "[9] ");
+        }
+        const char* resetBtnLbl = stats.isAndroid ? "RESET RANGE" : "[0] RESET";
+
+        drawRangeBtn(L.rangeArmorBtn, armorBtnLbl, armorCol, rt.armorTier > 0u);
+        drawRangeBtn(L.rangeMoveBtn,  moveBtnLbl,  {0.20f, 0.88f, 0.96f, 0.92f}, rt.moveMode != RangeMoveMode::Static);
+        drawRangeBtn(L.rangeDrillBtn, drillBtnLbl, rt.drillActive ? glm::vec4(1.00f, 0.74f, 0.16f, 0.98f) : glm::vec4(0.18f, 0.94f, 0.76f, 0.92f), rt.drillActive);
+        drawRangeBtn(L.rangeResetBtn, resetBtnLbl, {0.72f, 0.78f, 0.86f, 0.86f}, false);
+
+        // 2. Left-Side Live Ballistics Telemetry Board (DPS / TTK / Armor Pen / Accuracy / Drill Score)
+        const f32 boardW = std::min(286.0f * uiScale, W * 0.30f);
+        const f32 boardH = (rt.drillActive || rt.drillBestScore > 0u) ? (186.0f * uiScale) : (152.0f * uiScale);
+        const f32 boardX = L.margin;
+        const f32 boardY = stats.telemetryExpanded
+            ? (L.telemetryPanel.y + L.telemetryPanel.h + 10.0f * uiScale)
+            : (L.telemetryPill.y + L.telemetryPill.h + 10.0f * uiScale);
+
+        pushSolidRect(boardX, boardY, boardW, boardH, {0.03f, 0.052f, 0.082f, 0.82f});
+        pushSolidRect(boardX, boardY, boardW, 2.8f * uiScale, {0.16f, 0.92f, 0.78f, 0.96f});
+        pushRectOutline(boardX, boardY, boardW, boardH, 1.3f * uiScale, {0.22f, 0.72f, 0.80f, 0.72f});
+
+        const f32 bx = boardX + 10.0f * uiScale;
+        const f32 hdrS = textScale * 0.74f;
+        const f32 rowS = textScale * 0.72f;
+        const f32 bigS = textScale * 0.94f;
+        pushText(bx, boardY + 9.0f * uiScale, hdrS, {0.22f, 0.96f, 0.82f, 1.0f}, "DELTA RANGE // BALLISTICS");
+
+        char line[72];
+        std::snprintf(line, sizeof(line), "DPS %4.0f   TTK %4.0fMS", rt.dps, rt.lastTtkMs);
+        pushText(bx, boardY + 28.0f * uiScale, bigS, {0.98f, 0.99f, 1.00f, 1.0f}, line);
+
+        std::snprintf(line, sizeof(line), "LAST: %.0f DMG  %s  %.0fM",
+                      rt.lastShotDamage,
+                      FiringRangeSystem::hitZoneLabel(rt.lastShotZone),
+                      rt.lastShotDistanceM);
+        pushText(bx, boardY + 52.0f * uiScale, rowS, {0.98f, 0.84f, 0.36f, 0.98f}, line);
+
+        std::snprintf(line, sizeof(line), "PEN: %s  |  ARMOR: %s",
+                      FiringRangeSystem::penResultLabel(rt.lastShotPen),
+                      FiringRangeSystem::armorTierLabel(rt.armorTier));
+        const f32 penFit = std::min(1.0f, (boardW - 20.0f * uiScale) / std::max(1.0f, measureTextWidth(line, rowS)));
+        pushText(bx, boardY + 72.0f * uiScale, rowS * penFit, armorCol, line);
+
+        std::snprintf(line, sizeof(line), "ACC: %4.1f%%  HS: %4.1f%%  DOWN: %u",
+                      rt.accuracyPercent(), rt.headshotPercent(), rt.targetsDown);
+        const f32 accFit = std::min(1.0f, (boardW - 20.0f * uiScale) / std::max(1.0f, measureTextWidth(line, rowS)));
+        pushText(bx, boardY + 92.0f * uiScale, rowS * accFit, {0.86f, 0.92f, 0.96f, 0.96f}, line);
+
+        std::snprintf(line, sizeof(line), "TOTAL DMG: %.0f   BEST TTK: %.0fMS",
+                      rt.totalDamage, rt.bestTtkMs);
+        const f32 totFit = std::min(1.0f, (boardW - 20.0f * uiScale) / std::max(1.0f, measureTextWidth(line, rowS)));
+        pushText(bx, boardY + 112.0f * uiScale, rowS * totFit, {0.66f, 0.84f, 0.94f, 0.92f}, line);
+
+        pushText(bx, boardY + 132.0f * uiScale, textScale * 0.64f, {0.58f, 0.70f, 0.78f, 0.88f},
+                 "LANES: 10M-100M  |  10M SPRAY WALL RIGHT");
+
+        if (rt.drillActive || rt.drillBestScore > 0u) {
+            pushSolidRect(bx, boardY + 150.0f * uiScale, boardW - 20.0f * uiScale, 26.0f * uiScale,
+                          rt.drillActive ? glm::vec4(0.28f, 0.20f, 0.04f, 0.90f) : glm::vec4(0.06f, 0.14f, 0.16f, 0.86f));
+            std::snprintf(line, sizeof(line), "DRILL SCORE: %u   BEST: %u", rt.drillScore, rt.drillBestScore);
+            pushText(bx + 8.0f * uiScale, boardY + 157.0f * uiScale, rowS,
+                     rt.drillActive ? glm::vec4(1.00f, 0.88f, 0.34f, 1.0f) : glm::vec4(0.42f, 0.96f, 0.80f, 1.0f), line);
+        }
+
+        // 3. Projected Floating World-Space Damage Numbers over Struck Targets
+        if (stats.rangePopups && stats.rangePopupCount > 0u) {
+            for (u32 i = 0; i < stats.rangePopupCount; ++i) {
+                const RangeHitPopup& p = stats.rangePopups[i];
+                if (!p.active) continue;
+
+                const glm::vec4 clip = stats.viewProj * glm::vec4(p.worldPos, 1.0f);
+                if (clip.w <= 0.15f) continue;
+                const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+                if (ndc.x < -0.96f || ndc.x > 0.96f || ndc.y < -0.96f || ndc.y > 0.96f || ndc.z < 0.0f || ndc.z > 1.0f) {
+                    continue;
+                }
+
+                const f32 sx = (ndc.x * 0.5f + 0.5f) * W;
+                const f32 sy = (ndc.y * 0.5f + 0.5f) * H;
+                const f32 alpha = std::clamp(1.0f - (p.age / std::max(0.05f, p.maxLife)), 0.0f, 1.0f);
+
+                glm::vec4 popCol(0.98f, 0.99f, 1.00f, alpha);
+                char popBuf[24];
+                if (p.penResult == RangePenResult::ArmorShatter) {
+                    popCol = {1.00f, 0.62f, 0.16f, alpha};
+                    std::snprintf(popBuf, sizeof(popBuf), "%.0f BREAK!", p.damage);
+                } else if (p.zone == RangeHitZone::Head) {
+                    popCol = {1.00f, 0.84f, 0.18f, alpha};
+                    std::snprintf(popBuf, sizeof(popBuf), "%.0f!", p.damage);
+                } else if (p.armorDamage > 0.5f) {
+                    popCol = {0.32f, 0.82f, 1.00f, alpha};
+                    std::snprintf(popBuf, sizeof(popBuf), "%.0f", p.damage);
+                } else {
+                    std::snprintf(popBuf, sizeof(popBuf), "%.0f", p.damage);
+                }
+
+                const f32 popScale = textScale * (p.zone == RangeHitZone::Head ? 1.18f : 0.96f);
+                const f32 pw = measureTextWidth(popBuf, popScale);
+                pushText(sx - pw * 0.5f + 1.5f * uiScale, sy + 1.5f * uiScale, popScale, {0.0f, 0.0f, 0.0f, alpha * 0.78f}, popBuf);
+                pushText(sx - pw * 0.5f, sy, popScale, popCol, popBuf);
+            }
+        }
+    }
+
     } // end if (stats.screen == AppScreen::Playing)
 
     // -------------------------------------------------------------------------
@@ -1470,7 +1665,9 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             "HDR BLOOM",
             "FXAA 3.11",
             "COLOR GRADE",
-            "TARGET FPS"
+            "TARGET FPS",
+            "TEMPERED PERK",
+            "DMG INDICATOR"
         };
         const char* rowValues[HudLayout::kSettingsRowCount] = {
             gp.displayLabel(),
@@ -1480,7 +1677,9 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             gp.bloomEnabled ? "ON" : "OFF",
             gp.fxaaEnabled ? "ON" : "OFF",
             gp.colorGradeEnabled ? "TACTICAL" : "NEUTRAL",
-            fpsBuf
+            fpsBuf,
+            stats.temperedPerkEnabled ? "2-PLATE" : "3-PLATE",
+            stats.damageIndicatorMode == DamageIndicatorMode::WarzoneColor ? "WARZONE" : "CLASSIC"
         };
         const bool rowActive[HudLayout::kSettingsRowCount] = {
             !gp.isCustom && gp.tier == QualityTier::Ultra_Flagship_120FPS,
@@ -1490,7 +1689,9 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             gp.bloomEnabled,
             gp.fxaaEnabled,
             gp.colorGradeEnabled,
-            gp.targetFrameRate >= 90u
+            gp.targetFrameRate >= 90u,
+            stats.temperedPerkEnabled,
+            stats.damageIndicatorMode == DamageIndicatorMode::WarzoneColor
         };
 
         for (u32 i = 0; i < HudLayout::kSettingsRowCount; ++i) {

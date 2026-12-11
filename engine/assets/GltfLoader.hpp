@@ -3,6 +3,7 @@
 #include "engine/core/Types.hpp"
 #include "engine/core/PlatformServices.hpp"
 #include "engine/assets/TextureLoader.hpp"
+#include "engine/animation/SkeletalAnimator.hpp"
 #include <glm/glm.hpp>
 #include <string>
 #include <vector>
@@ -10,11 +11,13 @@
 namespace g68 {
 
 struct Vertex {
-    glm::vec3 pos;
-    glm::vec3 normal;
-    glm::vec2 uv0;
-    glm::vec4 tangent; // xyz = tangent, w = handedness
-    glm::vec2 uv1;     // Baked lightmap coordinates
+    glm::vec3 pos{0.0f};
+    glm::vec3 normal{0.0f, 1.0f, 0.0f};
+    glm::vec2 uv0{0.0f};
+    glm::vec4 tangent{1.0f, 0.0f, 0.0f, 1.0f}; // xyz = tangent, w = handedness
+    glm::vec2 uv1{0.0f};                        // Baked lightmap coordinates
+    glm::u16vec4 joints{0u, 0u, 0u, 0u};        // GPU skinning bone indices (up to 64 bones)
+    glm::vec4 weights{0.0f, 0.0f, 0.0f, 0.0f};  // GPU skinning bone weights (0 = rigid/unskinned)
 };
 
 struct MaterialDesc {
@@ -104,7 +107,9 @@ struct WeaponModelData {
     bool hasAuthoredScope = false;
     bool isProceduralFallback = false;
     bool hasTexturedPbr = false;
+    bool hasExternalRig = false;
     f32 adsFovDeg = 52.0f;
+    SkeletalRig rig{};
 };
 
 struct BotMeshIndices {
@@ -145,6 +150,26 @@ struct OperatorHandTextures {
     i32 sleeveNormal = -1;
 };
 
+struct RangeTargetMeshIndices {
+    u32 standSub = 0;
+    u32 standMat = 0;
+    u32 trolleySub = 0;
+    u32 trolleyMat = 0;
+    u32 bodySub = 0;
+    u32 bodyMat = 0;
+    u32 headSub = 0;
+    u32 headMat = 0;
+    u32 bullseyeSub = 0;
+    u32 bullseyeMat = 0;
+    u32 drillGlowSub = 0;
+    u32 drillGlowMat = 0;
+    u32 armorVestSub = 0;
+    u32 armorTierMat[7] = {0, 0, 0, 0, 0, 0, 0}; // Lv.0..Lv.6 ballistic armor tier materials
+    u32 sprayMarkSub = 0;
+    u32 sprayMarkMat = 0;
+    bool valid = false;
+};
+
 struct LoadedSceneData {
     static constexpr u32 kMaxWeaponSlots = 2;
 
@@ -159,6 +184,7 @@ struct LoadedSceneData {
 
     WeaponModelData weaponSlots[kMaxWeaponSlots];
     BotMeshIndices botMeshes{};
+    RangeTargetMeshIndices rangeMeshes{};
     OperatorHandTextures handTextures{};
 
     std::string loadedMapName = "URBAN_DISTRICT";

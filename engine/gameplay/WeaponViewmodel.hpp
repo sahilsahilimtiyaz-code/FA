@@ -3,6 +3,7 @@
 #include "engine/core/Types.hpp"
 #include "engine/core/InputState.hpp"
 #include "engine/assets/GltfLoader.hpp"
+#include "engine/animation/SkeletalAnimator.hpp"
 #include "engine/gameplay/FpsController.hpp"
 #include <glm/glm.hpp>
 #include <array>
@@ -84,6 +85,8 @@ public:
     WeaponViewmodel() noexcept;
 
     void configureSlot(u32 slotIdx, const WeaponModelData& modelData) noexcept;
+    void loadInspectNotetracksJson(u32 slotIdx, const std::string& jsonText);
+    void setUnlimitedReserveAmmo(bool unlimited) noexcept { m_unlimitedReserve = unlimited; }
     void setConfig(const ViewmodelAlignmentConfig& cfg) noexcept { m_config = cfg; }
     const ViewmodelAlignmentConfig& config() const noexcept { return m_config; }
 
@@ -107,8 +110,15 @@ public:
     f32 adsBlend() const noexcept { return m_adsBlend; }
     f32 muzzleFlashIntensity() const noexcept { return m_muzzleFlash; }
     f32 shootBlurIntensity() const noexcept { return m_shootBlur; }
+    f32 inspectDofIntensity() const noexcept { return m_inspectDofBlend; }
     f32 recoilBloom() const noexcept { return m_recoilBloom; }
     f32 barrelHeat() const noexcept { return m_barrelHeat; }
+    bool hasExternalSkin() const noexcept { return m_slots[m_activeSlot].hasExternalSkin; }
+    const std::array<glm::mat4, kMaxSkeletonBones>& activeSkinMatrices() const noexcept {
+        return m_animators[m_activeSlot].skinMatrices();
+    }
+    u32 triggeredFoleyCount() const noexcept { return m_animators[m_activeSlot].triggeredFoleyCount(); }
+    const FoleyTrigger& triggeredFoley(u32 idx) const noexcept { return m_animators[m_activeSlot].triggeredFoley(idx); }
     bool postShotSmokeActive() const noexcept { return m_postShotSmokeTimer > 0.0f && m_barrelHeat > 0.05f; }
     bool sampleLingeringSmoke(f32 dt, u32& outCount, f32& outHeat) noexcept;
 
@@ -143,6 +153,7 @@ private:
         char nameBuf[24] = "M4A1";
         u32 magAmmo = 30;
         u32 reserveAmmo = 120;
+        bool hasExternalSkin = false;
     };
 
     void beginReload(bool emptyReload) noexcept;
@@ -150,8 +161,10 @@ private:
 
     ViewmodelAlignmentConfig m_config{};
     std::array<SlotRuntime, kSlotCount> m_slots{};
+    std::array<SkeletalAnimator, kSlotCount> m_animators{};
     u32 m_activeSlot = 0;
     u32 m_pendingSlot = 0;
+    bool m_unlimitedReserve = false;
 
     WeaponState m_state = WeaponState::Ready;
     SpringVec3 m_posSpring{};
@@ -160,6 +173,7 @@ private:
     f32 m_adsBlend = 0.0f;
     f32 m_sprintBlend = 0.0f;
     f32 m_slideBlend = 0.0f;
+    f32 m_inspectDofBlend = 0.0f;
     f32 m_reloadTimer = 0.0f;
     f32 m_reloadDuration = 1.95f;
     f32 m_inspectTimer = 0.0f;

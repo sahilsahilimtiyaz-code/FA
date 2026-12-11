@@ -15,6 +15,7 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     mediump vec4 muzzleLightColorInt;
     highp mat4 viewmodelViewProj;
     highp mat4 invViewProj;
+    mediump vec4 inspectParams;
 } frame;
 
 layout(set = 0, binding = 3) uniform mediump samplerCube envCubemap;
@@ -38,5 +39,5 @@ void main() {
     float horizon = pow(1.0 - abs(dir.y), 6.0);
     sky = mix(sky, frame.shCoeffs[3].rgb, horizon * 0.24);
 
-    outColor = vec4(sky, 1.0);
+    outColor = vec4(sky, 0.0);
 }

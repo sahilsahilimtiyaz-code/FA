@@ -10,6 +10,7 @@
 #include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/gameplay/DamageIndicator.hpp"
+#include "engine/gameplay/FiringRangeSystem.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/renderer/ForwardRenderer.hpp"
 #include <memory>
@@ -30,6 +31,7 @@ public:
     AppScreen screen() const noexcept { return m_screen; }
     bool isSettingsOpen() const noexcept { return m_settingsOpen; }
     bool isUiInteractive() const noexcept { return m_settingsOpen || m_screen != AppScreen::Playing; }
+    bool isFiringRangeActive() const noexcept { return m_range.isEnabled() && m_screen == AppScreen::Playing; }
 
 private:
     void beginAsyncLoad(GameMapId mapId, AppScreen targetScreen);
@@ -44,6 +46,7 @@ private:
     PhysicsWorld m_physics;
     BotSystem m_bots;
     BattleRoyaleSystem m_br;
+    FiringRangeSystem m_range;
     AudioEngine m_audio;
     TelemetryHud m_hud;
     ForwardRenderer m_renderer;

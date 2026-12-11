@@ -1,0 +1,8 @@
+[
+  { "time": 0.05, "sound": "inspect_lift",   "gain": 0.74, "pitch": 1.06 },
+  { "time": 0.71, "sound": "reload_mag_out", "gain": 0.76, "pitch": 1.10, "layer": "inspect_lift",   "layerGain": 0.25, "layerPitch": 1.12 },
+  { "time": 1.53, "sound": "reload_mag_in",  "gain": 0.85, "pitch": 1.08, "layer": "inspect_settle", "layerGain": 0.30, "layerPitch": 0.94 },
+  { "time": 2.14, "sound": "inspect_bolt",   "gain": 0.80, "pitch": 1.08, "layer": "ads_click",      "layerGain": 0.30, "layerPitch": 1.18 },
+  { "time": 2.79, "sound": "inspect_slap",   "gain": 0.96, "pitch": 1.02, "layer": "reload_bolt",    "layerGain": 0.45, "layerPitch": 1.08 },
+  { "time": 3.91, "sound": "inspect_settle", "gain": 0.64, "pitch": 1.06 }
+]

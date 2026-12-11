@@ -249,6 +249,7 @@ void ForwardRenderer::unloadWorldScene() {
     for (auto& slotParts : m_weaponSlotParts) {
         slotParts.clear();
     }
+    m_rangeMeshes = RangeTargetMeshIndices{};
     m_hasShellMesh = false;
 }
 
@@ -275,6 +276,7 @@ bool ForwardRenderer::uploadWorldScene(const LoadedSceneData& sceneData, const M
         m_weaponSlotParts[s] = sceneData.weaponSlots[s].parts;
     }
     m_loadedMapName = sceneData.loadedMapName;
+    m_rangeMeshes = sceneData.rangeMeshes;
     m_shellSubmeshIndex = sceneData.shellSubmeshIndex;
     m_shellMaterialIndex = sceneData.shellMaterialIndex;
     m_hasShellMesh = sceneData.hasShellMesh;
@@ -492,15 +494,16 @@ void ForwardRenderer::onWindowResized(Extent2D /*newExtent*/) {
 }
 
 bool ForwardRenderer::createDescriptorLayoutsAndPool() {
-    // Set 0: FrameUBO (0), InstanceSSBO (1), shadowMap (2), prefiltered envCubemap (3)
-    VkDescriptorSetLayoutBinding globalBindings[4]{};
+    // Set 0: FrameUBO (0), InstanceSSBO (1), shadowMap (2), prefiltered envCubemap (3), BonesUBO (4)
+    VkDescriptorSetLayoutBinding globalBindings[5]{};
     globalBindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     globalBindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
     globalBindings[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     globalBindings[3] = {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    globalBindings[4] = {4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
 
     VkDescriptorSetLayoutCreateInfo gInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    gInfo.bindingCount = 4;
+    gInfo.bindingCount = 5;
     gInfo.pBindings = globalBindings;
     if (vkCreateDescriptorSetLayout(m_ctx.device(), &gInfo, nullptr, &m_globalSetLayout) != VK_SUCCESS) {
         return false;
@@ -541,7 +544,7 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
     }
 
     VkDescriptorPoolSize poolSizes[] = {
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight + 8},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight * 2 + 8},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight + 4},
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2 + 32},
     };
@@ -1628,13 +1631,15 @@ void ForwardRenderer::updateGlobalDescriptorSets() {
         VkDescriptorBufferInfo ssboInfo{s.instanceSsboBuffer, 0, sizeof(GPUInstanceData) * kMaxVisibleInstances};
         VkDescriptorImageInfo shadowInfo{m_shadowSampler, m_shadowTarget.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         VkDescriptorImageInfo cubeInfo{m_cubeSampler, m_envCubemap.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorBufferInfo bonesInfo{s.bonesUboBuffer, 0, sizeof(GPUBonesUBO)};
 
-        VkWriteDescriptorSet writes[4]{};
+        VkWriteDescriptorSet writes[5]{};
         writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &uboInfo, nullptr};
         writes[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &ssboInfo, nullptr};
         writes[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadowInfo, nullptr, nullptr};
         writes[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &cubeInfo, nullptr, nullptr};
-        vkUpdateDescriptorSets(m_ctx.device(), 4, writes, 0, nullptr);
+        writes[4] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 4, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &bonesInfo, nullptr};
+        vkUpdateDescriptorSets(m_ctx.device(), 5, writes, 0, nullptr);
     }
 }
 
@@ -1702,7 +1707,7 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         }
     }
     {
-        VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(glm::mat4) + sizeof(glm::vec4) * 3};
+        VkPushConstantRange pc{VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(glm::mat4) + sizeof(glm::vec4) * 4};
         VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         info.setLayoutCount = 1;
         info.pSetLayouts = &m_resolveSetLayout;
@@ -1819,17 +1824,19 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
     // 2. PBR Forward pipeline (5 vertex attributes including uv1)
     {
         VkVertexInputBindingDescription bind{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription attrs[5] = {
+        VkVertexInputAttributeDescription attrs[7] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT,    offsetof(Vertex, pos)},
             {1, 0, VK_FORMAT_R32G32B32_SFLOAT,    offsetof(Vertex, normal)},
             {2, 0, VK_FORMAT_R32G32_SFLOAT,       offsetof(Vertex, uv0)},
             {3, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, tangent)},
             {4, 0, VK_FORMAT_R32G32_SFLOAT,       offsetof(Vertex, uv1)},
+            {5, 0, VK_FORMAT_R16G16B16A16_UINT,   offsetof(Vertex, joints)},
+            {6, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, weights)},
         };
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vi.vertexBindingDescriptionCount = 1;
         vi.pVertexBindingDescriptions = &bind;
-        vi.vertexAttributeDescriptionCount = 5;
+        vi.vertexAttributeDescriptionCount = 7;
         vi.pVertexAttributeDescriptions = attrs;
 
         VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
@@ -2195,6 +2202,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                                   const PhysicsWorld& physics,
                                   const BotSystem& bots,
                                   const BattleRoyaleSystem& br,
+                                  const FiringRangeSystem& range,
                                   TelemetryHud& hud,
                                   const InputState& input,
                                   const CombatRenderState& combat,
@@ -2354,6 +2362,40 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             }
         }
 
+        // 2b. Delta Force Firing Range articulated silhouette targets, Lv.0-6 ballistic armor & spray marks
+        if (range.isEnabled() && m_rangeMeshes.valid) {
+            const auto& targets = range.targets();
+            for (const auto& t : targets) {
+                const glm::mat4 baseM = glm::translate(glm::mat4(1.0f), t.pos);
+                // Base stand (ground) or overhead gantry trolley (moving rail)
+                if (t.isRailTarget) {
+                    appendMainBatch(baseM, m_rangeMeshes.trolleySub, m_rangeMeshes.trolleyMat, false);
+                } else {
+                    appendMainBatch(baseM, m_rangeMeshes.standSub, m_rangeMeshes.standMat, false);
+                }
+                // Articulated silhouette tips back around bottom hinge (y = 0) on hit recoil / knockdown
+                const glm::mat4 hingeM = glm::rotate(baseM, -t.tiltAngleRad, glm::vec3(1.0f, 0.0f, 0.0f));
+                appendMainBatch(hingeM, m_rangeMeshes.bodySub, m_rangeMeshes.bodyMat, false);
+                appendMainBatch(hingeM, m_rangeMeshes.headSub, m_rangeMeshes.headMat, false);
+                appendMainBatch(hingeM, m_rangeMeshes.bullseyeSub, m_rangeMeshes.bullseyeMat, false);
+
+                if (t.armorTier > 0u && t.armorTier <= FiringRangeSystem::kMaxArmorTier && t.armorHp > 0.0f) {
+                    appendMainBatch(hingeM, m_rangeMeshes.armorVestSub, m_rangeMeshes.armorTierMat[t.armorTier], false);
+                }
+                if (t.drillTarget && !t.knockedDown) {
+                    appendMainBatch(hingeM, m_rangeMeshes.drillGlowSub, m_rangeMeshes.drillGlowMat, false);
+                }
+            }
+
+            // Persistent bullet impact marks on the 10m white Spray-Pattern / Recoil Testing Board
+            const auto& marks = range.sprayMarks();
+            for (const auto& mk : marks) {
+                if (!mk.active) continue;
+                const glm::mat4 mm = glm::translate(glm::mat4(1.0f), mk.worldPos);
+                appendMainBatch(mm, m_rangeMeshes.sprayMarkSub, m_rangeMeshes.sprayMarkMat, false);
+            }
+        }
+
         // 3. Spatial-grid directional shadow caster batches + bot shadows
         m_culler.cullShadow(shadowFrustum, m_visibleShadowIndices);
         if (m_visibleShadowIndices.size() > 1) {
@@ -2368,6 +2410,14 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             const BotRenderPart& bp = botParts[p];
             if (aabbInFrustum(bp.worldBounds, shadowFrustum)) {
                 appendShadowBatch(bp.model, bp.submeshIndex, bp.materialIndex);
+            }
+        }
+        if (range.isEnabled() && m_rangeMeshes.valid) {
+            for (const auto& t : range.targets()) {
+                const glm::mat4 baseM = glm::translate(glm::mat4(1.0f), t.pos);
+                const glm::mat4 hingeM = glm::rotate(baseM, -t.tiltAngleRad, glm::vec3(1.0f, 0.0f, 0.0f));
+                appendShadowBatch(hingeM, m_rangeMeshes.bodySub, m_rangeMeshes.bodyMat);
+                appendShadowBatch(hingeM, m_rangeMeshes.headSub, m_rangeMeshes.headMat);
             }
         }
 
@@ -2403,6 +2453,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             const auto& activeParts = m_weaponSlotParts[activeSlot];
             if (!activeParts.empty()) {
                 const glm::mat4 weaponRoot = viewmodel.weaponRootMatrix(fps);
+                const bool useSkin = viewmodel.hasExternalSkin();
                 for (const SceneInstance& part : activeParts) {
                     if (gpuInstCount >= kMaxVisibleInstances) {
                         break;
@@ -2414,7 +2465,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                     gpuInstances[slotIdx].materialAndFlags[0] = part.materialIndex;
                     gpuInstances[slotIdx].materialAndFlags[1] = 0;
                     gpuInstances[slotIdx].materialAndFlags[2] = 1; // isViewmodel
-                    gpuInstances[slotIdx].materialAndFlags[3] = 0;
+                    gpuInstances[slotIdx].materialAndFlags[3] = useSkin ? 1u : 0u;
                     m_viewmodelBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, part.materialIndex, slotIdx, 1});
                 }
             }
@@ -2482,7 +2533,17 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         ubo.muzzleLightColorInt[2] = 0.0f;
         ubo.muzzleLightColorInt[3] = 0.0f;
     }
+    ubo.inspectParams[0] = (combat.screen == AppScreen::Playing) ? viewmodel.inspectDofIntensity() : 0.0f;
+    ubo.inspectParams[1] = ubo.inspectParams[0];
+    ubo.inspectParams[2] = 0.0f;
+    ubo.inspectParams[3] = 0.0f;
     std::memcpy(frame.frameUboMapped, &ubo, sizeof(ubo));
+
+    // Upload 64-bone skinning palette (zero-allocation direct memcpy to host-mapped UBO)
+    {
+        const auto& skinMats = viewmodel.activeSkinMatrices();
+        std::memcpy(frame.bonesUboMapped, skinMats.data(), sizeof(GPUBonesUBO));
+    }
 
     const HitConfirmEvent& hc = bots.hitConfirm();
 
@@ -2561,6 +2622,11 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.settingsFlashTimer = combat.settingsFlashTimer;
     const f32 playerYawRad = std::atan2(-fwdDir.x, -fwdDir.z);
     br.fillHudState(physics.characterPosition(), playerYawRad, combat.playerArmor, combat.playerMaxArmor, snap.br);
+    snap.firingRangeActive = range.isEnabled();
+    snap.range = range.telemetry();
+    snap.rangePopups = range.popups().data();
+    snap.rangePopupCount = FiringRangeSystem::kMaxHitPopups;
+    snap.viewProj = viewProj;
     hud.buildFrame(snap, input);
 
     const u32 hudVertCount = std::min(hud.vertexCount(), kMaxHudVertices);
@@ -2821,6 +2887,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             glm::vec4 params;
             glm::vec4 postParams;
             glm::vec4 invSceneSize;
+            glm::vec4 extraParams;
         } resPc{
             m_swapchain.preRotationMatrix(),
             {
@@ -2840,6 +2907,12 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 1.0f / static_cast<f32>(m_offscreenExtent.height),
                 0.90f, // Gritty Warzone exposure drop before ACES Filmic tone mapping
                 0.22f
+            },
+            {
+                (combat.screen == AppScreen::Playing) ? viewmodel.inspectDofIntensity() : 0.0f,
+                0.0f,
+                0.0f,
+                0.0f
             }
         };
         vkCmdPushConstants(cmd, m_resolvePipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

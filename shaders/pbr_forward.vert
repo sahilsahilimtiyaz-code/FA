@@ -13,22 +13,29 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     vec4 muzzleLightColorInt;   // rgb = color, w = intensity
     mat4 viewmodelViewProj;
     mat4 invViewProj;
+    vec4 inspectParams;         // x = inspectBlend (0..1), y = closeUpDetailBoost, z = 0, w = 0
 } frame;
 
 struct InstanceData {
     mat4 model;
-    uvec4 materialAndFlags; // x = materialIndex, y = useLightmap, z = isViewmodel, w = 0
+    uvec4 materialAndFlags; // x = materialIndex, y = useLightmap, z = isViewmodel, w = useSkinning
 };
 
 layout(std430, set = 0, binding = 1) readonly buffer InstanceBuffer {
     InstanceData instances[];
 } instBuf;
 
+layout(std140, set = 0, binding = 4) uniform BonesUBO {
+    mat4 uBones[64];
+} bonesBuf;
+
 layout(location = 0) in vec3 inPos;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inUv0;
 layout(location = 3) in vec4 inTangent;
 layout(location = 4) in vec2 inUv1;
+layout(location = 5) in uvec4 inJoints;
+layout(location = 6) in vec4 inWeights;
 
 layout(location = 0) out highp vec3 outWorldPos;
 layout(location = 1) out mediump vec3 outNormal;
@@ -44,12 +51,33 @@ void main() {
     InstanceData inst = instBuf.instances[gl_InstanceIndex];
     mat4 model = inst.model;
     bool isViewmodel = (inst.materialAndFlags.z != 0u);
+    bool useSkinning = (inst.materialAndFlags.w != 0u);
 
-    vec4 worldPos4 = model * vec4(inPos, 1.0);
+    vec3 localPos = inPos;
+    vec3 localN = inNormal;
+    vec3 localT = inTangent.xyz;
+
+    // 4-bone GPU vertex skinning (skipped on rigid/world geometry at zero ALU cost)
+    float wSum = inWeights.x + inWeights.y + inWeights.z + inWeights.w;
+    if (useSkinning && wSum > 0.001) {
+        vec4 w = inWeights / wSum;
+        uvec4 j = min(inJoints, uvec4(63u));
+        mat4 skinMat =
+            w.x * bonesBuf.uBones[j.x] +
+            w.y * bonesBuf.uBones[j.y] +
+            w.z * bonesBuf.uBones[j.z] +
+            w.w * bonesBuf.uBones[j.w];
+        localPos = (skinMat * vec4(inPos, 1.0)).xyz;
+        mat3 skinRot = mat3(skinMat);
+        localN = normalize(skinRot * inNormal);
+        localT = normalize(skinRot * inTangent.xyz);
+    }
+
+    vec4 worldPos4 = model * vec4(localPos, 1.0);
     mat3 normalMat = transpose(inverse(mat3(model)));
 
-    vec3 worldN = normalize(normalMat * inNormal);
-    vec3 worldT = normalize(mat3(model) * inTangent.xyz);
+    vec3 worldN = normalize(normalMat * localN);
+    vec3 worldT = normalize(mat3(model) * localT);
     // Gram-Schmidt orthogonalization in vertex shader so fragment shader skips per-pixel re-orthogonalization
     worldT = normalize(worldT - worldN * dot(worldN, worldT));
 
@@ -59,7 +87,7 @@ void main() {
     outTangent = vec4(worldT, inTangent.w);
     outUv1 = inUv1;
     outFlags = vec2(inst.materialAndFlags.y != 0u ? 1.0 : 0.0, isViewmodel ? 1.0 : 0.0);
-    outObjPos = inPos;
+    outObjPos = localPos;
     outViewVec = frame.cameraPos.xyz - worldPos4.xyz;
 
     if (isViewmodel) {

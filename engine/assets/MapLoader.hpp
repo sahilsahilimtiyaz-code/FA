@@ -45,9 +45,10 @@ enum class GameMapId : u8 {
     ArborValeBr = 0,
     BlacksiteArena = 1,
     PortTemperaBlitz = 2,
+    DeltaFiringRange = 3,
 };
 
-static constexpr u32 kGameMapCount = 3;
+static constexpr u32 kGameMapCount = 4;
 
 struct MapManifest {
     glm::vec3 playerSpawn{-28.0f, 1.0f, 76.0f};
@@ -55,6 +56,7 @@ struct MapManifest {
     f32 worldHalfExtent = 160.0f;
     f32 riverBaseZ = 22.0f;
     bool hasStormZone = true;
+    bool isFiringRange = false;
     glm::vec2 initialZoneCenter{0.0f, 6.0f};
     f32 initialZoneRadius = 168.0f;
     u32 recommendedBotCount = 12;
@@ -99,12 +101,18 @@ private:
     static bool parseManifestJson(const std::string& jsonText, MapManifest& outManifest);
     static void populateDefaultUrbanManifest(MapManifest& outManifest);
     static void populateBlacksiteManifest(MapManifest& outManifest);
+    static void populateDeltaRangeManifest(MapManifest& outManifest);
     static void applyPortTemperaBlitzOverrides(MapManifest& outManifest);
     static void buildArborValeIsland(const PlatformServices& platform,
                                      bool astcSupported,
                                      i32 lightmapTexIdx,
                                      LoadedSceneData& outScene,
                                      MapManifest& outManifest);
+    static void buildDeltaForceFiringRange(const PlatformServices& platform,
+                                           bool astcSupported,
+                                           i32 lightmapTexIdx,
+                                           LoadedSceneData& outScene,
+                                           MapManifest& outManifest);
 };
 
 } // namespace g68

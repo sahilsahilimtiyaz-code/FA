@@ -14,6 +14,10 @@ public:
     void update(f32 dt, const InputState& input, PhysicsWorld& physics) noexcept;
 
     void addCameraKick(f32 pitchRad, f32 yawRad, f32 rollRad) noexcept;
+    void setCameraBoneDelta(const glm::vec3& eulerRad, const glm::vec3& posOffset) noexcept {
+        m_camBoneEuler = eulerRad;
+        m_camBoneOffset = posOffset;
+    }
     void notifyWeaponFired() noexcept { m_fireShakeTimer = 0.09f; }
     void setAdsFovTarget(f32 fovDeg) noexcept { m_adsFovTarget = std::clamp(fovDeg, 35.0f, 70.0f); }
 
@@ -63,6 +67,8 @@ private:
 
     glm::vec3 m_camKickAngles{0.0f};
     glm::vec3 m_camKickVel{0.0f};
+    glm::vec3 m_camBoneEuler{0.0f};
+    glm::vec3 m_camBoneOffset{0.0f};
     f32 m_landingDip = 0.0f;
     f32 m_landingVel = 0.0f;
     f32 m_fireShakeTimer = 0.0f;

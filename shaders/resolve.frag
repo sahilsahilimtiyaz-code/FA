@@ -12,6 +12,7 @@ layout(push_constant) uniform ResolvePush {
     highp vec4 params;       // x = encodeSrgb, y = shootBlur, z = damageVignette, w = damageAngleRad
     mediump vec4 postParams; // x = fxaaEnabled, y = bloomStrength, z = ssaoStrength, w = colorGradeEnabled
     highp vec4 invSceneSize; // x = 1/sceneW, y = 1/sceneH, z = exposure, w = vignetteStrength
+    mediump vec4 extraParams; // x = inspectDofStrength (0..1), y = reserved, z = reserved, w = reserved
 } pc;
 
 layout(location = 0) in highp vec2 inUv;
@@ -98,17 +99,41 @@ void main() {
     float dist = length(delta);
     float blurAmt = pc.params.y;
 
+    vec4 centerTap = texture(sceneTex, inUv);
+    float inspectDof = clamp(pc.extraParams.x, 0.0, 1.0);
+    bool isViewmodelPx = (centerTap.a > 0.5);
+
     vec3 hdr;
-    if (blurAmt > 0.005) {
+    if (inspectDof > 0.01 && !isViewmodelPx) {
+        // Lightweight TBDR cinematic Inspect Depth-of-Field: blur background world pixels while
+        // keeping the foreground weapon & operator hands 100% razor-sharp (rejecting viewmodel taps).
+        highp vec2 radius = pc.invSceneSize.xy * (3.6 * inspectDof);
+        const vec2 kPoisson[8] = vec2[8](
+            vec2( 1.000,  0.000), vec2(-1.000,  0.000),
+            vec2( 0.000,  1.000), vec2( 0.000, -1.000),
+            vec2( 0.707,  0.707), vec2(-0.707,  0.707),
+            vec2( 0.707, -0.707), vec2(-0.707, -0.707)
+        );
+        vec3 acc = centerTap.rgb * 1.4;
+        float wSum = 1.4;
+        for (int i = 0; i < 8; ++i) {
+            vec4 s = texture(sceneTex, inUv + kPoisson[i] * radius);
+            float bgWeight = (s.a < 0.5) ? 1.0 : 0.0;
+            acc += s.rgb * bgWeight;
+            wSum += bgWeight;
+        }
+        vec3 blurredBg = acc / max(wSum, 0.001);
+        hdr = mix(centerTap.rgb, blurredBg, inspectDof);
+    } else if (blurAmt > 0.005) {
         // Subtle 3-tap radial recoil blur when firing
         highp vec2 stepUv = delta * (blurAmt * 0.011);
-        hdr  = texture(sceneTex, inUv).rgb * 0.54;
+        hdr  = centerTap.rgb * 0.54;
         hdr += texture(sceneTex, inUv - stepUv).rgb * 0.28;
         hdr += texture(sceneTex, inUv - stepUv * 2.0).rgb * 0.18;
     } else if (fxaaOn) {
         hdr = sampleFxaa(inUv, pc.invSceneSize.xy);
     } else {
-        hdr = texture(sceneTex, inUv).rgb;
+        hdr = centerTap.rgb;
     }
 
     // Apply Half-Res SSAO (Ultra tier only)

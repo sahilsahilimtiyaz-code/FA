@@ -98,16 +98,25 @@ void EngineApp::resetMatchForCurrentMap() {
     m_victoryResetTimer = 0.0f;
     m_damageVignettePulse = 0.0f;
     m_damageVignetteAngle = 0.0f;
+    m_armorBrokenBannerTimer = 0.0f;
+    m_hudToastTimer = 0.0f;
+    m_damageIndicators.clear();
     m_physics.teleportCharacter(m_manifest.playerSpawn);
     m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
+    m_viewmodel.setUnlimitedReserveAmmo(m_manifest.isFiringRange);
     m_viewmodel.refillAllAmmo();
     m_br.resetMatch();
     m_bots.resetMatch(m_physics);
+    m_range.setEnabled(m_manifest.isFiringRange);
 }
 
 void EngineApp::computeLobbyCamera(glm::vec3& outPos, glm::vec3& outTarget) const noexcept {
     const f32 ang = m_totalTime * 0.14f;
     switch (m_loadedMapId) {
+        case GameMapId::DeltaFiringRange:
+            outTarget = glm::vec3(0.0f, 1.55f, -24.0f);
+            outPos = glm::vec3(std::sin(ang) * 7.2f, 3.25f, 4.2f);
+            break;
         case GameMapId::BlacksiteArena:
             outTarget = glm::vec3(0.0f, 3.0f, 0.0f);
             outPos = outTarget + glm::vec3(std::cos(ang) * 32.0f, 12.5f, std::sin(ang) * 32.0f);
@@ -186,11 +195,27 @@ void EngineApp::stepLoadingStage(f32 dt) {
             m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
             m_viewmodel.configureSlot(0u, m_pendingScene->weaponSlots[0]);
             m_viewmodel.configureSlot(1u, m_pendingScene->weaponSlots[1]);
+            {
+                std::vector<u8> bytes;
+                if (m_platform->readBinaryAsset("animations/m4a1_inspect.notetracks.json", bytes) && !bytes.empty()) {
+                    std::string json(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                    m_viewmodel.loadInspectNotetracksJson(0u, json);
+                }
+                bytes.clear();
+                if (m_platform->readBinaryAsset("animations/mp5_inspect.notetracks.json", bytes) && !bytes.empty()) {
+                    std::string json(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+                    m_viewmodel.loadInspectNotetracksJson(1u, json);
+                }
+            }
+            m_viewmodel.setUnlimitedReserveAmmo(m_manifest.isFiringRange);
             m_viewmodel.refillAllAmmo();
             m_bots.init(m_manifest, m_pendingScene->botMeshes, m_physics, m_manifest.recommendedBotCount);
+            m_range.setEnabled(m_manifest.isFiringRange);
 
             const char* introBanner = nullptr;
-            if (m_pendingMapId == GameMapId::PortTemperaBlitz) {
+            if (m_pendingMapId == GameMapId::DeltaFiringRange) {
+                introBanner = "BLACK SITE RANGE - 10M-100M";
+            } else if (m_pendingMapId == GameMapId::PortTemperaBlitz) {
                 introBanner = "PORT TEMPERA BLITZ - FAST ZONE";
             } else if (m_pendingMapId == GameMapId::BlacksiteArena) {
                 introBanner = "BLACKSITE ARENA - CQB SKIRMISH";
@@ -285,8 +310,12 @@ void EngineApp::tick(f32 dt, InputState& input) {
         input.uiTapJustPressed = false;
         input.uiConfirmPressed = false;
         input.uiBackPressed = false;
+        input.rangeCycleArmorPressed = false;
+        input.rangeCycleMovePressed = false;
+        input.rangeToggleDrillPressed = false;
+        input.rangeResetPressed = false;
 
-        m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_hud, input, combat,
+        m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_range, m_hud, input, combat,
                                m_totalTime, m_smoothedFps, m_smoothedFrameMs,
                                m_audio.statusText(), m_isAndroid);
         return;
@@ -385,10 +414,18 @@ void EngineApp::tick(f32 dt, InputState& input) {
                             p.targetFrameRate = (p.targetFrameRate >= 90u) ? 60u : 120u;
                             p.isCustom = true;
                             break;
+                        case 8u:
+                            m_temperedPerkEnabled = !m_temperedPerkEnabled;
+                            break;
+                        case 9u:
+                            m_damageIndicatorMode = nextDamageIndicatorMode(m_damageIndicatorMode);
+                            break;
                         default:
                             break;
                     }
-                    m_renderer.setGraphicsProfile(p);
+                    if (row < 8u) {
+                        m_renderer.setGraphicsProfile(p);
+                    }
                     m_settingsFlashRow = static_cast<i32>(row);
                     m_settingsFlashTimer = 0.28f;
                     m_audio.play(SoundId::AdsClick, 0.45f, 1.06f);
@@ -434,6 +471,17 @@ void EngineApp::tick(f32 dt, InputState& input) {
                         m_frontendFlashBtn = 1;
                         m_frontendFlashTimer = 0.28f;
                         m_audio.play(SoundId::AdsClick, 0.45f, 1.08f);
+                    } else if (L.lobbyRangeBtn.contains(tx, ty)) {
+                        m_frontendFlashBtn = 3;
+                        m_frontendFlashTimer = 0.28f;
+                        m_selectedMapId = GameMapId::DeltaFiringRange;
+                        m_audio.play(SoundId::KillConfirm, 0.52f, 1.08f);
+                        if (m_loadedMapId == GameMapId::DeltaFiringRange) {
+                            resetMatchForCurrentMap();
+                            m_screen = AppScreen::Playing;
+                        } else {
+                            beginAsyncLoad(GameMapId::DeltaFiringRange, AppScreen::Playing);
+                        }
                     } else if (L.lobbyStartBtn.contains(tx, ty)) {
                         m_frontendFlashBtn = 2;
                         m_frontendFlashTimer = 0.28f;
@@ -512,6 +560,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
         computeLobbyCamera(combat.overrideCamPos, combat.overrideCamTarget);
         combat.overrideFovDeg = 64.0f;
         combat.qualityFlash = m_qualityFlash;
+        combat.temperedPerkEnabled = m_temperedPerkEnabled;
+        combat.damageIndicatorMode = m_damageIndicatorMode;
         combat.telemetryExpanded = m_telemetryExpanded;
         combat.settingsOpen = m_settingsOpen;
         combat.settingsFlashRow = m_settingsFlashRow;
@@ -530,8 +580,12 @@ void EngineApp::tick(f32 dt, InputState& input) {
         input.uiTapJustPressed = false;
         input.uiConfirmPressed = false;
         input.uiBackPressed = false;
+        input.rangeCycleArmorPressed = false;
+        input.rangeCycleMovePressed = false;
+        input.rangeToggleDrillPressed = false;
+        input.rangeResetPressed = false;
 
-        m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_hud, input, combat,
+        m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_range, m_hud, input, combat,
                                m_totalTime, m_smoothedFps, m_smoothedFrameMs,
                                m_audio.statusText(), m_isAndroid);
         return;
@@ -577,6 +631,47 @@ void EngineApp::tick(f32 dt, InputState& input) {
         effectiveInput.inspectPressed = false;
         effectiveInput.inspectHeld = false;
         effectiveInput.selectWeaponSlot = -1;
+        effectiveInput.rangeCycleArmorPressed = false;
+        effectiveInput.rangeCycleMovePressed = false;
+        effectiveInput.rangeToggleDrillPressed = false;
+        effectiveInput.rangeResetPressed = false;
+    }
+
+    m_damageIndicators.update(dt);
+    m_armorBrokenBannerTimer = std::max(0.0f, m_armorBrokenBannerTimer - dt);
+    m_hudToastTimer = std::max(0.0f, m_hudToastTimer - dt);
+
+    if (m_range.isEnabled()) {
+        if (effectiveInput.rangeCycleArmorPressed) {
+            m_range.cycleArmorTier();
+            m_audio.play(SoundId::AdsClick, 0.50f, 1.06f);
+            std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "TARGET ARMOR: %s",
+                          FiringRangeSystem::armorTierLabel(m_range.telemetry().armorTier));
+            m_hudToastTimer = 1.6f;
+        }
+        if (effectiveInput.rangeCycleMovePressed) {
+            m_range.cycleMoveMode();
+            m_audio.play(SoundId::AdsClick, 0.50f, 1.02f);
+            std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "RAIL TARGETS: %s",
+                          FiringRangeSystem::moveModeLabel(m_range.telemetry().moveMode));
+            m_hudToastTimer = 1.6f;
+        }
+        if (effectiveInput.rangeToggleDrillPressed) {
+            m_range.toggleTimedDrill();
+            const bool active = m_range.telemetry().drillActive;
+            m_audio.play(SoundId::KillConfirm, 0.60f, active ? 1.12f : 0.88f);
+            std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "%s",
+                          active ? "30S TARGET DRILL STARTED" : "DRILL STOPPED");
+            m_hudToastTimer = 1.8f;
+        }
+        if (effectiveInput.rangeResetPressed) {
+            m_range.resetAll();
+            m_viewmodel.refillAllAmmo();
+            m_audio.play(SoundId::ReloadBolt, 0.55f, 1.08f);
+            std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "%s", "RANGE TARGETS & STATS RESET");
+            m_hudToastTimer = 1.5f;
+        }
+        m_range.update(dt);
     }
 
     m_fps.setAdsFovTarget(m_viewmodel.adsFovDegrees());
@@ -597,19 +692,17 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_swapFlash = 1.0f;
         m_audio.play(SoundId::WeaponSwap, 0.78f, 1.0f);
     }
-    if (m_viewmodel.inspectLiftJustTriggered()) {
-        m_inspectFlash = 1.0f;
-        m_audio.play(SoundId::InspectLift, 0.72f, (m_viewmodel.activeSlot() == 0u) ? 0.98f : 1.08f);
+
+    // Frame-exact SkeletalAnimator JSON foley notetracks (inspect lift, mag check, press-check, HK slap, settle)
+    const u32 foleyCount = m_viewmodel.triggeredFoleyCount();
+    for (u32 fIdx = 0; fIdx < foleyCount; ++fIdx) {
+        const FoleyTrigger& ft = m_viewmodel.triggeredFoley(fIdx);
+        m_audio.play(ft.sound, ft.gain, ft.pitch);
+        if (ft.sound == SoundId::InspectLift) {
+            m_inspectFlash = 1.0f;
+        }
     }
-    if (m_viewmodel.inspectBoltJustTriggered()) {
-        m_audio.play(SoundId::InspectBolt, 0.82f, (m_viewmodel.activeSlot() == 0u) ? 1.0f : 1.10f);
-    }
-    if (m_viewmodel.inspectSlapJustTriggered()) {
-        m_audio.play(SoundId::InspectSlap, 0.92f, 1.02f);
-    }
-    if (m_viewmodel.inspectSettleJustTriggered()) {
-        m_audio.play(SoundId::InspectSettle, 0.64f, 1.0f);
-    }
+
     if (m_viewmodel.firedThisFrame()) {
         m_fireFlash = 1.0f;
     }
@@ -628,14 +721,17 @@ void EngineApp::tick(f32 dt, InputState& input) {
     if (m_viewmodel.dryFireJustTriggered()) {
         m_audio.play(SoundId::EmptyClick, 0.72f, 1.0f);
     }
-    if (m_viewmodel.reloadMagOutJustTriggered()) {
-        m_audio.play(SoundId::ReloadMagOut, 0.85f, 1.0f);
-    }
-    if (m_viewmodel.reloadMagInJustTriggered()) {
-        m_audio.play(SoundId::ReloadMagIn, 0.92f, 1.0f);
-    }
-    if (m_viewmodel.reloadBoltJustTriggered()) {
-        m_audio.play(SoundId::ReloadBolt, 0.90f, 1.0f);
+    // Reload foley triggers (skip during inspect so SkeletalAnimator notetracks never double-fire)
+    if (!m_viewmodel.isInspecting()) {
+        if (m_viewmodel.reloadMagOutJustTriggered()) {
+            m_audio.play(SoundId::ReloadMagOut, 0.85f, 1.0f);
+        }
+        if (m_viewmodel.reloadMagInJustTriggered()) {
+            m_audio.play(SoundId::ReloadMagIn, 0.92f, 1.0f);
+        }
+        if (m_viewmodel.reloadBoltJustTriggered()) {
+            m_audio.play(SoundId::ReloadBolt, 0.90f, 1.0f);
+        }
     }
     if (m_physics.consumeShellClinkEvent()) {
         m_audioRng = m_audioRng * 1664525u + 1013904223u;
@@ -699,42 +795,77 @@ void EngineApp::tick(f32 dt, InputState& input) {
                                 0.038f, shotHeat * 0.85f);
         m_physics.spawnEjectedShell(portPos, camDir, rightDir, upDir);
 
-        RayHitResult hit;
-        if (m_physics.castBulletRay(camOrigin, camDir, 280.0f, hit, true)) {
-            m_physics.spawnTracer(muzzlePos, hit.point);
-
-            if (hit.botId >= 0) {
-                const ShotImpactOutcome res = m_bots.applyPlayerShotHit(
-                    hit.botId, hit.hitZone, hit.distance,
-                    m_viewmodel.activeSpec(), m_viewmodel.activeWeaponName(),
-                    m_physics.characterPosition());
-                if (res.hitBot) {
-                    m_physics.spawnBotHitSparks(hit.point, hit.normal, res.headshot);
-                    if (res.headshot) {
+        bool handledByRange = false;
+        if (m_range.isEnabled()) {
+            const WeaponSpec& spec = m_viewmodel.activeSpec();
+            const u32 ammoPenTier = (m_viewmodel.activeSlot() == 0u) ? 4u : 3u; // M4A1 5.56 AP Lv.4 / MP5 9mm Lv.3
+            const RangeShotOutcome rr = m_range.processShot(
+                camOrigin, camDir, 280.0f,
+                spec.bodyDamage, spec.headDamage, spec.limbDamage,
+                spec.falloffStartDist, spec.falloffEndDist,
+                ammoPenTier);
+            if (rr.hit) {
+                handledByRange = true;
+                m_physics.spawnTracer(muzzlePos, rr.hitPos);
+                if (rr.hitSprayBoard) {
+                    m_physics.spawnImpactSparks(rr.hitPos, rr.hitNormal, SurfaceMaterial::Wood);
+                    m_audio.play(SoundId::ImpactWood, 0.50f, pitchJitter);
+                } else {
+                    const bool isHead = (rr.zone == RangeHitZone::Head);
+                    m_physics.spawnBotHitSparks(rr.hitPos, rr.hitNormal, isHead);
+                    if (isHead) {
                         m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
+                    } else if (rr.armorDamage > 0.5f) {
+                        m_audio.play(SoundId::ImpactMetal, 0.62f, rr.armorBroken ? 1.18f : pitchJitter);
+                        m_audio.play(SoundId::HitBody, 0.70f, pitchJitter);
                     } else {
-                        m_audio.play(SoundId::HitBody, 0.78f, pitchJitter);
+                        m_audio.play(SoundId::HitBody, 0.80f, pitchJitter);
                     }
-                    if (res.lethal) {
-                        m_audio.play(SoundId::KillConfirm, 0.85f, 1.0f);
+                    if (rr.targetDowned) {
+                        m_audio.play(SoundId::KillConfirm, 0.86f, 1.0f);
                     }
+                }
+            }
+        }
+
+        if (!handledByRange) {
+            RayHitResult hit;
+            if (m_physics.castBulletRay(camOrigin, camDir, 280.0f, hit, true)) {
+                m_physics.spawnTracer(muzzlePos, hit.point);
+
+                if (hit.botId >= 0) {
+                    const ShotImpactOutcome res = m_bots.applyPlayerShotHit(
+                        hit.botId, hit.hitZone, hit.distance,
+                        m_viewmodel.activeSpec(), m_viewmodel.activeWeaponName(),
+                        m_physics.characterPosition());
+                    if (res.hitBot) {
+                        m_physics.spawnBotHitSparks(hit.point, hit.normal, res.headshot);
+                        if (res.headshot) {
+                            m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
+                        } else {
+                            m_audio.play(SoundId::HitBody, 0.78f, pitchJitter);
+                        }
+                        if (res.lethal) {
+                            m_audio.play(SoundId::KillConfirm, 0.85f, 1.0f);
+                        }
+                    }
+                } else {
+                    m_physics.spawnImpactSparks(hit.point, hit.normal, hit.surfaceMaterial);
+                    m_physics.spawnImpactDecal(hit.point, hit.normal, hit.surfaceMaterial);
+
+                    SoundId impSfx = SoundId::ImpactConcrete;
+                    switch (hit.surfaceMaterial) {
+                        case SurfaceMaterial::Metal:    impSfx = SoundId::ImpactMetal; break;
+                        case SurfaceMaterial::Wood:     impSfx = SoundId::ImpactWood; break;
+                        case SurfaceMaterial::Dirt:     impSfx = SoundId::ImpactDirt; break;
+                        case SurfaceMaterial::Concrete:
+                        default:                        impSfx = SoundId::ImpactConcrete; break;
+                    }
+                    m_audio.play(impSfx, 0.46f, pitchJitter);
                 }
             } else {
-                m_physics.spawnImpactSparks(hit.point, hit.normal, hit.surfaceMaterial);
-                m_physics.spawnImpactDecal(hit.point, hit.normal, hit.surfaceMaterial);
-
-                SoundId impSfx = SoundId::ImpactConcrete;
-                switch (hit.surfaceMaterial) {
-                    case SurfaceMaterial::Metal:    impSfx = SoundId::ImpactMetal; break;
-                    case SurfaceMaterial::Wood:     impSfx = SoundId::ImpactWood; break;
-                    case SurfaceMaterial::Dirt:     impSfx = SoundId::ImpactDirt; break;
-                    case SurfaceMaterial::Concrete:
-                    default:                        impSfx = SoundId::ImpactConcrete; break;
-                }
-                m_audio.play(impSfx, 0.46f, pitchJitter);
+                m_physics.spawnTracer(muzzlePos, camOrigin + camDir * 140.0f);
             }
-        } else {
-            m_physics.spawnTracer(muzzlePos, camOrigin + camDir * 140.0f);
         }
     }
 
@@ -795,6 +926,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_audio.play(SoundId::BotShot, atten * 0.68f, bp);
 
         if (ev.hitPlayer && m_playerHealth > 0.0f) {
+            const f32 armorBefore = m_playerArmor;
             const f32 armorAbsorb = std::min(m_playerArmor, ev.damage);
             m_playerArmor -= armorAbsorb;
             const f32 hpDamage = ev.damage - armorAbsorb;
@@ -802,7 +934,14 @@ void EngineApp::tick(f32 dt, InputState& input) {
             m_timeSinceLastHit = 0.0f;
             m_damageVignettePulse = std::min(1.0f, m_damageVignettePulse + (hpDamage > 0.0f ? 0.72f : 0.42f));
 
+            const DamageHitClassification hitCls = classifyDamageHit(
+                armorBefore, armorAbsorb, hpDamage, m_temperedPerkEnabled);
             const glm::vec3 toAtt = ev.attackerPos - playerEye;
+            m_damageIndicators.addHit(toAtt.x, toAtt.z, hitCls.hitType, ev.damage, hitCls.armorBroken);
+            if (hitCls.armorBroken) {
+                m_armorBrokenBannerTimer = 1.6f;
+            }
+
             const glm::vec3 fwdH = glm::normalize(glm::vec3(m_fps.forwardDir().x, 0.0f, m_fps.forwardDir().z) + glm::vec3(1e-5f, 0.0f, 0.0f));
             const glm::vec3 rightH = glm::normalize(glm::vec3(m_fps.rightDir().x, 0.0f, m_fps.rightDir().z) + glm::vec3(1e-5f, 0.0f, 0.0f));
             m_damageVignetteAngle = std::atan2(glm::dot(toAtt, rightH), glm::dot(toAtt, fwdH));
@@ -871,6 +1010,13 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.swapFlash = m_swapFlash;
     combat.inspectFlash = m_inspectFlash;
     combat.qualityFlash = m_qualityFlash;
+    combat.damageArcs = m_damageIndicators.data();
+    combat.damageArcCount = DamageIndicatorPool::capacity();
+    combat.temperedPerkEnabled = m_temperedPerkEnabled;
+    combat.damageIndicatorMode = m_damageIndicatorMode;
+    combat.armorBrokenBannerAlpha = std::clamp(m_armorBrokenBannerTimer / 0.45f, 0.0f, 1.0f);
+    combat.hudToastText = (m_hudToastTimer > 0.0f && m_hudToastBuf[0] != '\0') ? m_hudToastBuf : nullptr;
+    combat.hudToastAlpha = std::clamp(m_hudToastTimer / 0.40f, 0.0f, 1.0f);
     combat.telemetryExpanded = m_telemetryExpanded;
     combat.settingsOpen = m_settingsOpen;
     combat.settingsFlashRow = m_settingsFlashRow;
@@ -889,8 +1035,12 @@ void EngineApp::tick(f32 dt, InputState& input) {
     input.uiTapJustPressed = false;
     input.uiConfirmPressed = false;
     input.uiBackPressed = false;
+    input.rangeCycleArmorPressed = false;
+    input.rangeCycleMovePressed = false;
+    input.rangeToggleDrillPressed = false;
+    input.rangeResetPressed = false;
 
-    m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_hud, input, combat,
+    m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_range, m_hud, input, combat,
                            m_totalTime, m_smoothedFps, m_smoothedFrameMs,
                            m_audio.statusText(), m_isAndroid);
 }

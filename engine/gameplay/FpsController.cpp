@@ -31,6 +31,8 @@ void FpsController::reset(glm::vec3 spawnPos, f32 yawRadians) noexcept {
     m_landedThisFrame = false;
     m_camKickAngles = glm::vec3(0.0f);
     m_camKickVel = glm::vec3(0.0f);
+    m_camBoneEuler = glm::vec3(0.0f);
+    m_camBoneOffset = glm::vec3(0.0f);
     m_landingDip = 0.0f;
     m_landingVel = 0.0f;
     m_fireShakeTimer = 0.0f;
@@ -154,12 +156,12 @@ void FpsController::update(f32 dt, const InputState& input, PhysicsWorld& physic
 
 glm::vec3 FpsController::eyePosition() const noexcept {
     const f32 bob = (m_grounded && m_slideTimer <= 0.0f) ? std::sin(m_walkPhase * 2.0f) * 0.025f * speedNormalized() : 0.0f;
-    return m_position + glm::vec3(0.0f, m_eyeHeight + bob + m_landingDip, 0.0f);
+    return m_position + glm::vec3(0.0f, m_eyeHeight + bob + m_landingDip + m_camBoneOffset.y, 0.0f);
 }
 
 glm::vec3 FpsController::forwardDir() const noexcept {
-    const f32 effYaw = m_yaw + m_camKickAngles.y;
-    const f32 effPitch = std::clamp(m_pitch + m_camKickAngles.x, glm::radians(-88.0f), glm::radians(88.0f));
+    const f32 effYaw = m_yaw + m_camKickAngles.y + m_camBoneEuler.y;
+    const f32 effPitch = std::clamp(m_pitch + m_camKickAngles.x + m_camBoneEuler.x, glm::radians(-88.0f), glm::radians(88.0f));
     const f32 cp = std::cos(effPitch);
     return glm::normalize(glm::vec3(-std::sin(effYaw) * cp, std::sin(effPitch), -std::cos(effYaw) * cp));
 }
@@ -172,7 +174,7 @@ glm::mat4 FpsController::viewMatrix() const noexcept {
     const glm::vec3 eye = eyePosition();
     const glm::vec3 fwd = forwardDir();
     const f32 shakeAmp = (m_fireShakeTimer > 0.0f) ? (m_fireShakeTimer / 0.09f) * 0.0055f : 0.0f;
-    const f32 microRoll = m_camKickAngles.z + std::sin(m_totalTime * 115.0f) * shakeAmp;
+    const f32 microRoll = m_camKickAngles.z + m_camBoneEuler.z + std::sin(m_totalTime * 115.0f) * shakeAmp;
     const glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0.0f, 1.0f, 0.0f)));
     const glm::vec3 up = glm::normalize(glm::cross(right, fwd) + right * microRoll);
     return glm::lookAt(eye, eye + fwd, up);

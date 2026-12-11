@@ -10,6 +10,7 @@
 #include "engine/gameplay/BotSystem.hpp"
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/gameplay/DamageIndicator.hpp"
+#include "engine/gameplay/FiringRangeSystem.hpp"
 #include "engine/gameplay/TelemetryHud.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/renderer/QualityProfile.hpp"
@@ -112,6 +113,7 @@ public:
                      const PhysicsWorld& physics,
                      const BotSystem& bots,
                      const BattleRoyaleSystem& br,
+                     const FiringRangeSystem& range,
                      TelemetryHud& hud,
                      const InputState& input,
                      const CombatRenderState& combat,
@@ -177,6 +179,7 @@ private:
     std::vector<SceneInstance> m_hlodProxies;
     std::array<std::vector<SceneInstance>, LoadedSceneData::kMaxWeaponSlots> m_weaponSlotParts;
     std::string m_loadedMapName;
+    RangeTargetMeshIndices m_rangeMeshes{};
     u32 m_shellSubmeshIndex = 0;
     u32 m_shellMaterialIndex = 0;
     bool m_hasShellMesh = false;

@@ -17,6 +17,7 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     mediump vec4 muzzleLightColorInt; // rgb = warm flash color, w = intensity
     highp mat4 viewmodelViewProj;
     highp mat4 invViewProj;
+    mediump vec4 inspectParams;       // x = inspectBlend (0..1), y = closeUpDetailBoost, z = 0, w = 0
 } frame;
 
 layout(set = 0, binding = 2) uniform highp sampler2DShadow shadowMap;
@@ -169,24 +170,29 @@ void main() {
         highp vec2 grainCoord = (inObjPos.xz + vec2(inObjPos.y * 0.73, -inObjPos.y * 0.41)) * grainScale;
         float grain = fastBreakup2D(grainCoord);
 
+        float inspectCloseUp = isViewmodel ? clamp(frame.inspectParams.x, 0.0, 1.0) : 0.0;
         if (surfaceClass < 1.5) {
-            // Gunmetal / anodized receiver: crisp brushed sheen + subtle edge wear
-            float edgeMask = pow(1.0 - max(dot(N, V), 0.0), 2.5) * edgeWear;
-            baseColor.rgb = mix(baseColor.rgb * (0.94 + 0.10 * grain), vec3(0.40, 0.43, 0.47), edgeMask * 0.50);
-            metallic = clamp(metallic + edgeMask * 0.18, 0.0, 1.0);
-            roughness = clamp(roughness + (grain - 0.5) * 0.09 - edgeMask * 0.14, 0.12, 0.85);
+            // Gunmetal / anodized receiver: crisp brushed sheen + high-res close-up edge scratches
+            float edgeMask = pow(1.0 - max(dot(N, V), 0.0), 2.5) * edgeWear * (1.0 + 0.55 * inspectCloseUp);
+            float scratch = fastBreakup2D(vec2(grainCoord.x * 2.8, grainCoord.y * 0.45));
+            float scratchHighlight = smoothstep(0.76, 0.96, scratch) * (0.28 + 0.45 * inspectCloseUp) * edgeWear;
+            baseColor.rgb = mix(baseColor.rgb * (0.94 + 0.10 * grain), vec3(0.46, 0.49, 0.53), clamp(edgeMask * 0.52 + scratchHighlight * 0.42, 0.0, 0.78));
+            metallic = clamp(metallic + edgeMask * 0.18 + scratchHighlight * 0.16, 0.0, 1.0);
+            roughness = clamp(roughness + (grain - 0.5) * 0.09 - edgeMask * 0.15 - scratchHighlight * 0.14, 0.10, 0.85);
         } else if (surfaceClass < 2.5) {
-            // Matte tactical polymer grip
-            baseColor.rgb *= (0.92 + 0.14 * grain);
-            roughness = clamp(roughness + (0.5 - grain) * 0.12, 0.45, 0.96);
+            // Matte tactical polymer grip with crisp close-up stippling
+            float stipple = fastBreakup2D(grainCoord * 2.2);
+            float microPore = mix(grain, stipple, 0.45 + 0.35 * inspectCloseUp);
+            baseColor.rgb *= (0.91 + 0.16 * microPore);
+            roughness = clamp(roughness + (0.5 - microPore) * (0.12 + 0.08 * inspectCloseUp), 0.44, 0.96);
         } else if (surfaceClass < 3.5) {
             // Tactical glove / fabric weave
             float weave = sin(grainCoord.x * 1.4) * sin(grainCoord.y * 1.4);
             baseColor.rgb *= (0.93 + 0.09 * weave);
             roughness = clamp(roughness + 0.06 * weave, 0.62, 0.98);
         } else {
-            // Ejected brass casing
-            roughness = clamp(roughness + (grain - 0.5) * 0.06, 0.12, 0.40);
+            // Ejected brass casing / exposed magazine brass rounds
+            roughness = clamp(roughness + (grain - 0.5) * 0.06, 0.10, 0.38);
         }
     }
 
@@ -249,7 +255,8 @@ void main() {
     vec3 envSpec = textureLod(envCubemap, R, envMip).rgb;
 
     float envBrdfScale = (1.0 - specRoughness * 0.55);
-    float specBoost = isViewmodel ? (1.12 + 0.30 * metallic) : 0.96;
+    float inspectIblBoost = isViewmodel ? (1.0 + 0.34 * clamp(frame.inspectParams.x, 0.0, 1.0)) : 1.0;
+    float specBoost = isViewmodel ? ((1.14 + 0.32 * metallic) * inspectIblBoost) : 0.96;
 
     // Baked AO lightmap bounce for static structures
     vec3 lightmapBounce = vec3(1.0);
@@ -279,5 +286,6 @@ void main() {
         color = mix(color, fogColor, fogFactor);
     }
 
-    outColor = vec4(color, 1.0);
+    // Write pixel-exact viewmodel mask into HDR alpha (1.0 = weapon/hands stay razor-sharp, 0.0 = world blurs in inspect DoF)
+    outColor = vec4(color, isViewmodel ? 1.0 : 0.0);
 }

@@ -25,11 +25,16 @@ struct GPUFrameUBO {
     f32 muzzleLightColorInt[4];
     f32 viewmodelViewProj[16];
     f32 invViewProj[16];
+    f32 inspectParams[4]; // x = inspectBlend (0..1), y = closeUpDetailBoost, z = 0, w = 0
+};
+
+struct GPUBonesUBO {
+    f32 bones[64][16];
 };
 
 struct GPUInstanceData {
     f32 model[16];
-    u32 materialAndFlags[4]; // x = materialIndex, y = useLightmap, z = isViewmodel
+    u32 materialAndFlags[4]; // x = materialIndex, y = useLightmap, z = isViewmodel, w = useSkinning
 };
 
 struct FrameSlot {
@@ -42,6 +47,10 @@ struct FrameSlot {
     VkBuffer frameUboBuffer = VK_NULL_HANDLE;
     VmaAllocation frameUboAlloc = VK_NULL_HANDLE;
     void* frameUboMapped = nullptr;
+
+    VkBuffer bonesUboBuffer = VK_NULL_HANDLE;
+    VmaAllocation bonesUboAlloc = VK_NULL_HANDLE;
+    void* bonesUboMapped = nullptr;
 
     VkBuffer instanceSsboBuffer = VK_NULL_HANDLE;
     VmaAllocation instanceSsboAlloc = VK_NULL_HANDLE;

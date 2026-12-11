@@ -27,6 +27,10 @@ struct DesktopInputContext {
     bool prevEnter = false;
     bool prevSpace = false;
     bool prevLmb = false;
+    bool prev7 = false;
+    bool prev8 = false;
+    bool prev9 = false;
+    bool prev0 = false;
     bool prevUiInteractive = true;
 };
 
@@ -206,6 +210,23 @@ int main(int argc, char** argv) {
             input.toggleTelemetryPressed = true;
         }
         ctx.prevF3 = f3Now;
+
+        // Delta Force Firing Range hotkeys: 7=Armor Lv.0-6, 8=Moving Rail Speed, 9=30s Drill, 0=Reset
+        const bool k7Now = glfwGetKey(window, GLFW_KEY_7) == GLFW_PRESS;
+        if (k7Now && !ctx.prev7) input.rangeCycleArmorPressed = true;
+        ctx.prev7 = k7Now;
+
+        const bool k8Now = glfwGetKey(window, GLFW_KEY_8) == GLFW_PRESS;
+        if (k8Now && !ctx.prev8) input.rangeCycleMovePressed = true;
+        ctx.prev8 = k8Now;
+
+        const bool k9Now = glfwGetKey(window, GLFW_KEY_9) == GLFW_PRESS;
+        if (k9Now && !ctx.prev9) input.rangeToggleDrillPressed = true;
+        ctx.prev9 = k9Now;
+
+        const bool k0Now = glfwGetKey(window, GLFW_KEY_0) == GLFW_PRESS;
+        if (k0Now && !ctx.prev0) input.rangeResetPressed = true;
+        ctx.prev0 = k0Now;
 
         const bool lmbNow = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         const bool lmbJustPressed = lmbNow && !ctx.prevLmb;

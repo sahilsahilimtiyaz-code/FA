@@ -62,6 +62,10 @@ bool FrameResources::init(const VulkanContext& ctx, VkDescriptorSetLayout global
                                 s.frameUboBuffer, s.frameUboAlloc, s.frameUboMapped)) {
             return false;
         }
+        if (!createMappedBuffer(ctx, sizeof(GPUBonesUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+                                s.bonesUboBuffer, s.bonesUboAlloc, s.bonesUboMapped)) {
+            return false;
+        }
         if (!createMappedBuffer(ctx, sizeof(GPUInstanceData) * kMaxVisibleInstances,
                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                 s.instanceSsboBuffer, s.instanceSsboAlloc, s.instanceSsboMapped)) {
@@ -116,6 +120,9 @@ void FrameResources::destroy(const VulkanContext& ctx) {
         }
         if (s.instanceSsboBuffer != VK_NULL_HANDLE) {
             vmaDestroyBuffer(ctx.allocator(), s.instanceSsboBuffer, s.instanceSsboAlloc);
+        }
+        if (s.bonesUboBuffer != VK_NULL_HANDLE) {
+            vmaDestroyBuffer(ctx.allocator(), s.bonesUboBuffer, s.bonesUboAlloc);
         }
         if (s.frameUboBuffer != VK_NULL_HANDLE) {
             vmaDestroyBuffer(ctx.allocator(), s.frameUboBuffer, s.frameUboAlloc);

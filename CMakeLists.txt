@@ -121,6 +121,7 @@ g68_add_shader_compilation(g68_shaders "${G68_SHADER_OUT_DIR}" "${G68_ANDROID_SH
 # -----------------------------------------------------------------------------
 add_library(engine_core STATIC
     engine/EngineApp.cpp
+    engine/animation/SkeletalAnimator.cpp
     engine/assets/TextureLoader.cpp
     engine/assets/GltfLoader.cpp
     engine/assets/MapLoader.cpp
@@ -131,6 +132,7 @@ add_library(engine_core STATIC
     engine/gameplay/WeaponViewmodel.cpp
     engine/gameplay/BotSystem.cpp
     engine/gameplay/BattleRoyaleSystem.cpp
+    engine/gameplay/FiringRangeSystem.cpp
     engine/gameplay/TelemetryHud.cpp
     engine/renderer/VulkanContext.cpp
     engine/renderer/VulkanSwapchain.cpp
