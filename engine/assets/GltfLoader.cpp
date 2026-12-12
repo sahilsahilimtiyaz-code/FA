@@ -1908,17 +1908,6 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
     std::vector<Vertex> skinnedBodyVerts, skinnedVisorVerts;
     std::vector<u32> skinnedBodyIdx, skinnedVisorIdx;
 
-    // Anatomical pivots in upright -Z-facing space (fallback when asset has no skin)
-    static constexpr glm::vec3 kGroupPivots[7] = {
-        { 0.00f, 0.92f, 0.00f}, // Torso (pelvis/waist)
-        { 0.00f, 1.54f, 0.00f}, // Head (neck)
-        {-0.20f, 1.48f, 0.02f}, // LeftArm (shoulder)
-        { 0.20f, 1.48f, 0.02f}, // RightArm (shoulder)
-        {-0.10f, 0.96f, 0.00f}, // LeftLeg (hip)
-        { 0.10f, 0.96f, 0.00f}, // RightLeg (hip)
-        { 0.00f, 1.54f, 0.00f}, // Visor (neck)
-    };
-
     std::vector<Vertex> groupVerts[7];
     std::vector<u32> groupIndices[7];
 

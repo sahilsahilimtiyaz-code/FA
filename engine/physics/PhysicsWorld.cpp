@@ -1223,7 +1223,6 @@ void PhysicsWorld::spawnExplosionFx(glm::vec3 pos, bool isFlashbang) noexcept {
         sp.color = isFlashbang ? glm::vec3(0.92f, 0.96f, 1.0f) : glm::vec3(1.0f, 0.68f, 0.22f);
         sp.life = isFlashbang ? 0.22f : (0.35f + nextRandFloat(m_rngState) * 0.28f);
         sp.maxLife = sp.life;
-        sp.size = isFlashbang ? 0.032f : 0.045f;
         m_sparks.push_back(sp);
     }
     if (!isFlashbang) {
