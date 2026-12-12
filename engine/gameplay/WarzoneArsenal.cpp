@@ -29,7 +29,7 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::RifleShot,
         68u, 78u, 72u, 76u
     },
-    // 2: KASTOV 762 (AK-103 / AK-47 7.62x39 — heavy punch & Lv.5 armor pen)
+    // 2: KASTOV 762 (AK-103 / Tactical Suppressed AK 7.62x39 — heavy punch & Lv.5 armor pen)
     {
         WarzoneWeaponId::Kastov762, WeaponClass::AssaultRifle, WeaponFireMode::FullAuto,
         "KASTOV 762", "AK762", "7.62x39", "weapons/ak_rifle.glb", 0.86f, false, false, false,
@@ -40,10 +40,10 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::ShotKastov762,
         84u, 60u, 76u, 58u
     },
-    // 3: RAM-7 (5.56 Bullpup AR — 835 RPM aggressive TTK)
+    // 3: RAM-7 (5.56 Bullpup — 835 RPM aggressive TTK, realistic P90/Bullpup PBR chassis)
     {
         WarzoneWeaponId::Ram7, WeaponClass::AssaultRifle, WeaponFireMode::FullAuto,
-        "RAM-7", "RAM7", "5.56 NATO", "weapons/rifle.glb", 0.72f, true, false, false,
+        "RAM-7", "RAM7", "5.56 NATO", "weapons/p90_smg.glb", 0.66f, false, false, false,
         835u, 30u, 150u, 1.82f, 2.28f,
         78.0f, 30.0f, 23.0f, 30.0f, 76.0f, 1u, 0.0f, 4u, 810.0f,
         0.96f, 1.02f, 0.94f, 0.17f, 54.0f, 0.22f, 2u,
@@ -51,10 +51,10 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::ShotRam7,
         66u, 85u, 64u, 70u
     },
-    // 4: HRM-9 (9mm Compact Meta SMG — 900 RPM close-quarters shredder)
+    // 4: HRM-9 (Compact Meta PDW/SMG — 900 RPM close-quarters shredder, P90 PBR model)
     {
         WarzoneWeaponId::Hrm9, WeaponClass::Smg, WeaponFireMode::FullAuto,
-        "HRM-9", "HRM9", "9MM PARA", "weapons/smg.glb", 0.56f, true, true, false,
+        "HRM-9", "HRM9", "9MM PARA", "weapons/p90_smg.glb", 0.58f, false, true, false,
         900u, 30u, 150u, 1.48f, 1.92f,
         64.0f, 27.0f, 21.0f, 16.0f, 44.0f, 1u, 0.0f, 3u, 430.0f,
         0.74f, 0.72f, 0.68f, 0.12f, 58.0f, 0.16f, 3u,
@@ -73,10 +73,10 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::SmgShot,
         60u, 82u, 46u, 84u
     },
-    // 6: STRIKER (.45 ACP UMP-45 SMG — hard-hitting controllable SMG)
+    // 6: STRIKER (.45 ACP Tactical SMG — hard-hitting controllable SMG)
     {
         WarzoneWeaponId::Striker, WeaponClass::Smg, WeaponFireMode::FullAuto,
-        "STRIKER", "STRK", ".45 ACP", "weapons/smg.glb", 0.64f, true, true, false,
+        "STRIKER", "STRK", ".45 ACP", "weapons/smg.glb", 0.64f, false, true, false,
         640u, 30u, 120u, 1.68f, 2.12f,
         78.0f, 34.0f, 26.0f, 22.0f, 56.0f, 1u, 0.0f, 3u, 380.0f,
         0.84f, 0.80f, 0.80f, 0.14f, 56.0f, 0.20f, 3u,
@@ -84,10 +84,10 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::ShotStriker,
         70u, 66u, 55u, 80u
     },
-    // 7: KATT-AMR (.50 BMG Heavy Bolt-Action Sniper — 1-shot headshot, Lv.6 pen, 6x optic)
+    // 7: KATT-AMR (.50 BMG Heavy Bolt-Action Sniper — 1-shot headshot, Lv.6 pen, 6x optic, Scoped Bolt Rifle PBR)
     {
         WarzoneWeaponId::KattAmr, WeaponClass::Sniper, WeaponFireMode::BoltAction,
-        "KATT-AMR", "KATT", ".50 BMG", "weapons/rifle.glb", 1.12f, true, false, true,
+        "KATT-AMR", "KATT", ".50 BMG", "weapons/sniper.glb", 1.12f, false, false, true,
         38u, 5u, 30u, 2.85f, 3.45f,
         280.0f, 124.0f, 88.0f, 85.0f, 240.0f, 1u, 0.0f, 6u, 960.0f,
         2.15f, 2.35f, 2.40f, 0.42f, 20.0f, 0.36f, 1u,
@@ -95,10 +95,10 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::ShotKattAmr,
         100u, 16u, 100u, 42u
     },
-    // 8: KAR98K (7.92mm Bolt-Action Marksman/Sniper — fast ADS quickscope, 4x optic)
+    // 8: KAR98K (7.92mm Bolt-Action Marksman/Sniper — Poly Haven CC0 Scoped 7.62 Bolt Rifle)
     {
         WarzoneWeaponId::Kar98k, WeaponClass::Sniper, WeaponFireMode::BoltAction,
-        "KAR98K", "KAR98", "7.92 MAUSER", "weapons/rifle.glb", 1.02f, true, false, true,
+        "KAR98K", "KAR98", "7.92 MAUSER", "weapons/sniper.glb", 1.04f, false, false, true,
         55u, 5u, 35u, 2.35f, 2.95f,
         235.0f, 98.0f, 68.0f, 68.0f, 190.0f, 1u, 0.0f, 5u, 880.0f,
         1.75f, 1.85f, 1.80f, 0.32f, 28.0f, 0.32f, 1u,
@@ -106,10 +106,10 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::ShotKar98k,
         94u, 26u, 90u, 62u
     },
-    // 9: BRUEN MK9 (5.56 SAW LMG — 60-round magazine, heavy sustained suppression)
+    // 9: BRUEN MK9 (5.56 Heavy Suppressor Support Rifle — 60-round magazine, heavy sustained suppression)
     {
         WarzoneWeaponId::BruenMk9, WeaponClass::Lmg, WeaponFireMode::FullAuto,
-        "BRUEN MK9", "BRUEN", "5.56 SAW", "weapons/rifle.glb", 0.94f, true, false, false,
+        "BRUEN MK9", "BRUEN", "5.56 SAW", "weapons/ak_rifle.glb", 0.94f, false, false, false,
         750u, 60u, 240u, 2.95f, 3.65f,
         82.0f, 34.0f, 26.0f, 48.0f, 115.0f, 1u, 0.0f, 4u, 840.0f,
         1.08f, 1.04f, 1.02f, 0.18f, 48.0f, 0.26f, 2u,
@@ -128,10 +128,10 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::ShotLockwood680,
         92u, 30u, 24u, 52u
     },
-    // 11: RENETTI (9mm Tactical Pistol — fast ADS, lightning swap, backup finisher)
+    // 11: RENETTI (9mm Tactical Service Pistol — fast ADS, lightning swap, backup finisher)
     {
         WarzoneWeaponId::Renetti, WeaponClass::Pistol, WeaponFireMode::SemiAuto,
-        "RENETTI", "RNETI", "9MM PARA", "weapons/pistol.glb", 0.32f, false, true, false,
+        "RENETTI", "RNETI", "9MM PARA", "weapons/pistol.glb", 0.22f, false, true, false,
         480u, 15u, 75u, 1.28f, 1.65f,
         68.0f, 30.0f, 22.0f, 14.0f, 38.0f, 1u, 0.0f, 2u, 370.0f,
         0.65f, 0.72f, 0.60f, 0.12f, 62.0f, 0.15f, 3u,

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 namespace g68 {
 
@@ -211,17 +212,66 @@ void EngineApp::stepLoadingStage(f32 dt) {
             break;
         }
         case 1u: {
+            // Pass 1: Load each unique .glb weapon once and clone+rescale shared hulls across caliber variants
+            // so all 12 Warzone weapons get genuine PBR .glb models with half the texture VRAM footprint.
             for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
                 const WarzoneWeaponDef& def = WarzoneArsenal::getByIndex(i);
-                bool loadedGlb = false;
+                i32 reusedSrc = -1;
                 if (!def.preferProceduralSilhouette && def.glbAssetPath && def.glbAssetPath[0] != '\0') {
-                    loadedGlb = GltfLoader::loadFromAsset(
-                        *m_platform, def.glbAssetPath, astc, true, -1, *m_pendingScene, i, def.targetLengthMeters);
+                    for (u32 j = 0; j < i; ++j) {
+                        const WarzoneWeaponDef& prevDef = WarzoneArsenal::getByIndex(j);
+                        if (!prevDef.preferProceduralSilhouette && prevDef.glbAssetPath &&
+                            std::strcmp(prevDef.glbAssetPath, def.glbAssetPath) == 0 &&
+                            !m_pendingScene->weaponSlots[j].isProceduralFallback &&
+                            !m_pendingScene->weaponSlots[j].parts.empty()) {
+                            reusedSrc = static_cast<i32>(j);
+                            break;
+                        }
+                    }
                 }
-                if (!loadedGlb) {
-                    ProceduralArena::buildWarzoneWeaponSilhouette(i, def, *m_pendingScene);
+
+                if (reusedSrc >= 0) {
+                    const WarzoneWeaponDef& prevDef = WarzoneArsenal::getByIndex(static_cast<u32>(reusedSrc));
+                    const WeaponModelData& srcSlot = m_pendingScene->weaponSlots[static_cast<u32>(reusedSrc)];
+                    WeaponModelData& dstSlot = m_pendingScene->weaponSlots[i];
+                    dstSlot = srcSlot;
+                    const f32 ratio = (prevDef.targetLengthMeters > 0.05f)
+                        ? (def.targetLengthMeters / prevDef.targetLengthMeters)
+                        : 1.0f;
+                    if (std::abs(ratio - 1.0f) > 1e-3f) {
+                        const glm::mat4 sMat = glm::scale(glm::mat4(1.0f), glm::vec3(ratio));
+                        for (auto& part : dstSlot.parts) {
+                            part.model = sMat * part.model;
+                            part.worldBounds.min[0] *= ratio; part.worldBounds.min[1] *= ratio; part.worldBounds.min[2] *= ratio;
+                            part.worldBounds.max[0] *= ratio; part.worldBounds.max[1] *= ratio; part.worldBounds.max[2] *= ratio;
+                        }
+                        dstSlot.muzzleLocalPos *= ratio;
+                        dstSlot.ejectionPortLocalPos *= ratio;
+                        dstSlot.opticMountLocalPos *= ratio;
+                        dstSlot.rightHandAnchor *= ratio;
+                        dstSlot.leftHandAnchor *= ratio;
+                        dstSlot.magAnchor *= ratio;
+                        dstSlot.chargingHandleAnchor *= ratio;
+                        if (dstSlot.hasCustomAdsPose) {
+                            dstSlot.adsPose = dstSlot.hasAuthoredScope
+                                ? glm::vec3{-dstSlot.opticMountLocalPos.x, -dstSlot.opticMountLocalPos.y, -0.235f - dstSlot.opticMountLocalPos.z}
+                                : glm::vec3{-dstSlot.opticMountLocalPos.x, -dstSlot.opticMountLocalPos.y - 0.006f, -0.220f - dstSlot.opticMountLocalPos.z};
+                        }
+                    }
+                } else {
+                    bool loadedGlb = false;
+                    if (!def.preferProceduralSilhouette && def.glbAssetPath && def.glbAssetPath[0] != '\0') {
+                        loadedGlb = GltfLoader::loadFromAsset(
+                            *m_platform, def.glbAssetPath, astc, true, -1, *m_pendingScene, i, def.targetLengthMeters);
+                    }
+                    if (!loadedGlb) {
+                        ProceduralArena::buildWarzoneWeaponSilhouette(i, def, *m_pendingScene);
+                    }
                 }
                 m_pendingScene->weaponSlots[i].displayName = def.displayName;
+            }
+            // Pass 2: Attach custom-fitted gloved operator hands & combat sleeves to every weapon slot
+            for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
                 ProceduralArena::buildWeaponAttachments(*m_pendingScene, i);
             }
             std::snprintf(m_primaryWeaponName, sizeof(m_primaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(0u));

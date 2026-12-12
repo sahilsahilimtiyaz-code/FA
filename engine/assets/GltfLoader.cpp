@@ -385,17 +385,19 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             lower.find("iron sight") != std::string::npos) {
             return WeaponPartRole::IronSights;
         }
-        if (lower.find("magazine release") == std::string::npos && lower.find("magazine") != std::string::npos) {
+        if (lower.find("magazine release") == std::string::npos &&
+            (lower.find("magazine") != std::string::npos || lower.find("mag_") != std::string::npos)) {
             return WeaponPartRole::Magazine;
         }
-        if (lower.find("charging handle") != std::string::npos) {
+        if (lower.find("charging handle") != std::string::npos || lower.find("spanner") != std::string::npos) {
             return WeaponPartRole::ChargingHandle;
         }
         if (lower.find("bolt release") == std::string::npos &&
-            (lower.find("bolt") != std::string::npos || lower.find("dust cover") != std::string::npos)) {
+            (lower.find("bolt") != std::string::npos || lower.find("dust cover") != std::string::npos ||
+             lower.find("slide") != std::string::npos)) {
             return WeaponPartRole::Bolt;
         }
-        if (lower.find("trigger") != std::string::npos) {
+        if (lower.find("trigger") != std::string::npos || lower.find("fire_button") != std::string::npos) {
             return WeaponPartRole::Trigger;
         }
         return WeaponPartRole::Body;
@@ -660,12 +662,17 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
 
     // Track named weapon joint/socket anchors (captured in raw glTF scene space before auto-fit)
     struct RawWeaponAnchors {
+        bool isCanonicalSpace = false;
+        bool hasRightGrip = false;
+        bool hasLeftHand = false;
         bool hasScope = false;
         bool hasMuzzle = false;
         bool hasTrigger = false;
         bool hasBottomRail = false;
         bool hasMag = false;
         bool hasChargingHandle = false;
+        glm::vec3 rightGripPos{0.0f};
+        glm::vec3 leftHandPos{0.0f};
         glm::vec3 scopePos{0.0f};
         glm::vec3 muzzlePos{0.0f};
         glm::vec3 triggerPos{0.0f};
@@ -694,7 +701,27 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
 
                 if (asViewmodel && !lname.empty()) {
                     const glm::vec3 nodePos(glmMat[3]);
-                    if (lname.find("attach_scope") != std::string::npos || lname.find("optic") != std::string::npos) {
+                    if (lname == "g68_canonical_space") {
+                        rawAnchors.isCanonicalSpace = true;
+                    } else if (lname == "g68_anchor_right_grip") {
+                        rawAnchors.hasRightGrip = true;
+                        rawAnchors.rightGripPos = nodePos;
+                    } else if (lname == "g68_anchor_left_hand") {
+                        rawAnchors.hasLeftHand = true;
+                        rawAnchors.leftHandPos = nodePos;
+                    } else if (lname == "g68_anchor_mag") {
+                        rawAnchors.hasMag = true;
+                        rawAnchors.magPos = nodePos;
+                    } else if (lname == "g68_anchor_bolt") {
+                        rawAnchors.hasChargingHandle = true;
+                        rawAnchors.chargingHandlePos = nodePos;
+                    } else if (lname == "g68_anchor_muzzle") {
+                        rawAnchors.hasMuzzle = true;
+                        rawAnchors.muzzlePos = nodePos;
+                    } else if (lname == "g68_anchor_scope") {
+                        rawAnchors.hasScope = true;
+                        rawAnchors.scopePos = nodePos;
+                    } else if (lname.find("attach_scope") != std::string::npos || lname.find("optic") != std::string::npos) {
                         rawAnchors.hasScope = true;
                         rawAnchors.scopePos = nodePos;
                     } else if (lname.find("attach_muzzle") != std::string::npos || lname == "muzzle") {
@@ -725,6 +752,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
 
                 const bool isCollisionOnlyNode = (!asViewmodel) && (lname.rfind("col_", 0) == 0);
                 const SurfaceMaterial nodeSurface = inferSurfaceMaterial(lname);
+                const WeaponPartRole nodeRigidRole = asViewmodel ? classifyJointName(lname) : WeaponPartRole::Body;
 
                 for (const PrimMeta& pm : meshToSubmeshes[*node.meshIndex]) {
                     const MeshSubmesh& sub = outScene.submeshes[pm.submeshIdx];
@@ -736,7 +764,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     inst.castsShadow = !asViewmodel;
                     inst.useLightmap = (!asViewmodel) && (pm.hasUv1 || defaultLightmapTexIdx >= 0);
                     inst.isViewmodel = asViewmodel;
-                    inst.partRole = pm.role;
+                    inst.partRole = (pm.role != WeaponPartRole::Body) ? pm.role : nodeRigidRole;
 
                     if (asViewmodel) {
                         slot.parts.push_back(inst);
@@ -789,33 +817,42 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             combined.max[0] - combined.min[0],
             combined.max[1] - combined.min[1],
             combined.max[2] - combined.min[2]);
-        const f32 longestAxis = std::max({ext.x, ext.y, ext.z, 1e-4f});
-        const f32 targetLen = (targetWeaponLength > 0.1f) ? targetWeaponLength : cfg.targetLongestAxisMeters;
-        const f32 normScale = targetLen / longestAxis;
+        const f32 targetLen = (targetWeaponLength > 0.05f) ? targetWeaponLength : cfg.targetLongestAxisMeters;
 
-        // Rotate longest axis to forward -Z in view space
-        glm::mat4 axisAlign(1.0f);
-        if (ext.x >= ext.y && ext.x >= ext.z) {
-            axisAlign = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), {0.0f, 1.0f, 0.0f});
-        } else if (ext.y >= ext.x && ext.y >= ext.z) {
-            axisAlign = glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), {1.0f, 0.0f, 0.0f});
+        f32 normScale = 1.0f;
+        glm::mat4 fitTransform(1.0f);
+        if (rawAnchors.isCanonicalSpace) {
+            const f32 canonLen = std::max(ext.z, 0.05f);
+            normScale = targetLen / canonLen;
+            fitTransform = glm::scale(glm::mat4(1.0f), glm::vec3(normScale));
+        } else {
+            const f32 longestAxis = std::max({ext.x, ext.y, ext.z, 1e-4f});
+            normScale = targetLen / longestAxis;
+
+            // Rotate longest axis to forward -Z in view space
+            glm::mat4 axisAlign(1.0f);
+            if (ext.x >= ext.y && ext.x >= ext.z) {
+                axisAlign = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), {0.0f, 1.0f, 0.0f});
+            } else if (ext.y >= ext.x && ext.y >= ext.z) {
+                axisAlign = glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), {1.0f, 0.0f, 0.0f});
+            }
+
+            const glm::mat4 preMat = axisAlign * glm::scale(glm::mat4(1.0f), glm::vec3(normScale));
+            const AABB scaledBounds = transformAABB(combined, preMat);
+            // Center pivot near receiver/grip (X center, slightly below vertical mid, 32% from rear toward muzzle)
+            const glm::vec3 pivot(
+                (scaledBounds.min[0] + scaledBounds.max[0]) * 0.5f,
+                glm::mix(scaledBounds.min[1], scaledBounds.max[1], 0.38f),
+                glm::mix(scaledBounds.max[2], scaledBounds.min[2], 0.32f));
+
+            glm::mat4 tweakMat(1.0f);
+            tweakMat = glm::translate(tweakMat, cfg.localOffset);
+            tweakMat = glm::rotate(tweakMat, glm::radians(cfg.yawOffsetDeg), {0.0f, 1.0f, 0.0f});
+            tweakMat = glm::rotate(tweakMat, glm::radians(cfg.pitchOffsetDeg), {1.0f, 0.0f, 0.0f});
+            tweakMat = glm::rotate(tweakMat, glm::radians(cfg.rollOffsetDeg), {0.0f, 0.0f, 1.0f});
+
+            fitTransform = tweakMat * glm::translate(glm::mat4(1.0f), -pivot) * preMat;
         }
-
-        const glm::mat4 preMat = axisAlign * glm::scale(glm::mat4(1.0f), glm::vec3(normScale));
-        const AABB scaledBounds = transformAABB(combined, preMat);
-        // Center pivot near receiver/grip (X center, slightly below vertical mid, 32% from rear toward muzzle)
-        const glm::vec3 pivot(
-            (scaledBounds.min[0] + scaledBounds.max[0]) * 0.5f,
-            glm::mix(scaledBounds.min[1], scaledBounds.max[1], 0.38f),
-            glm::mix(scaledBounds.max[2], scaledBounds.min[2], 0.32f));
-
-        glm::mat4 tweakMat(1.0f);
-        tweakMat = glm::translate(tweakMat, cfg.localOffset);
-        tweakMat = glm::rotate(tweakMat, glm::radians(cfg.yawOffsetDeg), {0.0f, 1.0f, 0.0f});
-        tweakMat = glm::rotate(tweakMat, glm::radians(cfg.pitchOffsetDeg), {1.0f, 0.0f, 0.0f});
-        tweakMat = glm::rotate(tweakMat, glm::radians(cfg.rollOffsetDeg), {0.0f, 0.0f, 1.0f});
-
-        const glm::mat4 fitTransform = tweakMat * glm::translate(glm::mat4(1.0f), -pivot) * preMat;
 
         AABB finalBounds{};
         finalBounds.min[0] = finalBounds.min[1] = finalBounds.min[2] = std::numeric_limits<f32>::max();
@@ -849,7 +886,9 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
 
         if (rawAnchors.hasMuzzle) {
             const glm::vec3 mp = xformPoint(rawAnchors.muzzlePos);
-            slot.muzzleLocalPos = {mp.x, mp.y, std::min(mp.z, finalBounds.min[2])};
+            slot.muzzleLocalPos = rawAnchors.isCanonicalSpace
+                ? mp
+                : glm::vec3{mp.x, mp.y, std::min(mp.z, finalBounds.min[2])};
         } else {
             slot.muzzleLocalPos = {
                 centerX,
@@ -979,15 +1018,24 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         magBounds.min[0] = magBounds.min[1] = magBounds.min[2] = std::numeric_limits<f32>::max();
         magBounds.max[0] = magBounds.max[1] = magBounds.max[2] = std::numeric_limits<f32>::lowest();
 
-        if (!hasMagazinePart) {
+        const glm::vec3 magHint = rawAnchors.hasMag ? xformPoint(rawAnchors.magPos) : glm::vec3(0.0f);
+        const bool isCompactSmg = (finalBounds.max[2] - finalBounds.min[2]) < 0.70f;
+        const bool allowAutoMagSplit = !hasMagazinePart &&
+            (!rawAnchors.isCanonicalSpace || (rawAnchors.hasMag && magHint.y < -0.025f));
+
+        if (allowAutoMagSplit) {
             const f32 extX = std::max(finalBounds.max[0] - finalBounds.min[0], 1e-4f);
             const f32 extY = std::max(finalBounds.max[1] - finalBounds.min[1], 1e-4f);
             const f32 extZ = std::max(finalBounds.max[2] - finalBounds.min[2], 1e-4f);
             // Normalized weapon coordinates: normZ = 0.0 at muzzle (-Z), 1.0 at buttstock (+Z); normY = 0.0 bottom, 1.0 top
-            const bool isSmgSlot = (weaponSlotIndex == 1u);
-            const f32 magZMin = isSmgSlot ? 0.145f : 0.395f;
-            const f32 magZMax = isSmgSlot ? 0.335f : 0.565f;
-            const f32 magYMax = isSmgSlot ? 0.455f : 0.495f;
+            f32 magZMin = isCompactSmg ? 0.145f : 0.395f;
+            f32 magZMax = isCompactSmg ? 0.335f : 0.565f;
+            const f32 magYMax = isCompactSmg ? 0.455f : 0.495f;
+            if (rawAnchors.isCanonicalSpace && rawAnchors.hasMag) {
+                const f32 magNormZ = (magHint.z - finalBounds.min[2]) / extZ;
+                magZMin = std::clamp(magNormZ - 0.095f, 0.05f, 0.90f);
+                magZMax = std::clamp(magNormZ + 0.095f, 0.10f, 0.95f);
+            }
 
             const size_t origPartCount = slot.parts.size();
             for (size_t pi = vmStartIdx; pi < origPartCount; ++pi) {
@@ -1070,9 +1118,11 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             }
         }
 
-        // Right-hand pistol grip anchor (calibrated per weapon geometry: M4A1 rear grip vs MP5 forward grip)
-        const bool isSmgSlot = (weaponSlotIndex == 1u);
-        if (rawAnchors.hasTrigger) {
+        // Right-hand pistol grip anchor
+        const bool isSmgSlot = isCompactSmg;
+        if (rawAnchors.hasRightGrip) {
+            slot.rightHandAnchor = xformPoint(rawAnchors.rightGripPos);
+        } else if (rawAnchors.hasTrigger) {
             const glm::vec3 tp = xformPoint(rawAnchors.triggerPos);
             slot.rightHandAnchor = tp + glm::vec3(0.0f, -0.028f, 0.044f);
         } else if (isSmgSlot) {
@@ -1089,8 +1139,10 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             };
         }
 
-        // Left-hand C-clamp handguard support anchor
-        if (rawAnchors.hasBottomRail) {
+        // Left-hand C-clamp handguard (or handgun cupping) support anchor
+        if (rawAnchors.hasLeftHand) {
+            slot.leftHandAnchor = xformPoint(rawAnchors.leftHandPos);
+        } else if (rawAnchors.hasBottomRail) {
             slot.leftHandAnchor = xformPoint(rawAnchors.bottomRailPos);
         } else if (isSmgSlot) {
             slot.leftHandAnchor = {
@@ -1108,7 +1160,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
 
         // Magazine & charging handle anchors for animated left-hand reload & Warzone inspection IK
         if (rawAnchors.hasMag) {
-            slot.magAnchor = xformPoint(rawAnchors.magPos) + glm::vec3(0.0f, -0.055f, 0.0f);
+            slot.magAnchor = xformPoint(rawAnchors.magPos) +
+                (rawAnchors.isCanonicalSpace ? glm::vec3(0.0f) : glm::vec3(0.0f, -0.055f, 0.0f));
         } else if (hasMagBounds) {
             slot.magAnchor = {
                 (magBounds.min[0] + magBounds.max[0]) * 0.5f,
