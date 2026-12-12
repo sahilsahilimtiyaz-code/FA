@@ -53,6 +53,11 @@ struct HudLayout {
     HudRect reloadBtn{};
     HudRect swapBtn{};
     HudRect inspectBtn{};
+    HudRect plateBtn{};
+    HudRect fragBtn{};
+    HudRect smokeBtn{};
+    HudRect flashBtn{};
+    HudRect proneBtn{};
     HudRect qualityBtn{};
 
     // Warzone Mobile quick Armory & Dual Weapon Slot Dock hitboxes
@@ -142,6 +147,19 @@ struct TelemetrySnapshot {
     f32 moveSpeedNorm = 0.0f;
     f32 recoilBloom = 0.0f;
     bool isCrouchingOrSliding = false;
+    bool isTacSprinting = false;
+    bool isProne = false;
+    bool isDiving = false;
+    bool isMantling = false;
+    f32 tacSprintStamina = 1.0f;
+    bool isPlating = false;
+    f32 plateProgress = 0.0f;
+    u32 armorPlatesReserve = 2;
+    u32 fragCount = 2;
+    u32 smokeCount = 1;
+    u32 flashCount = 1;
+    f32 fragFlash = 0.0f;
+    f32 plateFlash = 0.0f;
     bool astcActive = false;
     bool isAndroid = false;
     bool telemetryExpanded = false;

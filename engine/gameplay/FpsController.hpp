@@ -29,21 +29,32 @@ public:
     f32 speedNormalized() const noexcept;
     bool isSliding() const noexcept { return m_slideTimer > 0.0f; }
     bool isSprinting() const noexcept { return m_sprinting; }
+    bool isTacSprinting() const noexcept { return m_tacSprinting; }
     bool isCrouching() const noexcept { return m_crouching; }
+    bool isProne() const noexcept { return m_prone; }
+    bool isDiving() const noexcept { return m_diveTimer > 0.0f; }
+    bool isMantling() const noexcept { return m_mantling; }
     bool isGrounded() const noexcept { return m_grounded; }
     f32 walkCyclePhase() const noexcept { return m_walkPhase; }
+    f32 tacSprintStaminaNormalized() const noexcept { return std::clamp(m_tacSprintStamina / kMaxTacStamina, 0.0f, 1.0f); }
 
     // Per-frame audio/gameplay event flags
     bool slideJustStarted() const noexcept { return m_slideJustStarted; }
+    bool diveJustStarted() const noexcept { return m_diveJustStarted; }
+    bool mantleJustStarted() const noexcept { return m_mantleJustStarted; }
     bool footstepJustTriggered() const noexcept { return m_footstepTriggered; }
     bool adsJustToggled() const noexcept { return m_adsJustToggled; }
     bool landedThisFrame() const noexcept { return m_landedThisFrame; }
 
 private:
+    static constexpr f32 kMaxTacStamina = 3.8f;
+
     glm::vec3 m_position{0.0f, 0.0f, 11.5f};
     glm::vec3 m_velocity{0.0f, 0.0f, 0.0f};
     glm::vec3 m_desiredHorizVel{0.0f, 0.0f, 0.0f};
     glm::vec3 m_slideVel{0.0f, 0.0f, 0.0f};
+    glm::vec3 m_mantleStart{0.0f};
+    glm::vec3 m_mantleEnd{0.0f};
 
     f32 m_yaw = 0.0f;
     f32 m_pitch = 0.0f;
@@ -54,13 +65,24 @@ private:
     f32 m_prevStepBucket = 0.0f;
     f32 m_slideTimer = 0.0f;
     f32 m_slideCooldown = 0.0f;
+    f32 m_tacSprintStamina = kMaxTacStamina;
+    f32 m_tacLatchTimer = 0.0f;
+    f32 m_diveTimer = 0.0f;
+    f32 m_diveCooldown = 0.0f;
+    f32 m_mantleTimer = 0.0f;
     bool m_crouching = false;
+    bool m_prone = false;
     bool m_sprinting = false;
+    bool m_tacSprinting = false;
+    bool m_mantling = false;
     bool m_grounded = true;
     bool m_prevGrounded = true;
     bool m_prevCrouchHeld = false;
+    bool m_prevSprintHeld = false;
     bool m_prevAdsHeld = false;
     bool m_slideJustStarted = false;
+    bool m_diveJustStarted = false;
+    bool m_mantleJustStarted = false;
     bool m_footstepTriggered = false;
     bool m_adsJustToggled = false;
     bool m_landedThisFrame = false;

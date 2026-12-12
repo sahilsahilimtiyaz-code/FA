@@ -46,6 +46,7 @@ struct TouchState {
     int32_t reloadPointerId = -1;
     int32_t swapPointerId = -1;
     int32_t inspectPointerId = -1;
+    int32_t platePointerId = -1;
     int32_t qualityPointerId = -1;
     int32_t armoryPointerId = -1;
     int32_t telemetryPointerId = -1;
@@ -142,6 +143,18 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.touch.inspectPointerId = ptr.id;
                 rt.input.inspectHeld = true;
                 rt.input.inspectPressed = true;
+            } else if (layout.plateBtn.contains(x, y)) {
+                rt.touch.platePointerId = ptr.id;
+                rt.input.plateArmorHeld = true;
+                rt.input.plateArmorPressed = true;
+            } else if (layout.fragBtn.contains(x, y)) {
+                rt.input.throwFragPressed = true;
+            } else if (layout.smokeBtn.contains(x, y)) {
+                rt.input.throwSmokePressed = true;
+            } else if (layout.flashBtn.contains(x, y)) {
+                rt.input.throwFlashPressed = true;
+            } else if (layout.proneBtn.contains(x, y)) {
+                rt.input.pronePressed = true;
             } else if (x < W * 0.45f && rt.touch.movePointerId == -1) {
                 rt.touch.movePointerId = ptr.id;
                 rt.touch.moveOriginX = x;
@@ -173,7 +186,8 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 const g68::f32 ny = (dist > 1.0f) ? (dy / dist) * (clampedDist / maxRadius) : 0.0f;
                 rt.input.moveX = nx;
                 rt.input.moveY = -ny;
-                rt.input.sprint = (ny < -0.78f);
+                rt.input.sprint = (ny < -0.74f);
+                rt.input.tacSprint = (ny < -0.92f);
                 rt.input.leftStickCurrX = rt.touch.moveOriginX + (dist > 1.0f ? (dx / dist) * clampedDist : 0.0f);
                 rt.input.leftStickCurrY = rt.touch.moveOriginY + (dist > 1.0f ? (dy / dist) * clampedDist : 0.0f);
             } else if (ptr.id == rt.touch.lookPointerId) {
@@ -196,6 +210,7 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.input.moveX = 0.0f;
                 rt.input.moveY = 0.0f;
                 rt.input.sprint = false;
+                rt.input.tacSprint = false;
                 rt.input.leftStickActive = false;
             }
             if (id == rt.touch.lookPointerId) {
@@ -225,6 +240,10 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.touch.inspectPointerId = -1;
                 rt.input.inspectHeld = false;
             }
+            if (id == rt.touch.platePointerId) {
+                rt.touch.platePointerId = -1;
+                rt.input.plateArmorHeld = false;
+            }
             if (id == rt.touch.qualityPointerId) {
                 rt.touch.qualityPointerId = -1;
                 rt.input.qualityHeld = false;
@@ -249,6 +268,7 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             releaseId(rt.touch.reloadPointerId);
             releaseId(rt.touch.swapPointerId);
             releaseId(rt.touch.inspectPointerId);
+            releaseId(rt.touch.platePointerId);
             releaseId(rt.touch.qualityPointerId);
             releaseId(rt.touch.armoryPointerId);
             releaseId(rt.touch.telemetryPointerId);

@@ -47,6 +47,7 @@ AABB approxBoxBounds(const glm::mat4& m, f32 radius) noexcept {
 BotSystem::BotSystem() {
     m_renderParts.init(kMaxRenderParts);
     m_shotEvents.init(kMaxShotEvents);
+    m_skinBonePalette.fill(glm::mat4(1.0f));
 }
 
 f32 BotSystem::nextRand01() noexcept {
@@ -87,6 +88,12 @@ void BotSystem::init(const MapManifest& manifest,
     m_worldHalfExtent = std::max(manifest.worldHalfExtent - 8.0f, 30.0f);
     m_activeBotCount = static_cast<u32>(std::min(activeBotCount, kMaxBots));
 
+    if (m_meshes.hasSkinnedRig) {
+        for (u32 i = 0; i < kMaxBots; ++i) {
+            m_animators[i].setRig(m_meshes.operatorRig);
+        }
+    }
+
     resetMatch(physics);
 }
 
@@ -116,6 +123,10 @@ void BotSystem::resetMatch(PhysicsWorld& physics) noexcept {
             const glm::vec3 sp = m_spawns[i % m_spawnCount];
             const u32 wp = (m_waypointCount > 0) ? ((i * 2u) % m_waypointCount) : 0u;
             spawnBotAt(b, sp, wp);
+            if (m_meshes.hasSkinnedRig) {
+                m_animators[i].setRig(m_meshes.operatorRig);
+                m_animators[i].transitionTo(AnimClipState::Idle, 0.0f, true);
+            }
             physics.syncBotCapsule(i, b.pos, true);
         } else {
             physics.syncBotCapsule(i, {0.0f, -120.0f, 0.0f}, false);
@@ -135,7 +146,9 @@ void BotSystem::spawnBotAt(BotEntity& bot, glm::vec3 spawnPos, u32 wpIdx) noexce
     bot.crouchBlend = 0.0f;
     bot.deathBlend = 0.0f;
     bot.flinchTimer = 0.0f;
+    bot.stunTimer = 0.0f;
     bot.aimBlend = 0.0f;
+    bot.deathKnockbackVel = glm::vec3(0.0f);
     bot.reactionTimer = 0.0f;
     bot.burstCooldown = 0.35f + nextRand01() * 0.4f;
     bot.shotInterval = 0.0f;
@@ -174,7 +187,8 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
                                                 f32 hitDistance,
                                                 const WeaponSpec& weapon,
                                                 const char* weaponName,
-                                                glm::vec3 playerPos) noexcept {
+                                                glm::vec3 playerPos,
+                                                glm::vec3 shotDir) noexcept {
     ShotImpactOutcome out{};
     if (botId < 0 || botId >= static_cast<i32>(kMaxBots)) {
         return out;
@@ -212,6 +226,10 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
         bot.respawnTimer = 6.0f;
         bot.burstRemaining = 0;
         bot.vel = glm::vec3(0.0f);
+        const glm::vec3 horizDir(shotDir.x, 0.0f, shotDir.z);
+        const f32 hLen = glm::length(horizDir);
+        const f32 impulse = std::clamp(dmg * 0.055f, 1.6f, 6.2f);
+        bot.deathKnockbackVel = (hLen > 1e-4f) ? (horizDir / hLen) * impulse : glm::vec3(0.0f);
         out.lethal = true;
         ++m_playerKills;
         pushKillFeed("YOU", bot.name, weaponName ? weaponName : "M4A1", out.headshot);
@@ -235,6 +253,98 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
     return out;
 }
 
+u32 BotSystem::applyExplosionDamage(glm::vec3 center,
+                                    f32 radius,
+                                    f32 maxDamage,
+                                    const char* weaponName,
+                                    const PhysicsWorld& physics) noexcept {
+    u32 kills = 0;
+    const f32 safeRadius = std::max(radius, 0.5f);
+    for (u32 i = 0; i < m_activeBotCount; ++i) {
+        BotEntity& bot = m_bots[i];
+        if (!bot.enabled || bot.state == BotState::Eliminated) {
+            continue;
+        }
+        const glm::vec3 botMid = bot.pos + glm::vec3(0.0f, 0.95f, 0.0f);
+        const glm::vec3 delta = botMid - center;
+        const f32 dist = glm::length(delta);
+        if (dist > safeRadius) {
+            continue;
+        }
+        if (!physics.castLineOfSight(center + glm::vec3(0.0f, 0.25f, 0.0f), botMid)) {
+            continue;
+        }
+        const f32 falloff = 1.0f - (dist / safeRadius);
+        const f32 dmg = maxDamage * falloff * (0.45f + 0.55f * falloff);
+        if (dmg < 1.0f) {
+            continue;
+        }
+
+        bot.hp -= dmg;
+        bot.flinchTimer = 0.22f;
+        m_hitConfirm.active = true;
+        m_hitConfirm.zone = HitZone::Body;
+        m_hitConfirm.duration = 0.18f;
+        m_hitConfirm.timer = 0.18f;
+
+        if (bot.hp <= 0.0f) {
+            bot.hp = 0.0f;
+            bot.state = BotState::Eliminated;
+            bot.respawnTimer = 6.0f;
+            bot.burstRemaining = 0;
+            bot.vel = glm::vec3(0.0f);
+            const glm::vec3 horiz(delta.x, 0.0f, delta.z);
+            const f32 hLen = glm::length(horiz);
+            bot.deathKnockbackVel = (hLen > 1e-4f) ? (horiz / hLen) * (5.5f * falloff + 1.8f) : glm::vec3(0.0f);
+            m_hitConfirm.lethal = true;
+            m_hitConfirm.duration = 0.24f;
+            m_hitConfirm.timer = 0.24f;
+            ++kills;
+            ++m_playerKills;
+            pushKillFeed("YOU", bot.name, weaponName ? weaponName : "FRAG", false);
+        } else {
+            m_hitConfirm.lethal = false;
+            if (bot.state == BotState::Patrol) {
+                bot.state = BotState::AlertEngage;
+                bot.reactionTimer = 0.25f;
+            }
+        }
+    }
+    return kills;
+}
+
+u32 BotSystem::stunBotsInRadius(glm::vec3 center, f32 radius, f32 durationSec, const PhysicsWorld& physics) noexcept {
+    u32 hitCount = 0;
+    const f32 safeRadius = std::max(radius, 0.5f);
+    for (u32 i = 0; i < m_activeBotCount; ++i) {
+        BotEntity& bot = m_bots[i];
+        if (!bot.enabled || bot.state == BotState::Eliminated) {
+            continue;
+        }
+        const glm::vec3 botEye = bot.pos + glm::vec3(0.0f, 1.55f, 0.0f);
+        const f32 dist = glm::length(botEye - center);
+        if (dist > safeRadius) {
+            continue;
+        }
+        if (!physics.castLineOfSight(center + glm::vec3(0.0f, 0.20f, 0.0f), botEye)) {
+            continue;
+        }
+        const f32 falloff = 1.0f - (dist / safeRadius) * 0.55f;
+        bot.stunTimer = std::max(bot.stunTimer, durationSec * falloff);
+        bot.burstRemaining = 0;
+        bot.flinchTimer = 0.25f;
+        ++hitCount;
+    }
+    if (hitCount > 0) {
+        m_hitConfirm.active = true;
+        m_hitConfirm.zone = HitZone::Body;
+        m_hitConfirm.lethal = false;
+        m_hitConfirm.duration = 0.16f;
+        m_hitConfirm.timer = 0.16f;
+    }
+    return hitCount;
+}
+
 void BotSystem::tickBotAi20Hz(BotEntity& bot,
                               glm::vec3 playerPos,
                               glm::vec3 playerEyePos,
@@ -248,14 +358,14 @@ void BotSystem::tickBotAi20Hz(BotEntity& bot,
     const glm::vec3 toPlayer = playerPos - bot.pos;
     const f32 distToPlayer = glm::length(toPlayer);
 
-    // Detection check: 72m open Mediterranean sight radius, 120 deg FOV cone (or 360 deg within 12m) + Jolt LOS ray
+    // Detection check: 72m open Mediterranean sight radius, 120 deg FOV cone (or 360 deg within 12m) + Vision ray (geometry + smoke)
     bool seesPlayer = false;
-    if (playerAlive && distToPlayer < 72.0f && distToPlayer > 0.2f) {
+    if (playerAlive && bot.stunTimer <= 0.0f && distToPlayer < 72.0f && distToPlayer > 0.2f) {
         const glm::vec3 botFwd(-std::sin(bot.yaw), 0.0f, -std::cos(bot.yaw));
         const glm::vec3 horizDir = glm::normalize(glm::vec3(toPlayer.x, 0.0f, toPlayer.z));
         const f32 cosFov = glm::dot(botFwd, horizDir);
         const bool inCone = (distToPlayer < 12.0f) || (bot.state != BotState::Patrol) || (cosFov > 0.42f);
-        if (inCone && physics.castLineOfSight(botEye, playerEyePos)) {
+        if (inCone && physics.castVisionRay(botEye, playerEyePos)) {
             seesPlayer = true;
             bot.lastKnownPlayerPos = playerPos;
             bot.losMemoryTimer = 3.5f;
@@ -338,6 +448,79 @@ void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& ph
     // Root transform at feet (yaw rotates local -Z forward)
     glm::mat4 root = glm::translate(glm::mat4(1.0f), bot.pos);
     root = glm::rotate(root, bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+
+    if (m_meshes.hasSkinnedRig && bot.id >= 0 && static_cast<u32>(bot.id) < kMaxBots) {
+        const u32 botIdx = static_cast<u32>(bot.id);
+        const SkeletalAnimator& anim = m_animators[botIdx];
+        const glm::mat4 armatureWorld = root * m_meshes.armatureToModel;
+        const auto& gMats = anim.globalMatrices();
+
+        auto boneWorldPos = [&](i32 boneIdx, glm::vec3 fallbackLocal) -> glm::vec3 {
+            if (boneIdx >= 0 && static_cast<u32>(boneIdx) < kMaxSkeletonBones) {
+                return glm::vec3((armatureWorld * gMats[static_cast<u32>(boneIdx)])[3]);
+            }
+            return glm::vec3(root * glm::vec4(fallbackLocal, 1.0f));
+        };
+
+        BotHitVolume bv{};
+        bv.botId = bot.id;
+        bv.active = alive;
+        if (alive) {
+            const glm::vec3 headBase = boneWorldPos(m_meshes.headBoneIdx, {0.0f, 1.54f - crouchOffset, 0.0f});
+            const glm::vec3 hipsPos  = boneWorldPos(m_meshes.hipsBoneIdx, {0.0f, 0.92f - crouchOffset * 0.6f, 0.0f});
+            const glm::vec3 spinePos = boneWorldPos(m_meshes.spineBoneIdx, {0.0f, 1.30f - crouchOffset, 0.0f});
+            const glm::vec3 lHand    = boneWorldPos(m_meshes.leftHandBoneIdx, {-0.26f, 1.15f, -0.18f});
+            const glm::vec3 rHand    = boneWorldPos(m_meshes.rightHandBoneIdx, {0.26f, 1.15f, -0.18f});
+            const glm::vec3 lFoot    = boneWorldPos(m_meshes.leftFootBoneIdx, {-0.12f, 0.08f, 0.0f});
+            const glm::vec3 rFoot    = boneWorldPos(m_meshes.rightFootBoneIdx, {0.12f, 0.08f, 0.0f});
+
+            bv.headCenter  = headBase + glm::vec3(0.0f, 0.08f, 0.0f);
+            bv.headRadius  = 0.16f;
+            bv.torsoA      = hipsPos;
+            bv.torsoB      = spinePos + glm::vec3(0.0f, 0.14f, 0.0f);
+            bv.torsoRadius = 0.24f;
+            bv.leftArmA    = spinePos + glm::vec3(-std::cos(bot.yaw) * 0.20f, 0.14f, std::sin(bot.yaw) * 0.20f);
+            bv.leftArmB    = lHand;
+            bv.rightArmA   = spinePos + glm::vec3( std::cos(bot.yaw) * 0.20f, 0.14f, -std::sin(bot.yaw) * 0.20f);
+            bv.rightArmB   = rHand;
+            bv.leftLegA    = lFoot;
+            bv.leftLegB    = hipsPos + glm::vec3(-std::cos(bot.yaw) * 0.10f, -0.04f, std::sin(bot.yaw) * 0.10f);
+            bv.rightLegA   = rFoot;
+            bv.rightLegB   = hipsPos + glm::vec3( std::cos(bot.yaw) * 0.10f, -0.04f, -std::sin(bot.yaw) * 0.10f);
+            bv.limbRadius  = 0.12f;
+
+            bv.broadBounds = {
+                {bot.pos.x - 0.85f, bot.pos.y - 0.05f, bot.pos.z - 0.85f},
+                {bot.pos.x + 0.85f, bot.pos.y + 1.95f, bot.pos.z + 0.85f}
+            };
+        }
+        physics.setBotHitVolume(botIdx, bv);
+
+        if (!m_meshes.valid) {
+            return;
+        }
+
+        const u32 boneFlag = 1u + botIdx * kMaxSkeletonBones;
+        const AABB opBounds = {
+            {bot.pos.x - 1.15f, bot.pos.y - 0.15f, bot.pos.z - 1.15f},
+            {bot.pos.x + 1.15f, bot.pos.y + 2.05f, bot.pos.z + 1.15f}
+        };
+        m_renderParts.push_back({armatureWorld, m_meshes.skinnedBodySub, m_meshes.skinnedBodyMat, opBounds, boneFlag});
+        if (m_meshes.skinnedVisorSub != 0u) {
+            m_renderParts.push_back({armatureWorld, m_meshes.skinnedVisorSub, m_meshes.skinnedVisorMat, opBounds, boneFlag});
+        }
+        if (m_meshes.rifleSub != 0u) {
+            const glm::vec3 rHand = boneWorldPos(m_meshes.rightHandBoneIdx, {0.16f, 1.18f, -0.22f});
+            glm::mat4 rifleM = glm::translate(glm::mat4(1.0f), rHand + glm::vec3(0.0f, 0.04f, 0.0f));
+            rifleM = glm::rotate(rifleM, bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+            rifleM = glm::rotate(rifleM, glm::mix(glm::radians(26.0f), glm::radians(4.0f), bot.aimBlend), glm::vec3(0.0f, 1.0f, 0.0f));
+            rifleM = glm::rotate(rifleM, glm::mix(glm::radians(-20.0f), 0.0f, bot.aimBlend), glm::vec3(1.0f, 0.0f, 0.0f));
+            rifleM = glm::translate(rifleM, glm::vec3(-0.02f, 0.02f, -0.18f));
+            m_renderParts.push_back({rifleM, m_meshes.rifleSub, m_meshes.rifleMat, approxBoxBounds(rifleM, 0.55f), 0u});
+        }
+        return;
+    }
+
     if (deathPitch > 0.001f) {
         // Pivot fall slightly above heels so corpse rests cleanly on floor
         root = glm::translate(root, glm::vec3(0.0f, 0.14f * bot.deathBlend, 0.0f));
@@ -546,14 +729,48 @@ void BotSystem::update(f32 dt,
         if (!bot.enabled) continue;
 
         bot.flinchTimer = std::max(0.0f, bot.flinchTimer - dt);
+        bot.stunTimer = std::max(0.0f, bot.stunTimer - dt);
         bot.losMemoryTimer = std::max(0.0f, bot.losMemoryTimer - dt);
 
         if (bot.state == BotState::Eliminated) {
             bot.deathBlend = std::min(1.0f, bot.deathBlend + dt * 2.6f);
             bot.respawnTimer = std::max(0.0f, bot.respawnTimer - dt);
+
+            // Physical knockback slide + terrain snap on lethal sniper/shotgun/explosion hits
+            const f32 kbSpeed = std::hypot(bot.deathKnockbackVel.x, bot.deathKnockbackVel.z);
+            if (kbSpeed > 0.05f) {
+                const glm::vec3 stepKb = bot.deathKnockbackVel * dt;
+                const glm::vec3 probeFrom = bot.pos + glm::vec3(0.0f, 0.55f, 0.0f);
+                const glm::vec3 probeTo = probeFrom + stepKb + glm::normalize(glm::vec3(stepKb.x, 0.0f, stepKb.z)) * 0.45f;
+                if (physics.castLineOfSight(probeFrom, probeTo)) {
+                    bot.pos.x = std::clamp(bot.pos.x + stepKb.x, -m_worldHalfExtent, m_worldHalfExtent);
+                    bot.pos.z = std::clamp(bot.pos.z + stepKb.z, -m_worldHalfExtent, m_worldHalfExtent);
+                }
+                bot.deathKnockbackVel *= std::exp(-6.5f * dt);
+                RayHitResult gHit;
+                if (physics.castBulletRay(bot.pos + glm::vec3(0.0f, 2.0f, 0.0f),
+                                          glm::vec3(0.0f, -1.0f, 0.0f), 6.0f, gHit, false)) {
+                    bot.pos.y = glm::mix(bot.pos.y, gHit.point.y, 1.0f - std::exp(-18.0f * dt));
+                }
+            }
+
+            if (m_meshes.hasSkinnedRig) {
+                const AnimClipState deathClip = ((bot.id & 1) != 0 &&
+                    m_meshes.operatorRig.hasClip[static_cast<size_t>(AnimClipState::Death2)])
+                    ? AnimClipState::Death2
+                    : AnimClipState::Death1;
+                m_animators[i].clearAdditiveRotations();
+                m_animators[i].setPlaybackRate(1.15f);
+                m_animators[i].transitionTo(deathClip, 0.10f, false);
+                m_animators[i].update(dt);
+                std::memcpy(m_skinBonePalette.data() + i * kMaxSkeletonBones,
+                            m_animators[i].skinMatrices().data(),
+                            sizeof(glm::mat4) * kMaxSkeletonBones);
+            }
+
             physics.syncBotCapsule(i, bot.pos, false);
-            // Battle Royale: eliminated combatants stay out until match reset; keep body visible 2.5s
-            if (bot.respawnTimer > 3.5f) {
+            // Battle Royale: eliminated combatants stay out until match reset; keep body visible 2.8s
+            if (bot.respawnTimer > 3.2f) {
                 emitBotVisualsAndHitboxes(bot, physics);
             } else {
                 physics.setBotHitVolume(i, BotHitVolume{});
@@ -630,8 +847,10 @@ void BotSystem::update(f32 dt,
                 moveSpeed = 2.5f;
             }
 
-            // Reaction delay & controlled 3-5 round burst fire
-            if (bot.reactionTimer > 0.0f) {
+            // Reaction delay & controlled 3-5 round burst fire (suppressed while stunned by flashbang)
+            if (bot.stunTimer > 0.0f) {
+                targetAim = 0.0f;
+            } else if (bot.reactionTimer > 0.0f) {
                 bot.reactionTimer -= dt;
             } else if (playerAlive && bot.reloadTimer <= 0.0f && bot.magAmmo > 0) {
                 if (bot.burstRemaining == 0) {
@@ -654,8 +873,8 @@ void BotSystem::update(f32 dt,
                         const glm::vec3 muzzle = bot.pos + glm::vec3(0.0f, 1.38f - bot.crouchBlend * 0.36f, 0.0f)
                             + glm::vec3(-std::sin(bot.yaw), 0.0f, -std::cos(bot.yaw)) * 0.55f;
 
-                        // Only fire if unobstructed line-of-sight exists
-                        if (physics.castLineOfSight(muzzle, playerEyePos)) {
+                        // Only fire if unobstructed vision exists (checks cover + active smoke screens)
+                        if (physics.castVisionRay(muzzle, playerEyePos)) {
                             const f32 dist = std::max(glm::length(playerEyePos - muzzle), 1.0f);
                             // Fair tactical hit probability: tighter up close, wider spread at range
                             const f32 hitChance = std::clamp(0.46f - dist * 0.0085f, 0.12f, 0.42f);
@@ -696,6 +915,9 @@ void BotSystem::update(f32 dt,
         }
 
         // Smooth velocity + obstacle avoidance ray check at waist height
+        if (bot.stunTimer > 0.0f) {
+            desiredMove *= 0.15f;
+        }
         const glm::vec3 targetVel = desiredMove * moveSpeed;
         const f32 velAlpha = 1.0f - std::exp(-9.0f * dt);
         bot.vel = glm::mix(bot.vel, targetVel, velAlpha);
@@ -732,6 +954,52 @@ void BotSystem::update(f32 dt,
         bot.yaw = lerpAngle(bot.yaw, bot.targetYaw, 1.0f - std::exp(-10.0f * dt));
         bot.crouchBlend = glm::mix(bot.crouchBlend, targetCrouch, 1.0f - std::exp(-10.0f * dt));
         bot.aimBlend = glm::mix(bot.aimBlend, targetAim, 1.0f - std::exp(-12.0f * dt));
+
+        // Evaluate GPU-skinned Mixamo skeletal animation + procedural aim/flinch/stun upper-body pitch
+        if (m_meshes.hasSkinnedRig) {
+            const glm::vec2 botFwd(-std::sin(bot.yaw), -std::cos(bot.yaw));
+            const glm::vec2 botRight(std::cos(bot.yaw), -std::sin(bot.yaw));
+            const glm::vec2 velXZ(bot.vel.x, bot.vel.z);
+            const f32 speedXZ = glm::length(velXZ);
+            const f32 vFwd = glm::dot(velXZ, botFwd);
+            const f32 vRight = glm::dot(velXZ, botRight);
+
+            AnimClipState targetClip = AnimClipState::Idle;
+            f32 playRate = 1.0f;
+            if (bot.stunTimer <= 0.0f && speedXZ > 0.65f) {
+                if (std::abs(vFwd) >= std::abs(vRight)) {
+                    targetClip = (vFwd >= 0.0f) ? AnimClipState::Walk : AnimClipState::WalkBack;
+                    playRate = std::clamp(speedXZ / 3.4f, 0.72f, 1.45f);
+                } else {
+                    targetClip = (vRight >= 0.0f) ? AnimClipState::StrafeRight : AnimClipState::StrafeLeft;
+                    playRate = std::clamp(speedXZ / 2.6f, 0.72f, 1.38f);
+                }
+            }
+            if (!m_meshes.operatorRig.hasClip[static_cast<size_t>(targetClip)]) {
+                targetClip = AnimClipState::Idle;
+            }
+
+            m_animators[i].transitionTo(targetClip, 0.14f, false);
+            m_animators[i].setPlaybackRate(playRate);
+            m_animators[i].clearAdditiveRotations();
+
+            const f32 stunSway = (bot.stunTimer > 0.0f) ? (std::sin(bot.stunTimer * 13.0f) * 0.28f) : 0.0f;
+            const f32 spinePitch = bot.crouchBlend * 0.22f - bot.flinchTimer * 1.10f;
+            if (m_meshes.spineBoneIdx >= 0 && (std::abs(spinePitch) > 0.005f || std::abs(stunSway) > 0.005f)) {
+                const glm::quat qSpine = glm::angleAxis(spinePitch, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                                         glm::angleAxis(stunSway * 0.6f, glm::vec3(0.0f, 1.0f, 0.0f));
+                m_animators[i].setAdditiveBoneRotation(m_meshes.spineBoneIdx, qSpine);
+            }
+            if (m_meshes.headBoneIdx >= 0 && std::abs(stunSway) > 0.005f) {
+                m_animators[i].setAdditiveBoneRotation(
+                    m_meshes.headBoneIdx, glm::angleAxis(-stunSway, glm::vec3(0.0f, 1.0f, 0.0f)));
+            }
+
+            m_animators[i].update(dt);
+            std::memcpy(m_skinBonePalette.data() + i * kMaxSkeletonBones,
+                        m_animators[i].skinMatrices().data(),
+                        sizeof(glm::mat4) * kMaxSkeletonBones);
+        }
 
         physics.syncBotCapsule(i, bot.pos, true);
         emitBotVisualsAndHitboxes(bot, physics);

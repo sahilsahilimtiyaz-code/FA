@@ -62,8 +62,14 @@ bool FrameResources::init(const VulkanContext& ctx, VkDescriptorSetLayout global
                                 s.frameUboBuffer, s.frameUboAlloc, s.frameUboMapped)) {
             return false;
         }
-        if (!createMappedBuffer(ctx, sizeof(GPUBonesUBO), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                                s.bonesUboBuffer, s.bonesUboAlloc, s.bonesUboMapped)) {
+        if (!createMappedBuffer(ctx, sizeof(f32) * 16 * kMaxBonePaletteMatrices,
+                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                s.bonePaletteBuffer, s.bonePaletteAlloc, s.bonePaletteMapped)) {
+            return false;
+        }
+        if (!createMappedBuffer(ctx, sizeof(GPUPointLight) * kMaxDynamicLights,
+                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                                s.lightSsboBuffer, s.lightSsboAlloc, s.lightSsboMapped)) {
             return false;
         }
         if (!createMappedBuffer(ctx, sizeof(GPUInstanceData) * kMaxVisibleInstances,
@@ -121,8 +127,11 @@ void FrameResources::destroy(const VulkanContext& ctx) {
         if (s.instanceSsboBuffer != VK_NULL_HANDLE) {
             vmaDestroyBuffer(ctx.allocator(), s.instanceSsboBuffer, s.instanceSsboAlloc);
         }
-        if (s.bonesUboBuffer != VK_NULL_HANDLE) {
-            vmaDestroyBuffer(ctx.allocator(), s.bonesUboBuffer, s.bonesUboAlloc);
+        if (s.lightSsboBuffer != VK_NULL_HANDLE) {
+            vmaDestroyBuffer(ctx.allocator(), s.lightSsboBuffer, s.lightSsboAlloc);
+        }
+        if (s.bonePaletteBuffer != VK_NULL_HANDLE) {
+            vmaDestroyBuffer(ctx.allocator(), s.bonePaletteBuffer, s.bonePaletteAlloc);
         }
         if (s.frameUboBuffer != VK_NULL_HANDLE) {
             vmaDestroyBuffer(ctx.allocator(), s.frameUboBuffer, s.frameUboAlloc);

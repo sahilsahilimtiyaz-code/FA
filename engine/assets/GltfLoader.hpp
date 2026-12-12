@@ -133,6 +133,23 @@ struct BotMeshIndices {
     u32 leftLegMat = 0;
     u32 rifleSub = 0;
     u32 rifleMat = 0;
+
+    // Full GPU-skinned Mixamo/glTF operator rig & submeshes (Phase 2 upgrade)
+    u32 skinnedBodySub = 0;
+    u32 skinnedBodyMat = 0;
+    u32 skinnedVisorSub = 0;
+    u32 skinnedVisorMat = 0;
+    glm::mat4 armatureToModel{1.0f};
+    i32 hipsBoneIdx = -1;
+    i32 spineBoneIdx = -1;
+    i32 headBoneIdx = -1;
+    i32 rightHandBoneIdx = -1;
+    i32 leftHandBoneIdx = -1;
+    i32 leftFootBoneIdx = -1;
+    i32 rightFootBoneIdx = -1;
+    SkeletalRig operatorRig{};
+    bool hasSkinnedRig = false;
+
     bool isArticulatedOperator = false;
     bool valid = false;
 };

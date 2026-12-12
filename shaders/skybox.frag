@@ -6,6 +6,7 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     highp mat4 viewProj;
     highp mat4 preTransform;
     highp mat4 lightViewProj;
+    highp mat4 lightViewProjFar;
     highp vec4 cameraPos;             // xyz = pos, w = time
     mediump vec4 sunDir;              // xyz = normalized dir toward sun, w = intensity
     mediump vec4 sunColor;            // rgb = sun color, a = ambient strength
@@ -16,6 +17,7 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     highp mat4 viewmodelViewProj;
     highp mat4 invViewProj;
     mediump vec4 inspectParams;
+    uvec4 lightingFlags;
 } frame;
 
 layout(set = 0, binding = 3) uniform mediump samplerCube envCubemap;

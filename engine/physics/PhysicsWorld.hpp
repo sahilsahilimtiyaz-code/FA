@@ -112,18 +112,107 @@ struct BulletDecal {
     f32 maxLife = 14.0f;
 };
 
+struct FireballBurst {
+    glm::vec3 pos{0.0f};
+    glm::vec3 vel{0.0f};
+    f32 size = 0.45f;
+    f32 growth = 3.2f;
+    f32 life = 0.0f;
+    f32 maxLife = 0.42f;
+};
+
+struct DynamicLightDesc {
+    glm::vec3 pos{0.0f};
+    f32 radius = 4.0f;
+    glm::vec3 color{1.0f};
+    f32 intensity = 1.0f;
+    glm::vec3 spotDir{0.0f, -1.0f, 0.0f};
+    f32 cosOuterCone = -2.0f; // <= -1.5 = omni point light
+};
+
+struct TransientLight {
+    glm::vec3 pos{0.0f};
+    f32 radius = 14.0f;
+    glm::vec3 color{1.0f, 0.6f, 0.2f};
+    f32 peakIntensity = 18.0f;
+    f32 life = 0.0f;
+    f32 maxLife = 0.35f;
+};
+
+enum class GrenadeType : u8 {
+    Frag = 0,
+    Smoke = 1,
+    Flashbang = 2,
+};
+
+struct GrenadeExplosionEvent {
+    GrenadeType type = GrenadeType::Frag;
+    glm::vec3 pos{0.0f};
+    f32 radius = 9.0f;
+};
+
+struct SmokeCloudVolume {
+    glm::vec3 pos{0.0f};
+    f32 radius = 4.2f;
+    f32 life = 0.0f;
+};
+
+struct BallisticProjectile {
+    bool active = false;
+    bool fromPlayer = true;
+    glm::vec3 pos{0.0f};
+    glm::vec3 prevPos{0.0f};
+    glm::vec3 vel{0.0f};
+    f32 gravity = 9.81f;
+    f32 life = 0.0f;
+    f32 distanceTraveled = 0.0f;
+    f32 bodyDmg = 32.0f;
+    f32 headDmg = 85.0f;
+    f32 limbDmg = 24.0f;
+    f32 falloffStart = 35.0f;
+    f32 falloffEnd = 85.0f;
+    u32 ammoPenTier = 4u;
+    u32 penetrationsLeft = 1u;
+    bool whizbyTriggered = false;
+    char weaponName[24] = "MCW";
+};
+
+struct ProjectileHitEvent {
+    bool hitBot = false;
+    i32 botId = -1;
+    HitZone zone = HitZone::None;
+    f32 distanceTraveled = 0.0f;
+    glm::vec3 hitPos{0.0f};
+    glm::vec3 hitNormal{0.0f, 1.0f, 0.0f};
+    glm::vec3 shotDir{0.0f, 0.0f, -1.0f};
+    SurfaceMaterial surface = SurfaceMaterial::Concrete;
+    bool penetrated = false;
+    f32 bodyDmg = 32.0f;
+    f32 headDmg = 85.0f;
+    f32 limbDmg = 24.0f;
+    f32 falloffStart = 35.0f;
+    f32 falloffEnd = 85.0f;
+    char weaponName[24] = "MCW";
+};
+
 class PhysicsWorld {
 public:
     static constexpr f32 kFixedDt = 1.0f / 60.0f;
     static constexpr size_t kMaxBotSlots = 16;
-    static constexpr size_t kMaxTracers = 48;
-    static constexpr size_t kMaxSparks = 80;
-    static constexpr size_t kMaxFlashes = 24;
+    static constexpr size_t kMaxTracers = 64;
+    static constexpr size_t kMaxSparks = 112;
+    static constexpr size_t kMaxFlashes = 32;
     static constexpr size_t kMaxShells = 48;
-    static constexpr size_t kMaxSmoke = 128;
-    static constexpr size_t kMaxDecals = 72;
-    static constexpr size_t kMaxTracerVertices = (kMaxTracers + kMaxSparks + kMaxFlashes * 3) * 6 + 1024;
-    static constexpr size_t kMaxParticleVertices = (kMaxSmoke + kMaxDecals) * 6;
+    static constexpr size_t kMaxSmoke = 224;
+    static constexpr size_t kMaxDecals = 96;
+    static constexpr size_t kMaxFireballs = 32;
+    static constexpr size_t kMaxGrenades = 8;
+    static constexpr size_t kMaxSmokeClouds = 6;
+    static constexpr size_t kMaxProjectiles = 128;
+    static constexpr size_t kMaxProjectileHits = 128;
+    static constexpr size_t kMaxDynamicLights = 48;
+    static constexpr size_t kMaxTracerVertices = (kMaxTracers + kMaxSparks + kMaxFlashes * 3 + kMaxProjectiles + kMaxGrenades * 3) * 6 + 1024;
+    static constexpr size_t kMaxParticleVertices = (kMaxSmoke + kMaxDecals + kMaxFireballs) * 6;
 
     PhysicsWorld();
     ~PhysicsWorld();
@@ -139,9 +228,15 @@ public:
                          bool wantsJump,
                          bool wantsCrouch,
                          glm::vec3 slideVelocity,
-                         bool sliding);
+                         bool sliding,
+                         bool wantsProne = false,
+                         bool launchImpulse = false,
+                         glm::vec3 launchVel = {0.0f, 0.0f, 0.0f});
 
     void teleportCharacter(glm::vec3 pos) noexcept;
+
+    // Mantle/Vault obstacle detector: checks waist-to-chest ledge & top clearance
+    bool probeMantleLedge(glm::vec3 pos, glm::vec3 fwdDir, f32& outLedgeY, glm::vec3& outLandPos) const noexcept;
 
     // Bot kinematic Jolt capsules (Layers::ENEMY_MOVING) + bone-attached hit volumes (zero alloc)
     void syncBotCapsule(u32 slot, glm::vec3 feetPos, bool active) noexcept;
@@ -154,8 +249,33 @@ public:
                        RayHitResult& outHit,
                        bool checkBots = true) const noexcept;
 
-    // World-only visibility check between two points (used by staggered 20 Hz Bot AI)
+    // World-only geometry LOS check
     bool castLineOfSight(glm::vec3 from, glm::vec3 to) const noexcept;
+
+    // Vision ray: checks both static geometry AND active smoke grenade clouds
+    bool castVisionRay(glm::vec3 from, glm::vec3 to) const noexcept;
+
+    // Physical Jolt Dynamic Rigid-Body Grenades (Frag, Smoke, Flashbang)
+    void spawnGrenade(GrenadeType type, glm::vec3 pos, glm::vec3 velocity, f32 fuseSec) noexcept;
+    void stepGrenades(f32 dt,
+                      FixedFrameBuffer<GrenadeExplosionEvent>& outExplosions,
+                      bool& outBounceSfx) noexcept;
+
+    // Ballistic Stepped Projectiles with gravity drop, tracers, wall penetration & whizby detection
+    void spawnProjectile(bool fromPlayer,
+                         glm::vec3 origin,
+                         glm::vec3 velocity,
+                         f32 bodyDmg,
+                         f32 headDmg,
+                         f32 limbDmg,
+                         f32 falloffStart,
+                         f32 falloffEnd,
+                         u32 ammoPenTier,
+                         const char* weaponName) noexcept;
+    void stepProjectiles(f32 dt,
+                         glm::vec3 playerEyePos,
+                         FixedFrameBuffer<ProjectileHitEvent>& outHits,
+                         bool& outSupersonicWhizby) noexcept;
 
     // Zero-allocation fixed-pool FX spawners
     void spawnTracer(glm::vec3 start, glm::vec3 end,
@@ -164,10 +284,12 @@ public:
                            SurfaceMaterial surface = SurfaceMaterial::Concrete) noexcept;
     void spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool headshot) noexcept;
     void spawnImpactDecal(glm::vec3 point, glm::vec3 normal,
-                          SurfaceMaterial surface = SurfaceMaterial::Concrete) noexcept;
+                          SurfaceMaterial surface = SurfaceMaterial::Concrete,
+                          f32 sizeScale = 1.0f) noexcept;
     void spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept;
     void spawnGunSmoke(glm::vec3 pos, glm::vec3 initialVel, f32 initialSize, f32 initialHeat = 1.0f) noexcept;
     void spawnEjectedShell(glm::vec3 portPos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept;
+    void spawnExplosionFx(glm::vec3 pos, bool isFlashbang) noexcept;
 
     void updateEffects(f32 dt, glm::vec3 cameraPos) noexcept;
     bool consumeShellClinkEvent() noexcept;
@@ -181,10 +303,14 @@ public:
     const EjectedShell* shells() const noexcept { return m_shells.data(); }
     u32 shellCount() const noexcept { return static_cast<u32>(m_shells.size()); }
 
+    const DynamicLightDesc* dynamicLights() const noexcept { return m_dynamicLights.data(); }
+    u32 dynamicLightCount() const noexcept { return static_cast<u32>(m_dynamicLights.size()); }
+
     glm::vec3 characterPosition() const noexcept;
     glm::vec3 characterVelocity() const noexcept;
     bool isCharacterGrounded() const noexcept;
     bool isCharacterCrouched() const noexcept;
+    bool isCharacterProne() const noexcept;
     u32 bodyCount() const noexcept;
     f32 lastHitDistance() const noexcept { return m_lastHitDistance; }
 
@@ -200,8 +326,13 @@ private:
     FixedFrameBuffer<EjectedShell> m_shells;
     FixedFrameBuffer<SmokePuff> m_smoke;
     FixedFrameBuffer<BulletDecal> m_decals;
+    FixedFrameBuffer<FireballBurst> m_fireballs;
+    FixedFrameBuffer<TransientLight> m_transientLights;
+    FixedFrameBuffer<SmokeCloudVolume> m_smokeClouds;
+    FixedFrameBuffer<DynamicLightDesc> m_dynamicLights;
     FixedFrameBuffer<TracerVertex> m_effectVertices;
     FixedFrameBuffer<ParticleVertex> m_particleVertices;
+    std::array<BallisticProjectile, kMaxProjectiles> m_projectiles{};
 
     glm::vec3 m_prevCharPos{0.0f};
     glm::vec3 m_currCharPos{0.0f};

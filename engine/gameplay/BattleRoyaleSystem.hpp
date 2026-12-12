@@ -85,6 +85,8 @@ public:
                            f32& ioPlayerHealth,
                            f32 maxHealth,
                            f32& ioPlayerArmor,
+                           f32 maxArmor,
+                           bool canCarryReservePlate,
                            f32& outStormDamageApplied) noexcept;
 
     // Emits glowing 3D Safe Zone Energy Wall + colorblind-safe Loot/Contract beacons

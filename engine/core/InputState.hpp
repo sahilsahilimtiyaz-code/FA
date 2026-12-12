@@ -14,7 +14,10 @@ struct InputState {
     f32 lookDeltaY = 0.0f; // Pitch
 
     bool sprint = false;
+    bool tacSprint = false;
     bool crouchOrSlide = false;
+    bool pronePressed = false;
+    bool divePressed = false;
     bool jumpPressed = false;
     bool adsHeld = false;
     bool fireHeld = false;
@@ -26,6 +29,11 @@ struct InputState {
     bool swapWeaponHeld = false;
     bool inspectPressed = false;
     bool inspectHeld = false;
+    bool plateArmorPressed = false;
+    bool plateArmorHeld = false;
+    bool throwFragPressed = false;
+    bool throwSmokePressed = false;
+    bool throwFlashPressed = false;
     i32 selectWeaponSlot = -1; // -1 = none, 0 = primary, 1 = secondary
     bool toggleTelemetryPressed = false;
     bool telemetryPillHeld = false;

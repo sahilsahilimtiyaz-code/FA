@@ -19,6 +19,7 @@ enum class WeaponState : u8 {
     SwappingOut = 4,
     SwappingIn = 5,
     Inspecting = 6,
+    ArmorPlating = 7,
 };
 
 struct SpringVec3 {
@@ -96,6 +97,8 @@ public:
 
     void refillAllAmmo() noexcept;
     void requestSwap(u32 targetLoadoutSlot) noexcept;
+    bool beginPlateUp() noexcept;
+    void cancelPlateUp() noexcept;
 
     void update(f32 dt, const InputState& input, FpsController& fps) noexcept;
 
@@ -158,8 +161,10 @@ public:
         return m_state == WeaponState::SwappingOut || m_state == WeaponState::SwappingIn;
     }
     bool isInspecting() const noexcept { return m_state == WeaponState::Inspecting; }
+    bool isPlating() const noexcept { return m_state == WeaponState::ArmorPlating; }
     f32 reloadProgress() const noexcept;
     f32 inspectProgress() const noexcept;
+    f32 plateProgress() const noexcept;
     u32 magAmmo() const noexcept { return m_slots[m_activeSlot].magAmmo; }
     u32 magCapacity() const noexcept { return m_slots[m_activeSlot].spec.magCapacity; }
     u32 reserveAmmo() const noexcept { return m_slots[m_activeSlot].reserveAmmo; }
@@ -174,6 +179,7 @@ public:
     bool inspectBoltJustTriggered() const noexcept { return m_inspectBoltTriggered; }
     bool inspectSlapJustTriggered() const noexcept { return m_inspectSlapTriggered; }
     bool inspectSettleJustTriggered() const noexcept { return m_inspectSettleTriggered; }
+    bool plateInsertJustTriggered() const noexcept { return m_plateInsertTriggered; }
 
 private:
     struct SlotRuntime {
@@ -209,14 +215,20 @@ private:
     SpringVec3 m_posSpring{};
     SpringVec3 m_rotSpring{}; // x = pitch, y = yaw, z = roll (radians)
 
+    static constexpr f32 kPlateDurationSec = 1.35f;
+
     f32 m_adsBlend = 0.0f;
     f32 m_sprintBlend = 0.0f;
+    f32 m_tacSprintBlend = 0.0f;
     f32 m_slideBlend = 0.0f;
+    f32 m_diveMantleBlend = 0.0f;
+    f32 m_plateBlend = 0.0f;
     f32 m_inspectDofBlend = 0.0f;
     f32 m_reloadTimer = 0.0f;
     f32 m_reloadDuration = 1.95f;
     f32 m_inspectTimer = 0.0f;
     f32 m_inspectDuration = kRifleInspectDurationSec;
+    f32 m_plateTimer = 0.0f;
     f32 m_swapTimer = 0.0f;
     f32 m_fireCooldown = 0.0f;
     f32 m_muzzleFlash = 0.0f;
@@ -245,6 +257,8 @@ private:
     bool m_inspectBoltTriggered = false;
     bool m_inspectSlapTriggered = false;
     bool m_inspectSettleTriggered = false;
+    bool m_plateInsertTriggered = false;
+    bool m_cuePlateInsertPlayed = false;
     bool m_emptyLockOpen = false;
     bool m_cueOutPlayed = false;
     bool m_cueInPlayed = false;

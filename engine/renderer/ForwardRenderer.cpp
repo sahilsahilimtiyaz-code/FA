@@ -132,6 +132,7 @@ bool ForwardRenderer::initCore(const PlatformServices& platform, bool preferFifo
     m_drawBatches.init(kMaxVisibleInstances);
     m_viewmodelBatches.init(kMaxVisibleInstances);
     m_shadowBatches.init(kMaxVisibleInstances);
+    m_shadowFarBatches.init(kMaxVisibleInstances);
 
     m_depthFormat = findSupportedFormat(
         m_ctx.physicalDevice(),
@@ -333,6 +334,7 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
     destroyPipe(m_tracerOffscreenPipeline);
     destroyPipe(m_particleOffscreenPipeline);
     destroyPipe(m_ssaoPipeline);
+    destroyPipe(m_ssaoBlurPipeline);
     destroyPipe(m_bloomDownPipeline);
     destroyPipe(m_bloomBlurPipeline);
     destroyPipe(m_resolvePipeline);
@@ -348,6 +350,7 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
     destroyPipeLayout(m_pbrPipeLayout);
     destroyPipeLayout(m_tracerPipeLayout);
     destroyPipeLayout(m_ssaoPipeLayout);
+    destroyPipeLayout(m_ssaoBlurPipeLayout);
     destroyPipeLayout(m_bloomPipeLayout);
     destroyPipeLayout(m_resolvePipeLayout);
     destroyPipeLayout(m_hudPipeLayout);
@@ -406,6 +409,7 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
     destroyDSL(m_globalSetLayout);
     destroyDSL(m_materialSetLayout);
     destroyDSL(m_singleTexSetLayout);
+    destroyDSL(m_ssaoBlurSetLayout);
     destroyDSL(m_resolveSetLayout);
 
     m_swapchain.destroy(m_ctx);
@@ -494,16 +498,17 @@ void ForwardRenderer::onWindowResized(Extent2D /*newExtent*/) {
 }
 
 bool ForwardRenderer::createDescriptorLayoutsAndPool() {
-    // Set 0: FrameUBO (0), InstanceSSBO (1), shadowMap (2), prefiltered envCubemap (3), BonesUBO (4)
-    VkDescriptorSetLayoutBinding globalBindings[5]{};
+    // Set 0: FrameUBO (0), InstanceSSBO (1), shadowMap (2), envCubemap (3), BonePaletteSSBO (4), LightSSBO (5)
+    VkDescriptorSetLayoutBinding globalBindings[6]{};
     globalBindings[0] = {0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     globalBindings[1] = {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
     globalBindings[2] = {2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
     globalBindings[3] = {3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
-    globalBindings[4] = {4, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+    globalBindings[4] = {4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT, nullptr};
+    globalBindings[5] = {5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
 
     VkDescriptorSetLayoutCreateInfo gInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    gInfo.bindingCount = 5;
+    gInfo.bindingCount = 6;
     gInfo.pBindings = globalBindings;
     if (vkCreateDescriptorSetLayout(m_ctx.device(), &gInfo, nullptr, &m_globalSetLayout) != VK_SUCCESS) {
         return false;
@@ -531,6 +536,18 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
         return false;
     }
 
+    // SSAO Bilateral Blur Set 0: ssaoTex (0), depthTex (1)
+    VkDescriptorSetLayoutBinding ssaoBlurBindings[2]{
+        {0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr},
+    };
+    VkDescriptorSetLayoutCreateInfo sbInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    sbInfo.bindingCount = 2;
+    sbInfo.pBindings = ssaoBlurBindings;
+    if (vkCreateDescriptorSetLayout(m_ctx.device(), &sbInfo, nullptr, &m_ssaoBlurSetLayout) != VK_SUCCESS) {
+        return false;
+    }
+
     // Resolve Set 0: sceneColorTex (0), bloomTex (1), ssaoTex (2)
     VkDescriptorSetLayoutBinding resolveBindings[3]{};
     for (u32 b = 0; b < 3; ++b) {
@@ -544,12 +561,12 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
     }
 
     VkDescriptorPoolSize poolSizes[] = {
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight * 2 + 8},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight + 4},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2 + 32},
+        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight + 8},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight * 3 + 8},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2 + 48},
     };
     VkDescriptorPoolCreateInfo pInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pInfo.maxSets = kFramesInFlight + 16;
+    pInfo.maxSets = kFramesInFlight + 24;
     pInfo.poolSizeCount = 3;
     pInfo.pPoolSizes = poolSizes;
     if (vkCreateDescriptorPool(m_ctx.device(), &pInfo, nullptr, &m_descPool) != VK_SUCCESS) {
@@ -576,6 +593,14 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
         return false;
     }
 
+    VkDescriptorSetAllocateInfo sbAlloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    sbAlloc.descriptorPool = m_descPool;
+    sbAlloc.descriptorSetCount = 1;
+    sbAlloc.pSetLayouts = &m_ssaoBlurSetLayout;
+    if (vkAllocateDescriptorSets(m_ctx.device(), &sbAlloc, &m_ssaoBlurSet) != VK_SUCCESS) {
+        return false;
+    }
+
     VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     allocInfo.descriptorPool = m_descPool;
     allocInfo.descriptorSetCount = 1;
@@ -583,6 +608,9 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
     if (vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_hudFontSet) != VK_SUCCESS ||
         vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_ssaoSet) != VK_SUCCESS ||
         vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_bloomDownSet) != VK_SUCCESS ||
+        vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_bloomDown2Set) != VK_SUCCESS ||
+        vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_bloomDown3Set) != VK_SUCCESS ||
+        vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_bloomUp1Set) != VK_SUCCESS ||
         vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_bloomBlurSet) != VK_SUCCESS) {
         return false;
     }
@@ -1333,7 +1361,7 @@ bool ForwardRenderer::createShadowTarget() {
     imgInfo.format = m_shadowFormat;
     imgInfo.extent = {res, res, 1};
     imgInfo.mipLevels = 1;
-    imgInfo.arrayLayers = 1;
+    imgInfo.arrayLayers = kShadowCascadeCount;
     imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
     imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
     imgInfo.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -1346,27 +1374,47 @@ bool ForwardRenderer::createShadowTarget() {
 
     VkImageViewCreateInfo ivInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     ivInfo.image = m_shadowTarget.image;
-    ivInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    ivInfo.viewType = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
     ivInfo.format = m_shadowFormat;
-    ivInfo.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
+    ivInfo.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, kShadowCascadeCount};
     if (vkCreateImageView(m_ctx.device(), &ivInfo, nullptr, &m_shadowTarget.view) != VK_SUCCESS) {
         return false;
     }
 
-    VkFramebufferCreateInfo fbInfo{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-    fbInfo.renderPass = m_shadowRenderPass;
-    fbInfo.attachmentCount = 1;
-    fbInfo.pAttachments = &m_shadowTarget.view;
-    fbInfo.width = res;
-    fbInfo.height = res;
-    fbInfo.layers = 1;
-    return vkCreateFramebuffer(m_ctx.device(), &fbInfo, nullptr, &m_shadowFB) == VK_SUCCESS;
+    for (u32 c = 0; c < kShadowCascadeCount; ++c) {
+        VkImageViewCreateInfo lvInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        lvInfo.image = m_shadowTarget.image;
+        lvInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        lvInfo.format = m_shadowFormat;
+        lvInfo.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, c, 1};
+        if (vkCreateImageView(m_ctx.device(), &lvInfo, nullptr, &m_shadowLayerViews[c]) != VK_SUCCESS) {
+            return false;
+        }
+
+        VkFramebufferCreateInfo fbInfo{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fbInfo.renderPass = m_shadowRenderPass;
+        fbInfo.attachmentCount = 1;
+        fbInfo.pAttachments = &m_shadowLayerViews[c];
+        fbInfo.width = res;
+        fbInfo.height = res;
+        fbInfo.layers = 1;
+        if (vkCreateFramebuffer(m_ctx.device(), &fbInfo, nullptr, &m_shadowLayerFBs[c]) != VK_SUCCESS) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void ForwardRenderer::destroyShadowTarget() {
-    if (m_shadowFB != VK_NULL_HANDLE) {
-        vkDestroyFramebuffer(m_ctx.device(), m_shadowFB, nullptr);
-        m_shadowFB = VK_NULL_HANDLE;
+    for (u32 c = 0; c < kShadowCascadeCount; ++c) {
+        if (m_shadowLayerFBs[c] != VK_NULL_HANDLE) {
+            vkDestroyFramebuffer(m_ctx.device(), m_shadowLayerFBs[c], nullptr);
+            m_shadowLayerFBs[c] = VK_NULL_HANDLE;
+        }
+        if (m_shadowLayerViews[c] != VK_NULL_HANDLE) {
+            vkDestroyImageView(m_ctx.device(), m_shadowLayerViews[c], nullptr);
+            m_shadowLayerViews[c] = VK_NULL_HANDLE;
+        }
     }
     if (m_shadowTarget.view != VK_NULL_HANDLE) {
         vkDestroyImageView(m_ctx.device(), m_shadowTarget.view, nullptr);
@@ -1388,6 +1436,10 @@ bool ForwardRenderer::createSizeDependentTargets() {
     m_ssaoExtent.height = std::max(32u, m_offscreenExtent.height / 2u);
     m_bloomExtent.width = std::max(16u, m_offscreenExtent.width / 4u);
     m_bloomExtent.height = std::max(16u, m_offscreenExtent.height / 4u);
+    m_bloomExtent8.width = std::max(8u, m_bloomExtent.width / 2u);
+    m_bloomExtent8.height = std::max(8u, m_bloomExtent.height / 2u);
+    m_bloomExtent16.width = std::max(4u, m_bloomExtent.width / 4u);
+    m_bloomExtent16.height = std::max(4u, m_bloomExtent.height / 4u);
 
     // Pure TBDR transient lazily-allocated depth when SSAO is OFF; sampled depth store only when SSAO is ON
     m_offscreenDepthStored = m_quality.ssaoEnabled;
@@ -1486,15 +1538,18 @@ bool ForwardRenderer::createSizeDependentTargets() {
         }
     }
 
-    // Half-Res SSAO Target & Quarter-Res Kawase HDR Bloom Ping-Pong Targets
+    // Half-Res SSAO + Bilateral Blur & Multi-Mip Kawase HDR Bloom Pyramid Targets
     if (m_offscreenDepthStored) {
-        if (!createColorTarget(m_ssaoFormat, m_ssaoExtent, m_ssaoRenderPass, m_ssaoColor, m_ssaoFB)) {
+        if (!createColorTarget(m_ssaoFormat, m_ssaoExtent, m_ssaoRenderPass, m_ssaoColor, m_ssaoFB) ||
+            !createColorTarget(m_ssaoFormat, m_ssaoExtent, m_ssaoRenderPass, m_ssaoBlurColor, m_ssaoBlurFB)) {
             return false;
         }
     }
     if (m_quality.bloomEnabled) {
         if (!createColorTarget(m_bloomFormat, m_bloomExtent, m_bloomRenderPass, m_bloomA, m_bloomFB_A) ||
-            !createColorTarget(m_bloomFormat, m_bloomExtent, m_bloomRenderPass, m_bloomB, m_bloomFB_B)) {
+            !createColorTarget(m_bloomFormat, m_bloomExtent, m_bloomRenderPass, m_bloomB, m_bloomFB_B) ||
+            !createColorTarget(m_bloomFormat, m_bloomExtent8, m_bloomRenderPass, m_bloomC, m_bloomFB_C) ||
+            !createColorTarget(m_bloomFormat, m_bloomExtent16, m_bloomRenderPass, m_bloomD, m_bloomFB_D)) {
             return false;
         }
     }
@@ -1529,7 +1584,7 @@ bool ForwardRenderer::createSizeDependentTargets() {
         {m_linearClampSampler, m_offscreenColor.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
         {m_linearClampSampler, (m_quality.bloomEnabled && m_bloomB.view != VK_NULL_HANDLE) ? m_bloomB.view : blackView,
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        {m_linearClampSampler, (m_offscreenDepthStored && m_ssaoColor.view != VK_NULL_HANDLE) ? m_ssaoColor.view : whiteView,
+        {m_linearClampSampler, (m_offscreenDepthStored && m_ssaoBlurColor.view != VK_NULL_HANDLE) ? m_ssaoBlurColor.view : whiteView,
          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     };
     VkWriteDescriptorSet resWrites[3]{};
@@ -1542,21 +1597,38 @@ bool ForwardRenderer::createSizeDependentTargets() {
     if (m_offscreenDepthStored) {
         VkDescriptorImageInfo depthSample{m_nearestClampSampler, m_transientDepth.view,
                                           VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet ssaoWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoSet, 0, 0, 1,
-                                       VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depthSample, nullptr, nullptr};
-        vkUpdateDescriptorSets(m_ctx.device(), 1, &ssaoWrite, 0, nullptr);
+        VkDescriptorImageInfo rawSsaoSample{m_linearClampSampler, m_ssaoColor.view,
+                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet ssaoWrites[3]{
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoSet, 0, 0, 1,
+             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depthSample, nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoBlurSet, 0, 0, 1,
+             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rawSsaoSample, nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoBlurSet, 1, 0, 1,
+             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depthSample, nullptr, nullptr},
+        };
+        vkUpdateDescriptorSets(m_ctx.device(), 3, ssaoWrites, 0, nullptr);
     }
 
     if (m_quality.bloomEnabled && m_bloomA.view != VK_NULL_HANDLE) {
         VkDescriptorImageInfo bdImg{m_linearClampSampler, m_offscreenColor.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo bd2Img{m_linearClampSampler, m_bloomA.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo bd3Img{m_linearClampSampler, m_bloomC.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkDescriptorImageInfo bu1Img{m_linearClampSampler, m_bloomD.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkDescriptorImageInfo bbImg{m_linearClampSampler, m_bloomA.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet bWrites[2]{
+        VkWriteDescriptorSet bWrites[5]{
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_bloomDownSet, 0, 0, 1,
              VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &bdImg, nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_bloomDown2Set, 0, 0, 1,
+             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &bd2Img, nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_bloomDown3Set, 0, 0, 1,
+             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &bd3Img, nullptr, nullptr},
+            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_bloomUp1Set, 0, 0, 1,
+             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &bu1Img, nullptr, nullptr},
             {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_bloomBlurSet, 0, 0, 1,
              VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &bbImg, nullptr, nullptr},
         };
-        vkUpdateDescriptorSets(m_ctx.device(), 2, bWrites, 0, nullptr);
+        vkUpdateDescriptorSets(m_ctx.device(), 5, bWrites, 0, nullptr);
     }
 
     return true;
@@ -1594,12 +1666,18 @@ void ForwardRenderer::destroySizeDependentTargets() {
         }
     };
 
+    destroyFb(m_bloomFB_D);
+    destroyFb(m_bloomFB_C);
     destroyFb(m_bloomFB_B);
     destroyFb(m_bloomFB_A);
+    destroyImg(m_bloomD);
+    destroyImg(m_bloomC);
     destroyImg(m_bloomB);
     destroyImg(m_bloomA);
 
+    destroyFb(m_ssaoBlurFB);
     destroyFb(m_ssaoFB);
+    destroyImg(m_ssaoBlurColor);
     destroyImg(m_ssaoColor);
 
     destroyFb(m_offscreenFB);
@@ -1631,15 +1709,17 @@ void ForwardRenderer::updateGlobalDescriptorSets() {
         VkDescriptorBufferInfo ssboInfo{s.instanceSsboBuffer, 0, sizeof(GPUInstanceData) * kMaxVisibleInstances};
         VkDescriptorImageInfo shadowInfo{m_shadowSampler, m_shadowTarget.view, VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
         VkDescriptorImageInfo cubeInfo{m_cubeSampler, m_envCubemap.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkDescriptorBufferInfo bonesInfo{s.bonesUboBuffer, 0, sizeof(GPUBonesUBO)};
+        VkDescriptorBufferInfo bonesInfo{s.bonePaletteBuffer, 0, sizeof(f32) * 16 * kMaxBonePaletteMatrices};
+        VkDescriptorBufferInfo lightsInfo{s.lightSsboBuffer, 0, sizeof(GPUPointLight) * kMaxDynamicLights};
 
-        VkWriteDescriptorSet writes[5]{};
+        VkWriteDescriptorSet writes[6]{};
         writes[0] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 0, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &uboInfo, nullptr};
         writes[1] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &ssboInfo, nullptr};
         writes[2] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &shadowInfo, nullptr, nullptr};
         writes[3] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &cubeInfo, nullptr, nullptr};
-        writes[4] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 4, 0, 1, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, nullptr, &bonesInfo, nullptr};
-        vkUpdateDescriptorSets(m_ctx.device(), 5, writes, 0, nullptr);
+        writes[4] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 4, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &bonesInfo, nullptr};
+        writes[5] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, s.globalSet, 5, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, nullptr, &lightsInfo, nullptr};
+        vkUpdateDescriptorSets(m_ctx.device(), 6, writes, 0, nullptr);
     }
 }
 
@@ -1696,6 +1776,17 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         }
     }
     {
+        VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(glm::vec4)};
+        VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        info.setLayoutCount = 1;
+        info.pSetLayouts = &m_ssaoBlurSetLayout;
+        info.pushConstantRangeCount = 1;
+        info.pPushConstantRanges = &pc;
+        if (vkCreatePipelineLayout(m_ctx.device(), &info, nullptr, &m_ssaoBlurPipeLayout) != VK_SUCCESS) {
+            return false;
+        }
+    }
+    {
         VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(glm::vec4) * 2};
         VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         info.setLayoutCount = 1;
@@ -1736,6 +1827,7 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
     VkShaderModule partVert = VK_NULL_HANDLE, partFrag = VK_NULL_HANDLE;
     VkShaderModule fsVert = VK_NULL_HANDLE;
     VkShaderModule ssaoFrag = VK_NULL_HANDLE;
+    VkShaderModule ssaoBlurFrag = VK_NULL_HANDLE;
     VkShaderModule bloomDownFrag = VK_NULL_HANDLE, bloomBlurFrag = VK_NULL_HANDLE;
     VkShaderModule resVert = VK_NULL_HANDLE, resFrag = VK_NULL_HANDLE;
     VkShaderModule hudVert = VK_NULL_HANDLE, hudFrag = VK_NULL_HANDLE;
@@ -1751,6 +1843,7 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         !loadShaderModule(platform, "shaders/particle.frag.spv", partFrag) ||
         !loadShaderModule(platform, "shaders/fullscreen.vert.spv", fsVert) ||
         !loadShaderModule(platform, "shaders/ssao.frag.spv", ssaoFrag) ||
+        !loadShaderModule(platform, "shaders/ssao_blur.frag.spv", ssaoBlurFrag) ||
         !loadShaderModule(platform, "shaders/bloom_down.frag.spv", bloomDownFrag) ||
         !loadShaderModule(platform, "shaders/bloom_blur.frag.spv", bloomBlurFrag) ||
         !loadShaderModule(platform, "shaders/resolve.vert.spv", resVert) ||
@@ -1775,15 +1868,19 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
     VkPipelineInputAssemblyStateCreateInfo iaInfo{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     iaInfo.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-    // 1. Shadow pipeline (calibrated bias avoids peter-panning & acne with slope-scaled normal offset)
+    // 1. Shadow pipeline (supports GPU-skinned bots & rigid casters with calibrated slope-scaled bias)
     {
         VkVertexInputBindingDescription bind{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription attr{0, 0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, pos)};
+        VkVertexInputAttributeDescription attrs[3] = {
+            {0, 0, VK_FORMAT_R32G32B32_SFLOAT,    offsetof(Vertex, pos)},
+            {5, 0, VK_FORMAT_R16G16B16A16_UINT,   offsetof(Vertex, joints)},
+            {6, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(Vertex, weights)},
+        };
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vi.vertexBindingDescriptionCount = 1;
         vi.pVertexBindingDescriptions = &bind;
-        vi.vertexAttributeDescriptionCount = 1;
-        vi.pVertexAttributeDescriptions = &attr;
+        vi.vertexAttributeDescriptionCount = 3;
+        vi.pVertexAttributeDescriptions = attrs;
 
         VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
         rast.polygonMode = VK_POLYGON_MODE_FILL;
@@ -2079,6 +2176,7 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         };
 
         if (!createFsPostPipe(ssaoFrag, m_ssaoPipeLayout, m_ssaoRenderPass, m_ssaoPipeline) ||
+            !createFsPostPipe(ssaoBlurFrag, m_ssaoBlurPipeLayout, m_ssaoRenderPass, m_ssaoBlurPipeline) ||
             !createFsPostPipe(bloomDownFrag, m_bloomPipeLayout, m_bloomRenderPass, m_bloomDownPipeline) ||
             !createFsPostPipe(bloomBlurFrag, m_bloomPipeLayout, m_bloomRenderPass, m_bloomBlurPipeline)) {
             return false;
@@ -2187,6 +2285,7 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
     vkDestroyShaderModule(m_ctx.device(), partFrag, nullptr);
     vkDestroyShaderModule(m_ctx.device(), fsVert, nullptr);
     vkDestroyShaderModule(m_ctx.device(), ssaoFrag, nullptr);
+    vkDestroyShaderModule(m_ctx.device(), ssaoBlurFrag, nullptr);
     vkDestroyShaderModule(m_ctx.device(), bloomDownFrag, nullptr);
     vkDestroyShaderModule(m_ctx.device(), bloomBlurFrag, nullptr);
     vkDestroyShaderModule(m_ctx.device(), resVert, nullptr);
@@ -2250,26 +2349,33 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     const glm::mat4 vmViewProj = viewmodel.weaponViewProjMatrix(fps, aspect);
     const glm::mat4 invViewProj = glm::inverse(viewProj);
 
-    // Warm gritty afternoon (~28 deg elevation) texel-snapped directional sun with tight 45m orthographic cascade
+    // Warm gritty afternoon (~28 deg elevation) 2-cascade texel-snapped directional sun CSM
     const glm::vec3 sunDir = glm::normalize(glm::vec3(0.68f, 0.47f, 0.56f));
-    const glm::vec3 rawFocus = eyePos + camForward * 14.0f;
-    constexpr f32 kShadowHalfExtent = 22.5f; // Tight 45m x 45m shadow box around the player (2x sharper at 1024x1024)
-    const f32 shadowTexelWorld = (kShadowHalfExtent * 2.0f) / static_cast<f32>(std::max(1u, m_quality.shadowMapResolution));
+    auto computeShadowCascade = [&](f32 halfExtent, f32 forwardOffset) -> glm::mat4 {
+        const glm::vec3 rawFocus = eyePos + camForward * forwardOffset;
+        const f32 shadowTexelWorld = (halfExtent * 2.0f) / static_cast<f32>(std::max(1u, m_quality.shadowMapResolution));
+        const glm::mat4 baseLightView = glm::lookAt(sunDir * 85.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::vec4 focusLS = baseLightView * glm::vec4(rawFocus, 1.0f);
+        focusLS.x = std::floor(focusLS.x / shadowTexelWorld) * shadowTexelWorld;
+        focusLS.y = std::floor(focusLS.y / shadowTexelWorld) * shadowTexelWorld;
+        const glm::vec3 snappedFocus = glm::vec3(glm::inverse(baseLightView) * focusLS);
 
-    const glm::mat4 baseLightView = glm::lookAt(sunDir * 58.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::vec4 focusLS = baseLightView * glm::vec4(rawFocus, 1.0f);
-    focusLS.x = std::floor(focusLS.x / shadowTexelWorld) * shadowTexelWorld;
-    focusLS.y = std::floor(focusLS.y / shadowTexelWorld) * shadowTexelWorld;
-    const glm::vec3 snappedFocus = glm::vec3(glm::inverse(baseLightView) * focusLS);
+        const glm::mat4 lv = glm::lookAt(snappedFocus + sunDir * 85.0f, snappedFocus, glm::vec3(0.0f, 1.0f, 0.0f));
+        glm::mat4 lp = glm::ortho(-halfExtent, halfExtent, -halfExtent, halfExtent, 2.0f, 190.0f);
+        lp[1][1] *= -1.0f;
+        return lp * lv;
+    };
 
-    const glm::mat4 lightView = glm::lookAt(snappedFocus + sunDir * 58.0f, snappedFocus, glm::vec3(0.0f, 1.0f, 0.0f));
-    glm::mat4 lightProj = glm::ortho(-kShadowHalfExtent, kShadowHalfExtent, -kShadowHalfExtent, kShadowHalfExtent, 2.0f, 135.0f);
-    lightProj[1][1] *= -1.0f;
-    const glm::mat4 lightViewProj = lightProj * lightView;
+    constexpr f32 kShadowHalfExtentNear = 18.0f;
+    constexpr f32 kShadowHalfExtentFar = 78.0f;
+    constexpr f32 kCascadeSplitDist = 17.5f;
+    const glm::mat4 lightViewProj = computeShadowCascade(kShadowHalfExtentNear, 10.0f);
+    const glm::mat4 lightViewProjFar = computeShadowCascade(kShadowHalfExtentFar, 36.0f);
 
     m_drawBatches.clear();
     m_viewmodelBatches.clear();
     m_shadowBatches.clear();
+    m_shadowFarBatches.clear();
 
     u32 gpuInstCount = 0;
     u32 culledCount = 0;
@@ -2280,11 +2386,12 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
 
     if (drawWorld3D) {
         const std::array<glm::vec4, 6> frustum = extractFrustumPlanes(viewProj);
-        const std::array<glm::vec4, 6> shadowFrustum = extractFrustumPlanes(lightViewProj);
+        const std::array<glm::vec4, 6> shadowFrustumNear = extractFrustumPlanes(lightViewProj);
+        const std::array<glm::vec4, 6> shadowFrustumFar = extractFrustumPlanes(lightViewProjFar);
 
         GPUInstanceData* gpuInstances = static_cast<GPUInstanceData*>(frame.instanceSsboMapped);
 
-        // 1. Static 8m x 8m Spatial Grid camera frustum culling + >65m HLOD cluster proxy swap (zero alloc)
+        // 1. Static 10m x 10m Spatial Grid camera frustum culling + >95m HLOD cluster proxy swap (zero alloc)
         m_culler.cullCamera(frustum, eyePos, SpatialCuller::kDefaultHlodDistanceMeters,
                             m_visibleWorldIndices, m_visibleProxyIndices, culledCount, hlodSwapped);
 
@@ -2293,7 +2400,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                       m_visibleWorldIndices.data() + m_visibleWorldIndices.size());
         }
 
-        auto appendMainBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx, bool useLm) noexcept {
+        auto appendMainBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx, bool useLm, u32 boneFlag = 0u) noexcept {
             if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
                 return;
             }
@@ -2302,10 +2409,11 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
             gpuInstances[slotIdx].materialAndFlags[1] = useLm ? 1u : 0u;
             gpuInstances[slotIdx].materialAndFlags[2] = 0;
-            gpuInstances[slotIdx].materialAndFlags[3] = 0;
+            gpuInstances[slotIdx].materialAndFlags[3] = boneFlag;
 
             const MeshSubmesh& sub = m_submeshes[subIdx];
-            if (!m_drawBatches.empty() &&
+            if (boneFlag == 0u &&
+                !m_drawBatches.empty() &&
                 m_drawBatches[m_drawBatches.size() - 1].firstIndex == sub.firstIndex &&
                 m_drawBatches[m_drawBatches.size() - 1].vertexOffset == sub.vertexOffset &&
                 m_drawBatches[m_drawBatches.size() - 1].materialIndex == matIdx &&
@@ -2316,7 +2424,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             }
         };
 
-        auto appendShadowBatch = [&](const glm::mat4& model, u32 subIdx, u32 matIdx) noexcept {
+        auto appendShadowBatch = [&](FixedFrameBuffer<BatchCmd>& targetBatches,
+                                     const glm::mat4& model, u32 subIdx, u32 matIdx, u32 boneFlag = 0u) noexcept {
             if (gpuInstCount >= kMaxVisibleInstances || subIdx >= m_submeshes.size()) {
                 return;
             }
@@ -2325,16 +2434,18 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             gpuInstances[slotIdx].materialAndFlags[0] = matIdx;
             gpuInstances[slotIdx].materialAndFlags[1] = 0;
             gpuInstances[slotIdx].materialAndFlags[2] = 0;
-            gpuInstances[slotIdx].materialAndFlags[3] = 0;
+            gpuInstances[slotIdx].materialAndFlags[3] = boneFlag;
 
             const MeshSubmesh& sub = m_submeshes[subIdx];
-            if (!m_shadowBatches.empty() &&
-                m_shadowBatches[m_shadowBatches.size() - 1].firstIndex == sub.firstIndex &&
-                m_shadowBatches[m_shadowBatches.size() - 1].vertexOffset == sub.vertexOffset &&
-                m_shadowBatches[m_shadowBatches.size() - 1].firstInstance + m_shadowBatches[m_shadowBatches.size() - 1].instanceCount == slotIdx) {
-                m_shadowBatches[m_shadowBatches.size() - 1].instanceCount += 1;
+            if (boneFlag == 0u &&
+                !targetBatches.empty() &&
+                targetBatches[targetBatches.size() - 1].firstIndex == sub.firstIndex &&
+                targetBatches[targetBatches.size() - 1].vertexOffset == sub.vertexOffset &&
+                targetBatches[targetBatches.size() - 1].materialIndex == matIdx &&
+                targetBatches[targetBatches.size() - 1].firstInstance + targetBatches[targetBatches.size() - 1].instanceCount == slotIdx) {
+                targetBatches[targetBatches.size() - 1].instanceCount += 1;
             } else {
-                m_shadowBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, slotIdx, 1});
+                targetBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, matIdx, slotIdx, 1});
             }
         };
 
@@ -2343,7 +2454,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             appendMainBatch(inst.model, inst.submeshIndex, inst.materialIndex, inst.useLightmap);
         }
 
-        // Swapped >65m HLOD building proxy draws
+        // Swapped >95m HLOD building proxy draws
         for (size_t k = 0; k < m_visibleProxyIndices.size(); ++k) {
             const u32 pIdx = m_visibleProxyIndices[k];
             if (pIdx < m_hlodProxies.size()) {
@@ -2352,13 +2463,13 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             }
         }
 
-        // 2. Dynamic hierarchical AI tactical operators (frustum-culled per part, zero alloc)
+        // 2. Dynamic AI tactical operators (GPU-skinned or articulated fallback, frustum-culled)
         const u32 botPartCount = bots.renderPartCount();
         const BotRenderPart* botParts = bots.renderParts();
         for (u32 p = 0; p < botPartCount; ++p) {
             const BotRenderPart& bp = botParts[p];
             if (aabbInFrustum(bp.worldBounds, frustum)) {
-                appendMainBatch(bp.model, bp.submeshIndex, bp.materialIndex, false);
+                appendMainBatch(bp.model, bp.submeshIndex, bp.materialIndex, false, bp.boneOffsetPlusOne);
             }
         }
 
@@ -2396,30 +2507,34 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             }
         }
 
-        // 3. Spatial-grid directional shadow caster batches + bot shadows
-        m_culler.cullShadow(shadowFrustum, m_visibleShadowIndices);
-        if (m_visibleShadowIndices.size() > 1) {
-            std::sort(m_visibleShadowIndices.data(),
-                      m_visibleShadowIndices.data() + m_visibleShadowIndices.size());
-        }
-        for (size_t k = 0; k < m_visibleShadowIndices.size(); ++k) {
-            const SceneInstance& inst = m_worldInstances[m_visibleShadowIndices[k]];
-            appendShadowBatch(inst.model, inst.submeshIndex, inst.materialIndex);
-        }
-        for (u32 p = 0; p < botPartCount; ++p) {
-            const BotRenderPart& bp = botParts[p];
-            if (aabbInFrustum(bp.worldBounds, shadowFrustum)) {
-                appendShadowBatch(bp.model, bp.submeshIndex, bp.materialIndex);
+        // 3. Spatial-grid directional shadow caster batches for Cascade 0 (near) & Cascade 1 (far)
+        auto populateCascade = [&](const std::array<glm::vec4, 6>& sFrustum, FixedFrameBuffer<BatchCmd>& outBatches) {
+            m_culler.cullShadow(sFrustum, m_visibleShadowIndices);
+            if (m_visibleShadowIndices.size() > 1) {
+                std::sort(m_visibleShadowIndices.data(),
+                          m_visibleShadowIndices.data() + m_visibleShadowIndices.size());
             }
-        }
-        if (range.isEnabled() && m_rangeMeshes.valid) {
-            for (const auto& t : range.targets()) {
-                const glm::mat4 baseM = glm::translate(glm::mat4(1.0f), t.pos);
-                const glm::mat4 hingeM = glm::rotate(baseM, -t.tiltAngleRad, glm::vec3(1.0f, 0.0f, 0.0f));
-                appendShadowBatch(hingeM, m_rangeMeshes.bodySub, m_rangeMeshes.bodyMat);
-                appendShadowBatch(hingeM, m_rangeMeshes.headSub, m_rangeMeshes.headMat);
+            for (size_t k = 0; k < m_visibleShadowIndices.size(); ++k) {
+                const SceneInstance& inst = m_worldInstances[m_visibleShadowIndices[k]];
+                appendShadowBatch(outBatches, inst.model, inst.submeshIndex, inst.materialIndex);
             }
-        }
+            for (u32 p = 0; p < botPartCount; ++p) {
+                const BotRenderPart& bp = botParts[p];
+                if (aabbInFrustum(bp.worldBounds, sFrustum)) {
+                    appendShadowBatch(outBatches, bp.model, bp.submeshIndex, bp.materialIndex, bp.boneOffsetPlusOne);
+                }
+            }
+            if (range.isEnabled() && m_rangeMeshes.valid) {
+                for (const auto& t : range.targets()) {
+                    const glm::mat4 baseM = glm::translate(glm::mat4(1.0f), t.pos);
+                    const glm::mat4 hingeM = glm::rotate(baseM, -t.tiltAngleRad, glm::vec3(1.0f, 0.0f, 0.0f));
+                    appendShadowBatch(outBatches, hingeM, m_rangeMeshes.bodySub, m_rangeMeshes.bodyMat);
+                    appendShadowBatch(outBatches, hingeM, m_rangeMeshes.headSub, m_rangeMeshes.headMat);
+                }
+            }
+        };
+        populateCascade(shadowFrustumNear, m_shadowBatches);
+        populateCascade(shadowFrustumFar, m_shadowFarBatches);
 
         // 4. Instanced 3D ejecting brass shell casings (combat only)
         if (combat.screen == AppScreen::Playing && m_hasShellMesh && physics.shellCount() > 0 && gpuInstCount < kMaxVisibleInstances) {
@@ -2490,6 +2605,34 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         }
     }
 
+    // Populate dynamic point/spot lights into LightBuffer SSBO (muzzle flash, explosions, bot gunfire, loot beacons)
+    u32 activeLightCount = 0;
+    GPUPointLight* lightDst = static_cast<GPUPointLight*>(frame.lightSsboMapped);
+    auto pushLight = [&](glm::vec3 pos, f32 radius, glm::vec3 color, f32 intensity,
+                         glm::vec3 spotDir = {0.0f, -1.0f, 0.0f}, f32 cosOuter = -2.0f) noexcept {
+        if (activeLightCount >= kMaxDynamicLights || intensity <= 0.01f) {
+            return;
+        }
+        GPUPointLight& gl = lightDst[activeLightCount++];
+        gl.posRadius[0] = pos.x; gl.posRadius[1] = pos.y; gl.posRadius[2] = pos.z; gl.posRadius[3] = radius;
+        gl.colorIntensity[0] = color.r; gl.colorIntensity[1] = color.g; gl.colorIntensity[2] = color.b; gl.colorIntensity[3] = intensity;
+        gl.dirCone[0] = spotDir.x; gl.dirCone[1] = spotDir.y; gl.dirCone[2] = spotDir.z; gl.dirCone[3] = cosOuter;
+    };
+
+    const f32 flash = (combat.screen == AppScreen::Playing) ? viewmodel.muzzleFlashIntensity() : 0.0f;
+    const glm::vec3 muzzlePos = viewmodel.muzzleWorldPos(fps) + fps.forwardDir() * 0.12f;
+    if (drawWorld3D && flash > 0.02f) {
+        pushLight(muzzlePos, 8.5f, {1.0f, 0.70f, 0.30f}, flash * 12.0f);
+    }
+    if (drawWorld3D) {
+        const u32 dynCnt = physics.dynamicLightCount();
+        const DynamicLightDesc* dynLights = physics.dynamicLights();
+        for (u32 li = 0; li < dynCnt && activeLightCount < kMaxDynamicLights; ++li) {
+            const DynamicLightDesc& dl = dynLights[li];
+            pushLight(dl.pos, dl.radius, dl.color, dl.intensity, dl.spotDir, dl.cosOuterCone);
+        }
+    }
+
     GPUFrameUBO ubo{};
     std::memcpy(ubo.viewProj, &viewProj[0][0], sizeof(f32) * 16);
     std::memcpy(ubo.viewmodelViewProj, &vmViewProj[0][0], sizeof(f32) * 16);
@@ -2497,11 +2640,11 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     const glm::mat4 pbrPreRot(1.0f);
     std::memcpy(ubo.preTransform, &pbrPreRot[0][0], sizeof(f32) * 16);
     std::memcpy(ubo.lightViewProj, &lightViewProj[0][0], sizeof(f32) * 16);
+    std::memcpy(ubo.lightViewProjFar, &lightViewProjFar[0][0], sizeof(f32) * 16);
 
     ubo.cameraPos[0] = eyePos.x; ubo.cameraPos[1] = eyePos.y; ubo.cameraPos[2] = eyePos.z; ubo.cameraPos[3] = timeSec;
     ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 3.65f;
 
-    const f32 flash = (combat.screen == AppScreen::Playing) ? viewmodel.muzzleFlashIntensity() : 0.0f;
     ubo.sunColor[0] = 1.00f;
     ubo.sunColor[1] = 0.90f;
     ubo.sunColor[2] = 0.74f;
@@ -2515,9 +2658,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     ubo.shadowParams[0] = 1.0f / static_cast<f32>(m_quality.shadowMapResolution);
     ubo.shadowParams[1] = 0.0011f;
     ubo.shadowParams[2] = 0.018f;
-    ubo.shadowParams[3] = 0.0f;
+    ubo.shadowParams[3] = kCascadeSplitDist;
 
-    const glm::vec3 muzzlePos = viewmodel.muzzleWorldPos(fps) + fps.forwardDir() * 0.12f;
     ubo.muzzleLightPosRadius[0] = muzzlePos.x;
     ubo.muzzleLightPosRadius[1] = muzzlePos.y;
     ubo.muzzleLightPosRadius[2] = muzzlePos.z;
@@ -2535,14 +2677,25 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     }
     ubo.inspectParams[0] = (combat.screen == AppScreen::Playing) ? viewmodel.inspectDofIntensity() : 0.0f;
     ubo.inspectParams[1] = ubo.inspectParams[0];
-    ubo.inspectParams[2] = 0.0f;
-    ubo.inspectParams[3] = 0.0f;
+    ubo.inspectParams[2] = combat.flashbangBlind;
+    ubo.inspectParams[3] = br.isPlayerInStorm() ? 1.0f : 0.0f;
+    ubo.lightingFlags[0] = activeLightCount;
+    ubo.lightingFlags[1] = kShadowCascadeCount;
+    ubo.lightingFlags[2] = 0u;
+    ubo.lightingFlags[3] = 0u;
     std::memcpy(frame.frameUboMapped, &ubo, sizeof(ubo));
 
-    // Upload 64-bone skinning palette (zero-allocation direct memcpy to host-mapped UBO)
+    // Upload multi-character skinning palette: slot 0 = 1P viewmodel, slots 1..N = active AI operators
     {
-        const auto& skinMats = viewmodel.activeSkinMatrices();
-        std::memcpy(frame.bonesUboMapped, skinMats.data(), sizeof(GPUBonesUBO));
+        glm::mat4* paletteDst = static_cast<glm::mat4*>(frame.bonePaletteMapped);
+        const auto& vmMats = viewmodel.activeSkinMatrices();
+        std::memcpy(paletteDst, vmMats.data(), sizeof(glm::mat4) * kBonesPerCharacter);
+        const u32 botSlots = std::min(bots.skinBoneSlotCount(), kMaxSkinnedCharacters - 1u);
+        if (botSlots > 0u) {
+            std::memcpy(paletteDst + kBonesPerCharacter,
+                        bots.skinBoneMatrices(),
+                        sizeof(glm::mat4) * kBonesPerCharacter * botSlots);
+        }
     }
 
     const HitConfirmEvent& hc = bots.hitConfirm();
@@ -2596,6 +2749,19 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.moveSpeedNorm = fps.speedNormalized();
     snap.recoilBloom = viewmodel.recoilBloom();
     snap.isCrouchingOrSliding = fps.isCrouching() || fps.isSliding();
+    snap.isTacSprinting = fps.isTacSprinting();
+    snap.isProne = fps.isProne();
+    snap.isDiving = fps.isDiving();
+    snap.isMantling = fps.isMantling();
+    snap.tacSprintStamina = fps.tacSprintStaminaNormalized();
+    snap.isPlating = viewmodel.isPlating();
+    snap.plateProgress = viewmodel.plateProgress();
+    snap.armorPlatesReserve = combat.armorPlatesReserve;
+    snap.fragCount = combat.fragCount;
+    snap.smokeCount = combat.smokeCount;
+    snap.flashCount = combat.flashCount;
+    snap.fragFlash = combat.fragFlash;
+    snap.plateFlash = combat.plateFlash;
     snap.astcActive = m_ctx.supportsAstcLdr();
     snap.isAndroid = isAndroid;
     snap.telemetryExpanded = combat.telemetryExpanded;
@@ -2657,37 +2823,42 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
 
     u32 drawCallsThisFrame = 0;
 
-    // Pass 1: Directional Shadow Map (skipped on Loading Screen)
+    // Pass 1: 2-Cascade Directional Shadow Maps (skipped on Loading Screen)
     if (drawWorld3D) {
-        VkClearValue clearDepth{};
-        clearDepth.depthStencil = {1.0f, 0};
-        VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rpBegin.renderPass = m_shadowRenderPass;
-        rpBegin.framebuffer = m_shadowFB;
-        rpBegin.renderArea = {{0, 0}, {m_quality.shadowMapResolution, m_quality.shadowMapResolution}};
-        rpBegin.clearValueCount = 1;
-        rpBegin.pClearValues = &clearDepth;
-
-        vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
-        VkViewport vp{0.0f, 0.0f, static_cast<f32>(m_quality.shadowMapResolution), static_cast<f32>(m_quality.shadowMapResolution), 0.0f, 1.0f};
-        VkRect2D sc{{0, 0}, {m_quality.shadowMapResolution, m_quality.shadowMapResolution}};
-        vkCmdSetViewport(cmd, 0, 1, &vp);
-        vkCmdSetScissor(cmd, 0, 1, &sc);
-
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
-        vkCmdPushConstants(cmd, m_shadowPipeLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &lightViewProj[0][0]);
-
         const VkDeviceSize vbOffset = 0;
-        vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertexBuffer, &vbOffset);
-        vkCmdBindIndexBuffer(cmd, m_indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+        auto renderCascade = [&](u32 cascadeIdx, const glm::mat4& cascadeVP, const FixedFrameBuffer<BatchCmd>& batches) {
+            VkClearValue clearDepth{};
+            clearDepth.depthStencil = {1.0f, 0};
+            VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            rpBegin.renderPass = m_shadowRenderPass;
+            rpBegin.framebuffer = m_shadowLayerFBs[cascadeIdx];
+            rpBegin.renderArea = {{0, 0}, {m_quality.shadowMapResolution, m_quality.shadowMapResolution}};
+            rpBegin.clearValueCount = 1;
+            rpBegin.pClearValues = &clearDepth;
 
-        for (u32 b = 0; b < static_cast<u32>(m_shadowBatches.size()); ++b) {
-            const BatchCmd& bc = m_shadowBatches[b];
-            vkCmdDrawIndexed(cmd, bc.indexCount, bc.instanceCount, bc.firstIndex, bc.vertexOffset, bc.firstInstance);
-            ++drawCallsThisFrame;
-        }
-        vkCmdEndRenderPass(cmd);
+            vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+            VkViewport vp{0.0f, 0.0f, static_cast<f32>(m_quality.shadowMapResolution), static_cast<f32>(m_quality.shadowMapResolution), 0.0f, 1.0f};
+            VkRect2D sc{{0, 0}, {m_quality.shadowMapResolution, m_quality.shadowMapResolution}};
+            vkCmdSetViewport(cmd, 0, 1, &vp);
+            vkCmdSetScissor(cmd, 0, 1, &sc);
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipeline);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_shadowPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
+            vkCmdPushConstants(cmd, m_shadowPipeLayout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(glm::mat4), &cascadeVP[0][0]);
+
+            vkCmdBindVertexBuffers(cmd, 0, 1, &m_vertexBuffer, &vbOffset);
+            vkCmdBindIndexBuffer(cmd, m_indexBuffer, 0, VK_INDEX_TYPE_UINT32);
+
+            for (u32 b = 0; b < static_cast<u32>(batches.size()); ++b) {
+                const BatchCmd& bc = batches[b];
+                vkCmdDrawIndexed(cmd, bc.indexCount, bc.instanceCount, bc.firstIndex, bc.vertexOffset, bc.firstInstance);
+                ++drawCallsThisFrame;
+            }
+            vkCmdEndRenderPass(cmd);
+        };
+
+        renderCascade(0u, lightViewProj, m_shadowBatches);
+        renderCascade(1u, lightViewProjFar, m_shadowFarBatches);
     }
 
     auto recordBatches = [&](VkCommandBuffer c, const FixedFrameBuffer<BatchCmd>& batches) {
@@ -2793,49 +2964,103 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         vkCmdEndRenderPass(cmd);
     }
 
-    // Pass 2b: Half-Resolution Horizon-Based SSAO (only executed when enabled; Ultra = ON, Balanced/Low = OFF)
-    if (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored && m_ssaoFB != VK_NULL_HANDLE) {
-        VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rpBegin.renderPass = m_ssaoRenderPass;
-        rpBegin.framebuffer = m_ssaoFB;
-        rpBegin.renderArea = {{0, 0}, m_ssaoExtent};
-        vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
-
+    // Pass 2b: Half-Resolution Horizon-Based SSAO + Depth-Aware Bilateral Blur (Ultra = ON)
+    if (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored &&
+        m_ssaoFB != VK_NULL_HANDLE && m_ssaoBlurFB != VK_NULL_HANDLE) {
         VkViewport vp{0.0f, 0.0f, static_cast<f32>(m_ssaoExtent.width), static_cast<f32>(m_ssaoExtent.height), 0.0f, 1.0f};
         VkRect2D sc{{0, 0}, m_ssaoExtent};
-        vkCmdSetViewport(cmd, 0, 1, &vp);
-        vkCmdSetScissor(cmd, 0, 1, &sc);
 
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_ssaoPipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_ssaoPipeLayout, 0, 1, &m_ssaoSet, 0, nullptr);
-        struct {
-            glm::mat4 invProj;
-            glm::vec4 texelParams;
-            glm::vec4 aoParams;
-        } ssaoPc{
-            glm::inverse(proj),
-            {1.0f / static_cast<f32>(m_offscreenExtent.width), 1.0f / static_cast<f32>(m_offscreenExtent.height), 0.10f, 560.0f},
-            {1.05f, 0.035f, 1.85f, 52.0f}
-        };
-        vkCmdPushConstants(cmd, m_ssaoPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ssaoPc), &ssaoPc);
-        vkCmdDraw(cmd, 3, 1, 0, 0);
-        ++drawCallsThisFrame;
+        {
+            VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            rpBegin.renderPass = m_ssaoRenderPass;
+            rpBegin.framebuffer = m_ssaoFB;
+            rpBegin.renderArea = {{0, 0}, m_ssaoExtent};
+            vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdSetViewport(cmd, 0, 1, &vp);
+            vkCmdSetScissor(cmd, 0, 1, &sc);
 
-        vkCmdEndRenderPass(cmd);
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_ssaoPipeline);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_ssaoPipeLayout, 0, 1, &m_ssaoSet, 0, nullptr);
+            struct {
+                glm::mat4 invProj;
+                glm::vec4 texelParams;
+                glm::vec4 aoParams;
+            } ssaoPc{
+                glm::inverse(proj),
+                {1.0f / static_cast<f32>(m_offscreenExtent.width), 1.0f / static_cast<f32>(m_offscreenExtent.height), 0.10f, 560.0f},
+                {1.05f, 0.035f, 1.85f, 52.0f}
+            };
+            vkCmdPushConstants(cmd, m_ssaoPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ssaoPc), &ssaoPc);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            ++drawCallsThisFrame;
+            vkCmdEndRenderPass(cmd);
+        }
+
+        // Cross-bilateral spatial blur eliminates IGN speckle while keeping crisp silhouettes
+        {
+            VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            rpBegin.renderPass = m_ssaoRenderPass;
+            rpBegin.framebuffer = m_ssaoBlurFB;
+            rpBegin.renderArea = {{0, 0}, m_ssaoExtent};
+            vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+            vkCmdSetViewport(cmd, 0, 1, &vp);
+            vkCmdSetScissor(cmd, 0, 1, &sc);
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_ssaoBlurPipeline);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_ssaoBlurPipeLayout, 0, 1, &m_ssaoBlurSet, 0, nullptr);
+            glm::vec4 blurPc{
+                1.0f / static_cast<f32>(m_ssaoExtent.width),
+                1.0f / static_cast<f32>(m_ssaoExtent.height),
+                160.0f,
+                0.0f
+            };
+            vkCmdPushConstants(cmd, m_ssaoBlurPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(blurPc), &blurPc);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            ++drawCallsThisFrame;
+            vkCmdEndRenderPass(cmd);
+        }
     }
 
-    // Pass 2c: 2-Pass Quarter-Resolution Karis-Weighted Kawase HDR Bloom
-    if (drawWorld3D && m_quality.bloomEnabled && m_bloomFB_A != VK_NULL_HANDLE && m_bloomFB_B != VK_NULL_HANDLE) {
-        VkViewport bVp{0.0f, 0.0f, static_cast<f32>(m_bloomExtent.width), static_cast<f32>(m_bloomExtent.height), 0.0f, 1.0f};
-        VkRect2D bSc{{0, 0}, m_bloomExtent};
+    // Pass 2c: 5-Step Multi-Mip Karis-Weighted Kawase HDR Bloom Pyramid (1/4 -> 1/8 -> 1/16 -> 1/4 -> 1/4)
+    if (drawWorld3D && m_quality.bloomEnabled &&
+        m_bloomFB_A != VK_NULL_HANDLE && m_bloomFB_B != VK_NULL_HANDLE &&
+        m_bloomFB_C != VK_NULL_HANDLE && m_bloomFB_D != VK_NULL_HANDLE) {
+        auto runKawase = [&](VkFramebuffer fb, VkExtent2D dstExt, VkDescriptorSet srcSet,
+                             VkExtent2D srcExt, f32 spread, f32 gain) {
+            VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+            rpBegin.renderPass = m_bloomRenderPass;
+            rpBegin.framebuffer = fb;
+            rpBegin.renderArea = {{0, 0}, dstExt};
+            vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+            VkViewport vp{0.0f, 0.0f, static_cast<f32>(dstExt.width), static_cast<f32>(dstExt.height), 0.0f, 1.0f};
+            VkRect2D sc{{0, 0}, dstExt};
+            vkCmdSetViewport(cmd, 0, 1, &vp);
+            vkCmdSetScissor(cmd, 0, 1, &sc);
 
-        // Pass 2c-1: Soft-knee HDR prefilter & downsample (sceneColor -> bloomA)
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_bloomBlurPipeline);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_bloomPipeLayout, 0, 1, &srcSet, 0, nullptr);
+            struct {
+                glm::vec4 invSrcSize;
+                glm::vec4 blurParams;
+            } bbPc{
+                {1.0f / static_cast<f32>(srcExt.width), 1.0f / static_cast<f32>(srcExt.height), spread, 0.0f},
+                {gain, 0.0f, 0.0f, 0.0f}
+            };
+            vkCmdPushConstants(cmd, m_bloomPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(bbPc), &bbPc);
+            vkCmdDraw(cmd, 3, 1, 0, 0);
+            ++drawCallsThisFrame;
+            vkCmdEndRenderPass(cmd);
+        };
+
+        // 1. Soft-knee Karis HDR prefilter & downsample (offscreenColor -> bloomA @ 1/4)
         {
             VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
             rpBegin.renderPass = m_bloomRenderPass;
             rpBegin.framebuffer = m_bloomFB_A;
             rpBegin.renderArea = {{0, 0}, m_bloomExtent};
             vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+            VkViewport bVp{0.0f, 0.0f, static_cast<f32>(m_bloomExtent.width), static_cast<f32>(m_bloomExtent.height), 0.0f, 1.0f};
+            VkRect2D bSc{{0, 0}, m_bloomExtent};
             vkCmdSetViewport(cmd, 0, 1, &bVp);
             vkCmdSetScissor(cmd, 0, 1, &bSc);
 
@@ -2854,30 +3079,11 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             vkCmdEndRenderPass(cmd);
         }
 
-        // Pass 2c-2: Wide 9-tap Kawase halo blur (bloomA -> bloomB)
-        {
-            VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-            rpBegin.renderPass = m_bloomRenderPass;
-            rpBegin.framebuffer = m_bloomFB_B;
-            rpBegin.renderArea = {{0, 0}, m_bloomExtent};
-            vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
-            vkCmdSetViewport(cmd, 0, 1, &bVp);
-            vkCmdSetScissor(cmd, 0, 1, &bSc);
-
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_bloomBlurPipeline);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_bloomPipeLayout, 0, 1, &m_bloomBlurSet, 0, nullptr);
-            struct {
-                glm::vec4 invSrcSize;
-                glm::vec4 blurParams;
-            } bbPc{
-                {1.0f / static_cast<f32>(m_bloomExtent.width), 1.0f / static_cast<f32>(m_bloomExtent.height), 1.45f, 0.0f},
-                {1.10f, 0.0f, 0.0f, 0.0f}
-            };
-            vkCmdPushConstants(cmd, m_bloomPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(bbPc), &bbPc);
-            vkCmdDraw(cmd, 3, 1, 0, 0);
-            ++drawCallsThisFrame;
-            vkCmdEndRenderPass(cmd);
-        }
+        // 2..5. Progressive downsample -> wide upsample pyramid
+        runKawase(m_bloomFB_C, m_bloomExtent8,  m_bloomDown2Set, m_bloomExtent,   1.25f, 1.00f);
+        runKawase(m_bloomFB_D, m_bloomExtent16, m_bloomDown3Set, m_bloomExtent8,  1.35f, 1.00f);
+        runKawase(m_bloomFB_A, m_bloomExtent,   m_bloomUp1Set,   m_bloomExtent16, 1.65f, 1.05f);
+        runKawase(m_bloomFB_B, m_bloomExtent,   m_bloomBlurSet,  m_bloomExtent,   1.15f, 1.12f);
     }
 
     // Pass 3: TBDR Consolidated Resolve (Subpass 0: FXAA + SSAO + Bloom + ACES + Grade) + Crisp Native-Res HUD (Subpass 1)
@@ -2927,7 +3133,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 (combat.screen == AppScreen::Playing)
                     ? std::clamp(viewmodel.shootBlurIntensity() * 0.45f + combat.damageVignetteIntensity * 0.65f, 0.0f, 1.0f)
                     : 0.0f,
-                timeSec
+                (combat.screen == AppScreen::Playing) ? combat.flashbangBlind : 0.0f
             }
         };
         vkCmdPushConstants(cmd, m_resolvePipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,

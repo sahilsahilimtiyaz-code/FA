@@ -373,6 +373,7 @@ SkeletalRig SkeletalRig::buildUnifiedFpsWeaponRig(bool isSmg,
 SkeletalAnimator::SkeletalAnimator() noexcept {
     m_globalMatrices.fill(glm::mat4(1.0f));
     m_skinMatrices.fill(glm::mat4(1.0f));
+    m_additiveRotations.fill(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 }
 
 void SkeletalAnimator::setRig(const SkeletalRig& rig) noexcept {
@@ -384,11 +385,14 @@ void SkeletalAnimator::setRig(const SkeletalRig& rig) noexcept {
     m_prevTimeSec = 0.0f;
     m_blendTimer = 0.0f;
     m_blendDuration = 0.0f;
+    m_playbackRate = 1.0f;
     m_clipFinished = false;
     m_notetracksSuppressed = false;
     m_fromPose = m_rig.restPose;
     m_currPose = m_rig.restPose;
     m_blendedPose = m_rig.restPose;
+    m_additiveRotations.fill(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    m_hasAdditiveRotations = false;
     m_cameraDelta = CameraBoneDelta{};
     m_triggerCount = 0;
     update(0.0f);
@@ -675,9 +679,31 @@ void SkeletalAnimator::pushTrigger(SoundId sound, f32 gain, f32 pitch) noexcept 
     }
 }
 
+void SkeletalAnimator::clearAdditiveRotations() noexcept {
+    if (m_hasAdditiveRotations) {
+        for (u32 i = 0; i < kMaxSkeletonBones; ++i) {
+            m_additiveRotations[i] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        }
+        m_hasAdditiveRotations = false;
+    }
+}
+
+void SkeletalAnimator::setAdditiveBoneRotation(i32 boneIdx, const glm::quat& delta) noexcept {
+    if (boneIdx >= 0 && static_cast<u32>(boneIdx) < kMaxSkeletonBones) {
+        if (!m_hasAdditiveRotations) {
+            for (u32 i = 0; i < kMaxSkeletonBones; ++i) {
+                m_additiveRotations[i] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+            }
+            m_hasAdditiveRotations = true;
+        }
+        m_additiveRotations[static_cast<u32>(boneIdx)] = glm::normalize(delta);
+    }
+}
+
 void SkeletalAnimator::update(f32 dt) noexcept {
     m_triggerCount = 0;
     const f32 stepDt = std::clamp(dt, 0.0f, 0.1f);
+    const f32 animDt = stepDt * std::clamp(m_playbackRate, 0.0f, 3.0f);
     const size_t idx = static_cast<size_t>(m_state);
     const bool hasActiveClip = (idx < static_cast<size_t>(AnimClipState::Count) && m_rig.hasClip[idx]);
 
@@ -685,7 +711,7 @@ void SkeletalAnimator::update(f32 dt) noexcept {
     if (hasActiveClip) {
         const SkeletalAnimClip& clip = m_rig.clips[idx];
         const f32 dur = std::max(clip.durationSec, 1e-4f);
-        m_timeSec += stepDt;
+        m_timeSec += animDt;
         if (clip.looping) {
             while (m_timeSec >= dur) {
                 m_timeSec -= dur;
@@ -728,17 +754,38 @@ void SkeletalAnimator::update(f32 dt) noexcept {
         } else {
             m_blendedPose[i] = m_currPose[i];
         }
+        if (m_hasAdditiveRotations) {
+            m_blendedPose[i].r = glm::normalize(m_blendedPose[i].r * m_additiveRotations[i]);
+        }
     }
 
-    // Hierarchical forward kinematics + skinning palette (uBones[64])
+    // Hierarchical forward kinematics + skinning palette (supports any bone ordering)
+    bool outOfOrderParent = false;
     for (u32 i = 0; i < count; ++i) {
         const glm::mat4 localM = trsToMat4(m_blendedPose[i]);
         const i32 parent = m_rig.parentIndices[i];
-        if (parent >= 0 && static_cast<u32>(parent) < i) {
-            m_globalMatrices[i] = m_globalMatrices[static_cast<u32>(parent)] * localM;
+        if (parent >= 0 && static_cast<u32>(parent) < count) {
+            if (static_cast<u32>(parent) < i) {
+                m_globalMatrices[i] = m_globalMatrices[static_cast<u32>(parent)] * localM;
+            } else {
+                m_globalMatrices[i] = localM;
+                outOfOrderParent = true;
+            }
         } else {
             m_globalMatrices[i] = localM;
         }
+    }
+    if (outOfOrderParent) {
+        for (u32 pass = 0; pass < 4u; ++pass) {
+            for (u32 i = 0; i < count; ++i) {
+                const i32 parent = m_rig.parentIndices[i];
+                if (parent >= 0 && static_cast<u32>(parent) < count) {
+                    m_globalMatrices[i] = m_globalMatrices[static_cast<u32>(parent)] * trsToMat4(m_blendedPose[i]);
+                }
+            }
+        }
+    }
+    for (u32 i = 0; i < count; ++i) {
         m_skinMatrices[i] = m_globalMatrices[i] * m_rig.inverseBindMatrices[i];
     }
     for (u32 i = count; i < kMaxSkeletonBones; ++i) {

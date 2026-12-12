@@ -119,6 +119,8 @@ BrPickupOutcome BattleRoyaleSystem::update(f32 dt,
                                            f32& ioPlayerHealth,
                                            f32 maxHealth,
                                            f32& ioPlayerArmor,
+                                           f32 maxArmor,
+                                           bool canCarryReservePlate,
                                            f32& outStormDamageApplied) noexcept {
     BrPickupOutcome outcome{};
     outStormDamageApplied = 0.0f;
@@ -211,11 +213,11 @@ BrPickupOutcome BattleRoyaleSystem::update(f32 dt,
             const f32 dy = std::abs(playerPos.y - item.pos.y);
             if (dx * dx + dz * dz <= (3.2f * 3.2f) && dy < 3.5f) {
                 bool canCollect = false;
-                if (item.type == LootType::ArmorPlate && ioPlayerArmor < 99.5f) {
-                    const f32 add = std::min(100.0f - ioPlayerArmor, (item.tier >= 3u) ? 75.0f : 50.0f);
+                if (item.type == LootType::ArmorPlate && (ioPlayerArmor < maxArmor - 0.5f || canCarryReservePlate)) {
+                    const f32 add = std::min(std::max(0.0f, maxArmor - ioPlayerArmor), (item.tier >= 3u) ? 50.0f : 50.0f);
                     ioPlayerArmor += add;
                     outcome.armorAdded = add;
-                    setStatusBanner("ARMOR PLATES EQUIPPED", 2.4f);
+                    setStatusBanner(add > 0.5f ? "ARMOR PLATE EQUIPPED" : "+1 RESERVE ARMOR PLATE", 2.4f);
                     canCollect = true;
                 } else if (item.type == LootType::MedKit && ioPlayerHealth < maxHealth - 0.5f) {
                     const f32 add = std::min(maxHealth - ioPlayerHealth, 60.0f);
@@ -225,15 +227,15 @@ BrPickupOutcome BattleRoyaleSystem::update(f32 dt,
                     canCollect = true;
                 } else if (item.type == LootType::AmmoCache) {
                     outcome.refillAmmo = true;
-                    const f32 bonusArmor = std::min(100.0f - ioPlayerArmor, 25.0f);
+                    const f32 bonusArmor = std::min(std::max(0.0f, maxArmor - ioPlayerArmor), 25.0f);
                     ioPlayerArmor += bonusArmor;
                     outcome.armorAdded = bonusArmor;
-                    setStatusBanner("TACTICAL AMMO CACHE RESUPPLIED", 2.4f);
+                    setStatusBanner("TACTICAL AMMO & ORDNANCE RESUPPLIED", 2.4f);
                     canCollect = true;
                 } else if (item.type == LootType::ReconBeacon) {
                     outcome.contractCompleted = true;
                     outcome.refillAmmo = true;
-                    const f32 bonusArmor = std::min(100.0f - ioPlayerArmor, 50.0f);
+                    const f32 bonusArmor = std::min(std::max(0.0f, maxArmor - ioPlayerArmor), 50.0f);
                     ioPlayerArmor += bonusArmor;
                     outcome.armorAdded = bonusArmor;
                     ++m_contractsCompleted;
