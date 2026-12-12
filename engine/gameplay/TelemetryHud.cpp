@@ -252,6 +252,17 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height) noexcept {
     L.swapBtn    = {L.reloadBtn.x - swapW - btnGap, L.reloadBtn.y + (btnSize - swapH) * 0.5f, swapW, swapH};
     L.inspectBtn = {L.swapBtn.x, L.adsBtn.y + (btnSize - swapH) * 0.5f, swapW, swapH};
 
+    // Tactical Utility Strip (Armor Plate Up, Frag, Smoke, Flash) + Prone/Dive button
+    const f32 leftDockX = L.margin + 196.0f * L.uiScale;
+    const f32 utilY = L.screenHeight - L.margin - 56.0f * L.uiScale - 42.0f * L.uiScale;
+    const f32 utilH = 34.0f * L.uiScale;
+    const f32 utilGap = 6.0f * L.uiScale;
+    L.plateBtn = {leftDockX, utilY, 72.0f * L.uiScale, utilH};
+    L.fragBtn  = {L.plateBtn.x + L.plateBtn.w + utilGap, utilY, 64.0f * L.uiScale, utilH};
+    L.smokeBtn = {L.fragBtn.x + L.fragBtn.w + utilGap, utilY, 64.0f * L.uiScale, utilH};
+    L.flashBtn = {L.smokeBtn.x + L.smokeBtn.w + utilGap, utilY, 64.0f * L.uiScale, utilH};
+    L.proneBtn = {L.swapBtn.x - 66.0f * L.uiScale - btnGap, L.inspectBtn.y, 66.0f * L.uiScale, swapH};
+
     // Bottom-right Warzone Mobile Dual Primary/Secondary Weapon Slot Dock cards (1-tap swap)
     {
         const f32 dockW = 248.0f * L.uiScale;
@@ -1509,21 +1520,24 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     // -------------------------------------------------------------------------
     // 4. Reload Progress Bar Directly Under Reticle
     // -------------------------------------------------------------------------
-    if (stats.reloading) {
-        const f32 barW = 140.0f * uiScale;
+    if (stats.reloading || stats.isPlating) {
+        const bool plating = stats.isPlating;
+        const f32 barW = 148.0f * uiScale;
         const f32 barH = 7.0f * uiScale;
         const f32 bx = cx - barW * 0.5f;
         const f32 by = cy + 36.0f * uiScale;
+        const f32 prog = std::clamp(plating ? stats.plateProgress : stats.reloadProgress, 0.0f, 1.0f);
+        const glm::vec4 fillCol = plating ? glm::vec4(0.22f, 0.78f, 1.0f, 0.96f) : glm::vec4(0.98f, 0.78f, 0.26f, 0.96f);
         pushSolidRect(bx, by, barW, barH, {0.03f, 0.05f, 0.08f, 0.78f});
         pushSolidRect(bx + 1.5f * uiScale, by + 1.5f * uiScale,
-                      std::max(0.0f, (barW - 3.0f * uiScale) * std::clamp(stats.reloadProgress, 0.0f, 1.0f)),
-                      barH - 3.0f * uiScale, {0.98f, 0.78f, 0.26f, 0.96f});
+                      std::max(0.0f, (barW - 3.0f * uiScale) * prog),
+                      barH - 3.0f * uiScale, fillCol);
         pushRectOutline(bx, by, barW, barH, 1.2f * uiScale, {0.86f, 0.90f, 0.95f, 0.72f});
 
         const f32 rs = textScale * 0.74f;
-        const char* rTxt = "RELOADING";
+        const char* rTxt = plating ? "PLATING ARMOR" : "RELOADING";
         pushText(cx - measureTextWidth(rTxt, rs) * 0.5f, by + barH + 5.0f * uiScale, rs,
-                 {1.0f, 0.90f, 0.58f, 0.96f}, rTxt);
+                 plating ? glm::vec4(0.55f, 0.92f, 1.0f, 0.98f) : glm::vec4(1.0f, 0.90f, 0.58f, 0.96f), rTxt);
     }
 
     // -------------------------------------------------------------------------
@@ -1552,9 +1566,19 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const f32 topS = textScale * 0.64f;
         pushText(hpX + 10.0f * uiScale, dockY + 6.0f * uiScale, topS,
                  {0.88f, 0.94f, 0.98f, 0.94f}, stats.temperedPerkEnabled ? "OPERATOR [TEMPERED]" : "OPERATOR");
-        const char* stanceTxt = stats.isCrouchingOrSliding ? "CROUCH" : "STAND";
+        const char* stanceTxt = stats.isDiving ? "DIVE"
+            : (stats.isMantling ? "MANTLE"
+                : (stats.isProne ? "PRONE"
+                    : (stats.isTacSprinting ? "TAC SPRT"
+                        : (stats.isCrouchingOrSliding ? "CROUCH" : "STAND"))));
+        const glm::vec4 stanceCol = stats.isTacSprinting
+            ? glm::vec4(0.98f, 0.80f, 0.28f, 0.96f)
+            : glm::vec4(0.62f, 0.78f, 0.88f, 0.90f);
         pushText(hpX + dockW - measureTextWidth(stanceTxt, topS) - 10.0f * uiScale, dockY + 6.0f * uiScale,
-                 topS, {0.62f, 0.78f, 0.88f, 0.90f}, stanceTxt);
+                 topS, stanceCol, stanceTxt);
+        // Subtle Tactical Sprint stamina gauge along top edge of Plate Dock
+        pushSolidRect(hpX + 4.0f * uiScale, dockY, (dockW - 4.0f * uiScale) * std::clamp(stats.tacSprintStamina, 0.0f, 1.0f),
+                      2.0f * uiScale, stats.isTacSprinting ? glm::vec4(1.0f, 0.78f, 0.24f, 0.95f) : glm::vec4(0.45f, 0.78f, 0.95f, 0.45f));
 
         // Middle row: Iconic Segmented Blue (or Orange Tempered) Armor Plates
         const f32 plateX0 = hpX + 10.0f * uiScale;
@@ -1782,6 +1806,28 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const f32 knobY = input.leftStickActive ? input.leftStickCurrY : stickBaseY;
         const f32 knobR = 22.0f * uiScale;
         pushSolidRect(knobX - knobR, knobY - knobR, knobR * 2.0f, knobR * 2.0f, {0.85f, 0.92f, 1.0f, 0.44f});
+
+        // Tactical utility touch pills (Armor Plate, Frag, Smoke, Flash) + Prone/Dive
+        char plateLbl[20], fragLbl[16], smokeLbl[16], flashLbl[16];
+        std::snprintf(plateLbl, sizeof(plateLbl), "PLT %u", stats.armorPlatesReserve);
+        std::snprintf(fragLbl,  sizeof(fragLbl),  "FRG %u", stats.fragCount);
+        std::snprintf(smokeLbl, sizeof(smokeLbl), "SMK %u", stats.smokeCount);
+        std::snprintf(flashLbl, sizeof(flashLbl), "FLS %u", stats.flashCount);
+        drawButton(L.plateBtn, plateLbl, {0.20f, 0.76f, 1.00f}, stats.isPlating, stats.plateFlash);
+        drawButton(L.fragBtn,  fragLbl,  {0.96f, 0.44f, 0.22f}, false, stats.fragFlash);
+        drawButton(L.smokeBtn, smokeLbl, {0.72f, 0.82f, 0.92f}, false, 0.0f);
+        drawButton(L.flashBtn, flashLbl, {0.98f, 0.86f, 0.34f}, false, 0.0f);
+        drawButton(L.proneBtn, stats.isTacSprinting ? "DIVE" : (stats.isProne ? "STAND" : "PRONE"),
+                   {0.70f, 0.80f, 0.90f}, stats.isProne || stats.isDiving, 0.0f);
+    } else {
+        // Desktop crisp tactical utility strip right above the bottom-left Plate Dock
+        char stripBuf[96];
+        std::snprintf(stripBuf, sizeof(stripBuf),
+                      "[4] PLT:%u   [G] FRG:%u   [T] SMK:%u   [F] FLS:%u   [Z/X] PRN/DIVE",
+                      stats.armorPlatesReserve, stats.fragCount, stats.smokeCount, stats.flashCount);
+        const f32 stS = textScale * 0.62f;
+        const f32 sy = H - L.margin - 56.0f * uiScale - 16.0f * uiScale;
+        pushText(L.margin + 2.0f * uiScale, sy, stS, {0.72f, 0.84f, 0.94f, 0.86f}, stripBuf);
     }
 
     // -------------------------------------------------------------------------

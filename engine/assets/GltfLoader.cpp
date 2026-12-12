@@ -1762,34 +1762,125 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
         visorMatIdx = bodyMatIdx;
     }
 
-    // Joint classification into 6 articulated operator body groups
-    enum class OpGroup : u8 { Torso = 0, Head = 1, LeftArm = 2, RightArm = 3, LeftLeg = 4, RightLeg = 5, Visor = 6 };
-    std::vector<OpGroup> jointGroups;
-    if (!asset.skins.empty()) {
-        const auto& joints = asset.skins[0].joints;
-        jointGroups.resize(joints.size(), OpGroup::Torso);
-        for (size_t ji = 0; ji < joints.size(); ++ji) {
-            const size_t nid = joints[ji];
-            if (nid >= asset.nodes.size()) {
+    // Build full GPU-skinned SkeletalRig + animation clips when asset.skins is present
+    SkeletalRig opRig;
+    std::vector<i32> opNodeToBone(asset.nodes.size(), -1);
+    const bool hasSkin = !asset.skins.empty() && !asset.skins[0].joints.empty();
+    if (hasSkin) {
+        const auto& skin = asset.skins[0];
+        opRig.hasExternalSkin = true;
+        const u32 jointCount = static_cast<u32>(std::min<size_t>(skin.joints.size(), kMaxSkeletonBones));
+        opRig.boneCount = jointCount;
+
+        for (u32 bi = 0; bi < jointCount; ++bi) {
+            const size_t nodeIdx = skin.joints[bi];
+            if (nodeIdx < asset.nodes.size()) {
+                opNodeToBone[nodeIdx] = static_cast<i32>(bi);
+                const auto& node = asset.nodes[nodeIdx];
+                opRig.boneNames[bi] = std::string(node.name.begin(), node.name.end());
+                if (const auto* trs = std::get_if<fastgltf::TRS>(&node.transform)) {
+                    opRig.restPose[bi].t = {trs->translation.x(), trs->translation.y(), trs->translation.z()};
+                    opRig.restPose[bi].r = glm::quat(trs->rotation.w(), trs->rotation.x(), trs->rotation.y(), trs->rotation.z());
+                    opRig.restPose[bi].s = {trs->scale.x(), trs->scale.y(), trs->scale.z()};
+                }
+            }
+        }
+        for (size_t ni = 0; ni < asset.nodes.size(); ++ni) {
+            const i32 parentBone = opNodeToBone[ni];
+            if (parentBone < 0) continue;
+            for (size_t childIdx : asset.nodes[ni].children) {
+                if (childIdx < opNodeToBone.size() && opNodeToBone[childIdx] >= 0) {
+                    opRig.parentIndices[static_cast<u32>(opNodeToBone[childIdx])] = parentBone;
+                }
+            }
+        }
+        if (skin.inverseBindMatrices.has_value()) {
+            const auto& ibmAcc = asset.accessors[*skin.inverseBindMatrices];
+            fastgltf::iterateAccessorWithIndex<fastgltf::math::fmat4x4>(
+                asset, ibmAcc, [&](fastgltf::math::fmat4x4 m, size_t idx) {
+                    if (idx < jointCount) {
+                        glm::mat4 gm(1.0f);
+                        for (int c = 0; c < 4; ++c) {
+                            for (int r = 0; r < 4; ++r) {
+                                gm[c][r] = m[c][r];
+                            }
+                        }
+                        opRig.inverseBindMatrices[idx] = gm;
+                    }
+                });
+        }
+
+        for (const auto& anim : asset.animations) {
+            const std::string aName = toLowerAscii(std::string(anim.name.begin(), anim.name.end()));
+            AnimClipState targetState = AnimClipState::Count;
+            bool looping = false;
+            if (aName.find("idle") != std::string::npos) { targetState = AnimClipState::Idle; looping = true; }
+            else if (aName.find("forward") != std::string::npos || aName.find("walk") != std::string::npos || aName.find("run") != std::string::npos) { targetState = AnimClipState::Walk; looping = true; }
+            else if (aName.find("backward") != std::string::npos || aName.find("back") != std::string::npos) { targetState = AnimClipState::WalkBack; looping = true; }
+            else if (aName.find("left") != std::string::npos) { targetState = AnimClipState::StrafeLeft; looping = true; }
+            else if (aName.find("right") != std::string::npos) { targetState = AnimClipState::StrafeRight; looping = true; }
+            else if (aName.find("death2") != std::string::npos) { targetState = AnimClipState::Death2; looping = false; }
+            else if (aName.find("death") != std::string::npos) { targetState = AnimClipState::Death1; looping = false; }
+
+            if (targetState == AnimClipState::Count) {
                 continue;
             }
-            const std::string jn = toLowerAscii(std::string(asset.nodes[nid].name.begin(), asset.nodes[nid].name.end()));
-            if (jn.find("head") != std::string::npos || jn.find("neck") != std::string::npos) {
-                jointGroups[ji] = OpGroup::Head;
-            } else if (jn.find("leftarm") != std::string::npos || jn.find("leftforearm") != std::string::npos ||
-                       jn.find("lefthand") != std::string::npos) {
-                jointGroups[ji] = OpGroup::LeftArm;
-            } else if (jn.find("rightarm") != std::string::npos || jn.find("rightforearm") != std::string::npos ||
-                       jn.find("righthand") != std::string::npos) {
-                jointGroups[ji] = OpGroup::RightArm;
-            } else if (jn.find("leftupleg") != std::string::npos || jn.find("leftleg") != std::string::npos ||
-                       jn.find("leftfoot") != std::string::npos || jn.find("lefttoe") != std::string::npos) {
-                jointGroups[ji] = OpGroup::LeftLeg;
-            } else if (jn.find("rightupleg") != std::string::npos || jn.find("rightleg") != std::string::npos ||
-                       jn.find("rightfoot") != std::string::npos || jn.find("righttoe") != std::string::npos) {
-                jointGroups[ji] = OpGroup::RightLeg;
-            } else {
-                jointGroups[ji] = OpGroup::Torso;
+
+            SkeletalAnimClip clip;
+            clip.name = std::string(anim.name.begin(), anim.name.end());
+            clip.looping = looping;
+            f32 maxTime = 0.0f;
+
+            for (const auto& ch : anim.channels) {
+                if (!ch.nodeIndex.has_value() || *ch.nodeIndex >= opNodeToBone.size()) continue;
+                const i32 bIdx = opNodeToBone[*ch.nodeIndex];
+                if (bIdx < 0 || ch.samplerIndex >= anim.samplers.size()) continue;
+
+                const auto& samp = anim.samplers[ch.samplerIndex];
+                AnimInterp interp = AnimInterp::Linear;
+                if (samp.interpolation == fastgltf::AnimationInterpolation::Step) interp = AnimInterp::Step;
+                else if (samp.interpolation == fastgltf::AnimationInterpolation::CubicSpline) interp = AnimInterp::CubicSpline;
+
+                BoneAnimChannel* targetCh = nullptr;
+                for (auto& existing : clip.channels) {
+                    if (existing.boneIndex == bIdx) { targetCh = &existing; break; }
+                }
+                if (!targetCh) {
+                    clip.channels.push_back(BoneAnimChannel{});
+                    targetCh = &clip.channels.back();
+                    targetCh->boneIndex = bIdx;
+                }
+
+                std::vector<f32> times;
+                fastgltf::iterateAccessor<f32>(asset, asset.accessors[samp.inputAccessor], [&](f32 t) {
+                    times.push_back(t);
+                    maxTime = std::max(maxTime, t);
+                });
+
+                if (ch.path == fastgltf::AnimationPath::Translation) {
+                    targetCh->translation.times = std::move(times);
+                    targetCh->translation.interp = interp;
+                    fastgltf::iterateAccessor<fastgltf::math::fvec3>(asset, asset.accessors[samp.outputAccessor], [&](fastgltf::math::fvec3 v) {
+                        targetCh->translation.values.push_back({v.x(), v.y(), v.z()});
+                    });
+                } else if (ch.path == fastgltf::AnimationPath::Rotation) {
+                    targetCh->rotation.times = std::move(times);
+                    targetCh->rotation.interp = interp;
+                    fastgltf::iterateAccessor<fastgltf::math::fvec4>(asset, asset.accessors[samp.outputAccessor], [&](fastgltf::math::fvec4 q) {
+                        targetCh->rotation.values.push_back(glm::normalize(glm::quat(q.w(), q.x(), q.y(), q.z())));
+                    });
+                } else if (ch.path == fastgltf::AnimationPath::Scale) {
+                    targetCh->scale.times = std::move(times);
+                    targetCh->scale.interp = interp;
+                    fastgltf::iterateAccessor<fastgltf::math::fvec3>(asset, asset.accessors[samp.outputAccessor], [&](fastgltf::math::fvec3 s) {
+                        targetCh->scale.values.push_back({s.x(), s.y(), s.z()});
+                    });
+                }
+            }
+            if (maxTime > 0.01f && !clip.channels.empty()) {
+                clip.durationSec = maxTime;
+                opRig.clips[static_cast<size_t>(targetState)] = std::move(clip);
+                opRig.hasClip[static_cast<size_t>(targetState)] = true;
             }
         }
     }
@@ -1814,7 +1905,10 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
     const glm::mat4 faceNegZMat = glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), {0.0f, 1.0f, 0.0f}) * meshNodeMat;
     const glm::mat3 normMat = glm::transpose(glm::inverse(glm::mat3(faceNegZMat)));
 
-    // Anatomical pivots in upright -Z-facing space (height 1.83m)
+    std::vector<Vertex> skinnedBodyVerts, skinnedVisorVerts;
+    std::vector<u32> skinnedBodyIdx, skinnedVisorIdx;
+
+    // Anatomical pivots in upright -Z-facing space (fallback when asset has no skin)
     static constexpr glm::vec3 kGroupPivots[7] = {
         { 0.00f, 0.92f, 0.00f}, // Torso (pelvis/waist)
         { 0.00f, 1.54f, 0.00f}, // Head (neck)
@@ -1845,17 +1939,23 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
                 v.uv0 = {0.0f, 0.0f};
                 v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
                 v.uv1 = {0.5f, 0.5f};
+                v.joints = {0u, 0u, 0u, 0u};
+                v.weights = {0.0f, 0.0f, 0.0f, 0.0f};
             }
 
             fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
                 asset, posAcc, [&](fastgltf::math::fvec3 p, size_t idx) {
-                    localVerts[idx].pos = glm::vec3(faceNegZMat * glm::vec4(p.x(), p.y(), p.z(), 1.0f));
+                    localVerts[idx].pos = hasSkin
+                        ? glm::vec3(p.x(), p.y(), p.z())
+                        : glm::vec3(faceNegZMat * glm::vec4(p.x(), p.y(), p.z(), 1.0f));
                 });
 
             if (const auto normIt = prim.findAttribute("NORMAL"); normIt != prim.attributes.end()) {
                 fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
                     asset, asset.accessors[normIt->accessorIndex], [&](fastgltf::math::fvec3 n, size_t idx) {
-                        localVerts[idx].normal = glm::normalize(normMat * glm::vec3(n.x(), n.y(), n.z()));
+                        localVerts[idx].normal = hasSkin
+                            ? glm::normalize(glm::vec3(n.x(), n.y(), n.z()))
+                            : glm::normalize(normMat * glm::vec3(n.x(), n.y(), n.z()));
                     });
             }
             if (const auto uvIt = prim.findAttribute("TEXCOORD_0"); uvIt != prim.attributes.end()) {
@@ -1863,6 +1963,29 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
                     asset, asset.accessors[uvIt->accessorIndex], [&](fastgltf::math::fvec2 uv, size_t idx) {
                         localVerts[idx].uv0 = {uv.x(), uv.y()};
                     });
+            }
+
+            if (hasSkin) {
+                const auto jointsIt = prim.findAttribute("JOINTS_0");
+                const auto weightsIt = prim.findAttribute("WEIGHTS_0");
+                if (jointsIt != prim.attributes.end()) {
+                    fastgltf::iterateAccessorWithIndex<fastgltf::math::u16vec4>(
+                        asset, asset.accessors[jointsIt->accessorIndex], [&](fastgltf::math::u16vec4 j4, size_t idx) {
+                            const u16 maxJ = static_cast<u16>(std::max<u32>(opRig.boneCount, 1u) - 1u);
+                            localVerts[idx].joints = {
+                                std::min<u16>(j4.x(), maxJ),
+                                std::min<u16>(j4.y(), maxJ),
+                                std::min<u16>(j4.z(), maxJ),
+                                std::min<u16>(j4.w(), maxJ)
+                            };
+                        });
+                }
+                if (weightsIt != prim.attributes.end()) {
+                    fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
+                        asset, asset.accessors[weightsIt->accessorIndex], [&](fastgltf::math::fvec4 w4, size_t idx) {
+                            localVerts[idx].weights = {w4.x(), w4.y(), w4.z(), w4.w()};
+                        });
+                }
             }
 
             std::vector<u32> localIndices;
@@ -1886,66 +2009,33 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
                 : static_cast<u32>(bodyMatIdx);
             const bool isVisorPrim = (static_cast<i32>(primMat) == visorMatIdx);
 
-            std::vector<OpGroup> vertGroups(vertCount, OpGroup::Torso);
-            const auto jointsIt = prim.findAttribute("JOINTS_0");
-            const auto weightsIt = prim.findAttribute("WEIGHTS_0");
-            if (!isVisorPrim && !jointGroups.empty() && jointsIt != prim.attributes.end()) {
-                std::vector<fastgltf::math::fvec4> weights(vertCount, fastgltf::math::fvec4(1, 0, 0, 0));
-                if (weightsIt != prim.attributes.end()) {
-                    fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
-                        asset, asset.accessors[weightsIt->accessorIndex], [&](fastgltf::math::fvec4 w4, size_t idx) {
-                            weights[idx] = w4;
-                        });
+            if (hasSkin) {
+                auto& dstV = isVisorPrim ? skinnedVisorVerts : skinnedBodyVerts;
+                auto& dstI = isVisorPrim ? skinnedVisorIdx : skinnedBodyIdx;
+                const u32 base = static_cast<u32>(dstV.size());
+                dstV.insert(dstV.end(), localVerts.begin(), localVerts.end());
+                for (u32 idx : localIndices) {
+                    dstI.push_back(base + idx);
                 }
-                fastgltf::iterateAccessorWithIndex<fastgltf::math::u16vec4>(
-                    asset, asset.accessors[jointsIt->accessorIndex], [&](fastgltf::math::u16vec4 j4, size_t idx) {
-                        u32 bestJoint = j4.x();
-                        f32 bestW = weights[idx].x();
-                        if (weights[idx].y() > bestW) { bestW = weights[idx].y(); bestJoint = j4.y(); }
-                        if (weights[idx].z() > bestW) { bestW = weights[idx].z(); bestJoint = j4.z(); }
-                        if (weights[idx].w() > bestW) { bestJoint = j4.w(); }
-                        if (bestJoint < jointGroups.size()) {
-                            vertGroups[idx] = jointGroups[bestJoint];
-                        }
-                    });
-            }
-
-            for (size_t i = 0; i + 2 < localIndices.size(); i += 3) {
-                const u32 i0 = localIndices[i + 0];
-                const u32 i1 = localIndices[i + 1];
-                const u32 i2 = localIndices[i + 2];
-                if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount) {
-                    continue;
-                }
-                const size_t gIdx = isVisorPrim ? 6u : static_cast<size_t>(vertGroups[i0]);
-                const glm::vec3 pivot = kGroupPivots[gIdx];
-                const u32 outBase = static_cast<u32>(groupVerts[gIdx].size());
-                for (u32 vi : {i0, i1, i2}) {
-                    Vertex v = localVerts[vi];
-                    v.pos -= pivot;
-                    groupVerts[gIdx].push_back(v);
-                }
-                groupIndices[gIdx].push_back(outBase + 0);
-                groupIndices[gIdx].push_back(outBase + 1);
-                groupIndices[gIdx].push_back(outBase + 2);
+                continue;
             }
         }
     }
 
-    auto commitGroupSubmesh = [&](size_t gIdx, u32 matIdx) -> u32 {
-        if (groupVerts[gIdx].empty() || groupIndices[gIdx].empty()) {
+    auto commitMeshBuf = [&](const std::vector<Vertex>& verts, const std::vector<u32>& inds, u32 matIdx) -> u32 {
+        if (verts.empty() || inds.empty()) {
             return 0u;
         }
         const u32 baseVert = static_cast<u32>(outScene.vertices.size());
         const u32 firstIndex = static_cast<u32>(outScene.indices.size());
-        outScene.vertices.insert(outScene.vertices.end(), groupVerts[gIdx].begin(), groupVerts[gIdx].end());
-        outScene.indices.insert(outScene.indices.end(), groupIndices[gIdx].begin(), groupIndices[gIdx].end());
+        outScene.vertices.insert(outScene.vertices.end(), verts.begin(), verts.end());
+        outScene.indices.insert(outScene.indices.end(), inds.begin(), inds.end());
         MeshSubmesh sub{};
         sub.firstIndex = firstIndex;
-        sub.indexCount = static_cast<u32>(groupIndices[gIdx].size());
+        sub.indexCount = static_cast<u32>(inds.size());
         sub.vertexOffset = static_cast<i32>(baseVert);
         sub.materialIndex = matIdx;
-        sub.localBounds = computeLocalAABB(groupVerts[gIdx].data(), groupVerts[gIdx].size());
+        sub.localBounds = computeLocalAABB(verts.data(), verts.size());
         outScene.submeshes.push_back(sub);
         return static_cast<u32>(outScene.submeshes.size() - 1);
     };
@@ -1961,15 +2051,32 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
     bm.leftLegMat  = static_cast<u32>(bodyMatIdx);
     bm.legMat      = static_cast<u32>(bodyMatIdx);
 
-    bm.torsoSub    = commitGroupSubmesh(0, bm.torsoMat);
-    bm.helmetSub   = commitGroupSubmesh(1, bm.helmetMat);
-    bm.leftArmSub  = commitGroupSubmesh(2, bm.leftArmMat);
-    bm.rightArmSub = commitGroupSubmesh(3, bm.rightArmMat);
-    bm.armSub      = bm.rightArmSub;
-    bm.leftLegSub  = commitGroupSubmesh(4, bm.leftLegMat);
-    bm.legSub      = commitGroupSubmesh(5, bm.legMat);
-    bm.visorSub    = commitGroupSubmesh(6, bm.visorMat);
-    bm.vestSub     = bm.torsoSub;
+    if (hasSkin && !skinnedBodyVerts.empty()) {
+        bm.skinnedBodyMat  = static_cast<u32>(bodyMatIdx);
+        bm.skinnedVisorMat = static_cast<u32>(visorMatIdx);
+        bm.skinnedBodySub  = commitMeshBuf(skinnedBodyVerts, skinnedBodyIdx, bm.skinnedBodyMat);
+        bm.skinnedVisorSub = commitMeshBuf(skinnedVisorVerts, skinnedVisorIdx, bm.skinnedVisorMat);
+        bm.armatureToModel = faceNegZMat;
+        bm.hipsBoneIdx      = opRig.findBoneByName("Hips");
+        bm.spineBoneIdx     = opRig.findBoneByName("Spine2");
+        bm.headBoneIdx      = opRig.findBoneByName("Head");
+        bm.leftHandBoneIdx  = opRig.findBoneByName("LeftHand");
+        bm.rightHandBoneIdx = opRig.findBoneByName("RightHand");
+        bm.leftFootBoneIdx  = opRig.findBoneByName("LeftFoot");
+        bm.rightFootBoneIdx = opRig.findBoneByName("RightFoot");
+        bm.operatorRig = std::move(opRig);
+        bm.hasSkinnedRig = (bm.skinnedBodySub != 0u);
+    } else {
+        bm.torsoSub    = commitMeshBuf(groupVerts[0], groupIndices[0], bm.torsoMat);
+        bm.helmetSub   = commitMeshBuf(groupVerts[1], groupIndices[1], bm.helmetMat);
+        bm.leftArmSub  = commitMeshBuf(groupVerts[2], groupIndices[2], bm.leftArmMat);
+        bm.rightArmSub = commitMeshBuf(groupVerts[3], groupIndices[3], bm.rightArmMat);
+        bm.armSub      = bm.rightArmSub;
+        bm.leftLegSub  = commitMeshBuf(groupVerts[4], groupIndices[4], bm.leftLegMat);
+        bm.legSub      = commitMeshBuf(groupVerts[5], groupIndices[5], bm.legMat);
+        bm.visorSub    = commitMeshBuf(groupVerts[6], groupIndices[6], bm.visorMat);
+        bm.vestSub     = bm.torsoSub;
+    }
 
     // Give each tactical operator a real 3D M4A1 carbine baked from loaded slot 0 (or clean dark steel fallback)
     const auto& primarySlot = outScene.weaponSlots[0];
@@ -2007,6 +2114,8 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
                 v.normal = glm::normalize(nrmM * v.normal);
                 const glm::vec3 t = glm::normalize(nrmM * glm::vec3(v.tangent));
                 v.tangent = glm::vec4(t, v.tangent.w);
+                v.joints = {0u, 0u, 0u, 0u};
+                v.weights = {0.0f, 0.0f, 0.0f, 0.0f};
                 rifleVerts.push_back(v);
             }
             for (u32 ii = 0; ii < srcSub.indexCount; ++ii) {
@@ -2014,24 +2123,13 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
             }
         }
         if (!rifleVerts.empty() && !rifleIndices.empty()) {
-            const u32 baseVert = static_cast<u32>(outScene.vertices.size());
-            const u32 firstIndex = static_cast<u32>(outScene.indices.size());
-            outScene.vertices.insert(outScene.vertices.end(), rifleVerts.begin(), rifleVerts.end());
-            outScene.indices.insert(outScene.indices.end(), rifleIndices.begin(), rifleIndices.end());
-            MeshSubmesh rSub{};
-            rSub.firstIndex = firstIndex;
-            rSub.indexCount = static_cast<u32>(rifleIndices.size());
-            rSub.vertexOffset = static_cast<i32>(baseVert);
-            rSub.materialIndex = chosenMat;
-            rSub.localBounds = computeLocalAABB(rifleVerts.data(), rifleVerts.size());
-            outScene.submeshes.push_back(rSub);
-            bm.rifleSub = static_cast<u32>(outScene.submeshes.size() - 1);
+            bm.rifleSub = commitMeshBuf(rifleVerts, rifleIndices, chosenMat);
             bm.rifleMat = chosenMat;
         }
     }
 
-    bm.isArticulatedOperator = true;
-    bm.valid = (bm.torsoSub != 0 && bm.helmetSub != 0);
+    bm.isArticulatedOperator = !bm.hasSkinnedRig;
+    bm.valid = bm.hasSkinnedRig || (bm.torsoSub != 0 && bm.helmetSub != 0);
     if (bm.valid) {
         outScene.botMeshes = bm;
     }

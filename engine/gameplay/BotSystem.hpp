@@ -6,6 +6,7 @@
 #include "engine/assets/MapLoader.hpp"
 #include "engine/physics/PhysicsWorld.hpp"
 #include "engine/gameplay/WeaponViewmodel.hpp"
+#include "engine/animation/SkeletalAnimator.hpp"
 #include <glm/glm.hpp>
 #include <array>
 
@@ -48,6 +49,7 @@ struct BotRenderPart {
     u32 submeshIndex = 0;
     u32 materialIndex = 0;
     AABB worldBounds{};
+    u32 boneOffsetPlusOne = 0; // 0 = rigid, >=1 = 1 + base index in BonePaletteBuffer
 };
 
 struct BotEntity {
@@ -67,7 +69,9 @@ struct BotEntity {
     f32 walkPhase = 0.0f;
     f32 deathBlend = 0.0f;
     f32 flinchTimer = 0.0f;
+    f32 stunTimer = 0.0f;
     f32 aimBlend = 0.0f;
+    glm::vec3 deathKnockbackVel{0.0f};
 
     f32 aiTimer = 0.0f;
     f32 reactionTimer = 0.0f;
@@ -131,13 +135,27 @@ public:
                                          f32 hitDistance,
                                          const WeaponSpec& weapon,
                                          const char* weaponName,
-                                         glm::vec3 playerPos) noexcept;
+                                         glm::vec3 playerPos,
+                                         glm::vec3 shotDir = {0.0f, 0.0f, -1.0f}) noexcept;
+
+    // Applies Frag/Explosion radial damage with falloff & cover occlusion (returns lethal kill count)
+    u32 applyExplosionDamage(glm::vec3 center,
+                             f32 radius,
+                             f32 maxDamage,
+                             const char* weaponName,
+                             const PhysicsWorld& physics) noexcept;
+
+    // Stuns / flashes bots within radius for durationSec
+    u32 stunBotsInRadius(glm::vec3 center, f32 radius, f32 durationSec, const PhysicsWorld& physics) noexcept;
 
     void notifyPlayerEliminated(const char* killerName) noexcept;
 
     // Zero-alloc accessors for ForwardRenderer & EngineApp
     const BotRenderPart* renderParts() const noexcept { return m_renderParts.data(); }
     u32 renderPartCount() const noexcept { return static_cast<u32>(m_renderParts.size()); }
+
+    const glm::mat4* skinBoneMatrices() const noexcept { return m_skinBonePalette.data(); }
+    u32 skinBoneSlotCount() const noexcept { return m_meshes.hasSkinnedRig ? m_activeBotCount : 0u; }
 
     const BotShotEvent* shotEvents() const noexcept { return m_shotEvents.data(); }
     u32 shotEventCount() const noexcept { return static_cast<u32>(m_shotEvents.size()); }
@@ -176,6 +194,8 @@ private:
     f32 m_worldHalfExtent = 152.0f;
 
     BotMeshIndices m_meshes{};
+    std::array<SkeletalAnimator, kMaxBots> m_animators{};
+    std::array<glm::mat4, kMaxBots * kMaxSkeletonBones> m_skinBonePalette{};
     FixedFrameBuffer<BotRenderPart> m_renderParts;
     FixedFrameBuffer<BotShotEvent> m_shotEvents;
 

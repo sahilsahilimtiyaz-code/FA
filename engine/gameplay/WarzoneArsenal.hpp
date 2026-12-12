@@ -69,6 +69,7 @@ struct WarzoneWeaponDef {
     u32 pelletsPerShot = 1;
     f32 pelletSpreadDeg = 0.0f;
     u32 ammoPenTier = 4; // Delta Force / Warzone armor penetration tier (2..6)
+    f32 muzzleVelocityMps = 790.0f; // Ballistic muzzle speed (m/s) for drop & travel time
 
     // Handling, recoil & Warzone-calibrated muzzle smoke profile
     f32 recoilPosScale = 1.0f;

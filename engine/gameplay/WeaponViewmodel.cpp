@@ -217,10 +217,34 @@ void WeaponViewmodel::requestSwap(u32 targetLoadoutSlot) noexcept {
 }
 
 f32 WeaponViewmodel::sniperScopeBlend() const noexcept {
-    if (!m_slots[m_activeSlot].hasSniperScopeOverlay || isReloading() || isSwapping() || isInspecting()) {
+    if (!m_slots[m_activeSlot].hasSniperScopeOverlay || isReloading() || isSwapping() || isInspecting() || isPlating()) {
         return 0.0f;
     }
     return smoothStep01((m_adsBlend - 0.62f) / 0.34f);
+}
+
+bool WeaponViewmodel::beginPlateUp() noexcept {
+    if (isSwapping() || isPlating()) {
+        return false;
+    }
+    m_state = WeaponState::ArmorPlating;
+    m_plateTimer = 0.0f;
+    m_reloadTimer = 0.0f;
+    m_inspectTimer = 0.0f;
+    m_cuePlateInsertPlayed = false;
+    m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.12f);
+    m_posSpring.impulse({-0.08f, -0.22f, 0.06f});
+    m_rotSpring.impulse({-0.32f, 0.25f, 0.42f});
+    return true;
+}
+
+void WeaponViewmodel::cancelPlateUp() noexcept {
+    if (isPlating()) {
+        m_state = WeaponState::Ready;
+        m_plateTimer = 0.0f;
+        m_posSpring.impulse({0.04f, 0.14f, -0.04f});
+        m_rotSpring.impulse({0.18f, -0.14f, -0.22f});
+    }
 }
 
 void WeaponViewmodel::beginReload(bool emptyReload) noexcept {
@@ -276,6 +300,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_inspectBoltTriggered = false;
     m_inspectSlapTriggered = false;
     m_inspectSettleTriggered = false;
+    m_plateInsertTriggered = false;
 
     m_shootBlur = std::max(0.0f, m_shootBlur - dt * 11.0f);
     m_muzzleFlash = std::max(0.0f, m_muzzleFlash - dt * 24.0f);
@@ -324,11 +349,18 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     auto& cur = m_slots[m_activeSlot];
     const WeaponSpec& spec = cur.spec;
 
+    // 0-frame interruption if player fires, aims, reloads, or swaps during armor plating
+    if (isPlating() &&
+        (input.fireHeld || input.fireJustPressed || input.adsHeld ||
+         input.reloadPressed || input.swapWeaponPressed || input.selectWeaponSlot >= 0)) {
+        cancelPlateUp();
+    }
+
     // 0-frame interruption if player fires, aims, reloads, swaps, sprints, or slides during inspection
     if (isInspecting() &&
         (input.fireHeld || input.fireJustPressed || input.adsHeld ||
          input.reloadPressed || input.swapWeaponPressed || input.selectWeaponSlot >= 0 ||
-         fps.isSprinting() || fps.isSliding())) {
+         fps.isSprinting() || fps.isSliding() || fps.isDiving() || fps.isMantling())) {
         m_state = WeaponState::Ready;
         m_inspectTimer = 0.0f;
         m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.11f);
@@ -472,15 +504,40 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         }
     }
 
-    // ADS, tactical sprint, and slide pose blends
-    const f32 targetAds = (input.adsHeld && !isReloading() && !isSwapping() && !isInspecting() && !fps.isSprinting()) ? 1.0f : 0.0f;
+    // Advance Armor Plating state machine (single plate slide + chest slam)
+    if (isPlating()) {
+        m_plateTimer += dt;
+        const f32 pp = plateProgress();
+        if (!m_cuePlateInsertPlayed && pp >= 0.72f) {
+            m_cuePlateInsertPlayed = true;
+            m_plateInsertTriggered = true;
+            m_posSpring.impulse({0.02f, 0.28f, -0.05f});
+            m_rotSpring.impulse({0.36f, -0.10f, -0.25f});
+            fps.addCameraKick(0.035f, -0.012f, 0.032f);
+        }
+        if (m_plateTimer >= kPlateDurationSec) {
+            m_state = WeaponState::Ready;
+            m_plateTimer = 0.0f;
+        }
+    }
+
+    // ADS, tactical sprint, omni-sprint, slide, and dive/mantle pose blends
+    const f32 targetAds = (input.adsHeld && !isReloading() && !isSwapping() && !isInspecting() && !isPlating() && !fps.isSprinting()) ? 1.0f : 0.0f;
     m_adsBlend = glm::mix(m_adsBlend, targetAds, 1.0f - std::exp(-16.0f * dt));
 
-    const f32 targetSprint = (fps.isSprinting() && !isReloading() && !isSwapping() && !isInspecting()) ? 1.0f : 0.0f;
+    const f32 targetSprint = (fps.isSprinting() && !fps.isTacSprinting() && !isReloading() && !isSwapping() && !isInspecting() && !isPlating()) ? 1.0f : 0.0f;
     m_sprintBlend = glm::mix(m_sprintBlend, targetSprint, 1.0f - std::exp(-12.0f * dt));
 
-    const f32 targetSlide = (fps.isSliding() && !input.adsHeld && !isReloading() && !isSwapping() && !isInspecting()) ? 1.0f : 0.0f;
+    const f32 targetTacSprint = (fps.isTacSprinting() && !isReloading() && !isSwapping() && !isInspecting() && !isPlating()) ? 1.0f : 0.0f;
+    m_tacSprintBlend = glm::mix(m_tacSprintBlend, targetTacSprint, 1.0f - std::exp(-13.0f * dt));
+
+    const f32 targetSlide = (fps.isSliding() && !input.adsHeld && !isReloading() && !isSwapping() && !isInspecting() && !isPlating()) ? 1.0f : 0.0f;
     m_slideBlend = glm::mix(m_slideBlend, targetSlide, 1.0f - std::exp(-12.0f * dt));
+
+    const f32 targetDiveMantle = ((fps.isDiving() || fps.isMantling()) && !isSwapping()) ? 1.0f : 0.0f;
+    m_diveMantleBlend = glm::mix(m_diveMantleBlend, targetDiveMantle, 1.0f - std::exp(-14.0f * dt));
+
+    m_plateBlend = glm::mix(m_plateBlend, isPlating() ? 1.0f : 0.0f, 1.0f - std::exp(-14.0f * dt));
 
     // Look inertia sway + Figure-8 movement bob
     const f32 swayScale = glm::mix(1.0f, 0.20f, m_adsBlend);
@@ -496,7 +553,7 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
 
     // Firing (respects FullAuto vs SemiAuto / BoltAction / PumpAction) + Warzone smoke throttling
     m_fireCooldown = std::max(0.0f, m_fireCooldown - dt);
-    if (!isReloading() && !isSwapping()) {
+    if (!isReloading() && !isSwapping() && !isPlating()) {
         const bool triggerPulled = (cur.fireMode == WeaponFireMode::FullAuto)
             ? (input.fireHeld || input.fireJustPressed)
             : input.fireJustPressed;
@@ -602,6 +659,13 @@ f32 WeaponViewmodel::inspectProgress() const noexcept {
     return std::clamp(m_inspectTimer / m_inspectDuration, 0.0f, 1.0f);
 }
 
+f32 WeaponViewmodel::plateProgress() const noexcept {
+    if (!isPlating()) {
+        return 0.0f;
+    }
+    return std::clamp(m_plateTimer / kPlateDurationSec, 0.0f, 1.0f);
+}
+
 glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noexcept {
     const WeaponSpec& spec = m_slots[m_activeSlot].spec;
     const glm::mat4 camWorld = glm::inverse(fps.viewMatrix());
@@ -610,12 +674,36 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
     localPos.y += m_swayY * 0.35f + m_bobY + m_posSpring.value.y;
     localPos.z += m_posSpring.value.z;
 
-    // Angled tactical sprint offset
+    // Angled normal sprint offset
     localPos += glm::vec3(-0.045f, -0.045f, 0.03f) * m_sprintBlend;
+    // Warzone vertical barrel-up Tactical Sprint pose
+    localPos += glm::vec3(-0.085f, 0.035f, 0.075f) * m_tacSprintBlend;
+    // Dolphin-dive & Mantle tuck
+    localPos += glm::vec3(-0.040f, -0.145f, 0.095f) * m_diveMantleBlend;
 
-    f32 yawRad = m_rotSpring.value.y - m_swayX * 0.45f + glm::radians(30.0f) * m_sprintBlend;
-    f32 pitchRad = m_rotSpring.value.x + m_swayY * 0.45f + glm::radians(-14.0f) * m_sprintBlend;
-    f32 rollRad = m_rotSpring.value.z + glm::radians(-14.0f) * m_sprintBlend + glm::radians(-18.0f) * m_slideBlend;
+    f32 yawRad = m_rotSpring.value.y - m_swayX * 0.45f
+        + glm::radians(30.0f) * m_sprintBlend
+        + glm::radians(26.0f) * m_tacSprintBlend
+        + glm::radians(18.0f) * m_diveMantleBlend;
+    f32 pitchRad = m_rotSpring.value.x + m_swayY * 0.45f
+        + glm::radians(-14.0f) * m_sprintBlend
+        + glm::radians(46.0f) * m_tacSprintBlend
+        + glm::radians(-34.0f) * m_diveMantleBlend;
+    f32 rollRad = m_rotSpring.value.z
+        + glm::radians(-14.0f) * m_sprintBlend
+        + glm::radians(-26.0f) * m_tacSprintBlend
+        + glm::radians(-18.0f) * m_slideBlend
+        + glm::radians(24.0f) * m_diveMantleBlend;
+
+    // Armor Plating chest-plate tuck pose
+    if (m_plateBlend > 0.001f) {
+        const f32 p = plateProgress();
+        const f32 lift = smoothBell(p, 0.55f, 0.85f);
+        localPos += glm::vec3(-0.14f, -0.24f + 0.06f * lift, 0.12f) * m_plateBlend;
+        pitchRad += glm::radians(-42.0f + 12.0f * lift) * m_plateBlend;
+        yawRad += glm::radians(36.0f) * m_plateBlend;
+        rollRad += glm::radians(28.0f) * m_plateBlend;
+    }
 
     // Smooth weapon drop / raise swap curve
     if (isSwapping()) {

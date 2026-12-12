@@ -85,18 +85,28 @@ private:
     i32 m_armoryFlashWeapon = -1;
     f32 m_armoryFlashTimer = 0.0f;
 
-    // Player combat survival state (100 HP + 100 Armor Shield, 4.5s regen delay, BR match reset)
+    // Player combat survival state (100 HP + 150 Armor [3x50 plates], 4.5s regen delay, BR match reset)
     static constexpr f32 kPlayerMaxHp = 100.0f;
-    static constexpr f32 kPlayerMaxArmor = 100.0f;
+    static constexpr f32 kPlayerMaxArmor = 150.0f;
+    static constexpr u32 kMaxReservePlates = 5;
     static constexpr f32 kRegenDelaySec = 4.5f;
     f32 m_playerHealth = kPlayerMaxHp;
-    f32 m_playerArmor = kPlayerMaxArmor;
+    f32 m_playerArmor = 100.0f;
+    u32 m_armorPlatesReserve = 2;
+    u32 m_fragCount = 2;
+    u32 m_smokeCount = 1;
+    u32 m_flashCount = 1;
+    f32 m_flashbangBlind = 0.0f;
+    f32 m_fragFlash = 0.0f;
+    f32 m_plateFlash = 0.0f;
     f32 m_timeSinceLastHit = 10.0f;
     f32 m_playerRespawnTimer = 0.0f;
     f32 m_victoryResetTimer = 0.0f;
     f32 m_damageVignettePulse = 0.0f;
     f32 m_damageVignetteAngle = 0.0f;
     DamageIndicatorPool m_damageIndicators;
+    FixedFrameBuffer<ProjectileHitEvent> m_projHits;
+    FixedFrameBuffer<GrenadeExplosionEvent> m_grenEvents;
     bool m_temperedPerkEnabled = false;
     DamageIndicatorMode m_damageIndicatorMode = DamageIndicatorMode::WarzoneColor;
     f32 m_armorBrokenBannerTimer = 0.0f;

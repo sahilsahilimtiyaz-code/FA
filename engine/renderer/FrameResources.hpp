@@ -11,30 +11,38 @@ static constexpr u32 kFramesInFlight = 2;
 static constexpr u32 kMaxVisibleInstances = 4096;
 static constexpr u32 kMaxHudVertices = 24576;
 static constexpr u32 kMaxHudIndices = 36864;
+static constexpr u32 kMaxDynamicLights = 64;
+static constexpr u32 kMaxSkinnedCharacters = 24;
+static constexpr u32 kBonesPerCharacter = 64;
+static constexpr u32 kMaxBonePaletteMatrices = kMaxSkinnedCharacters * kBonesPerCharacter;
 
 struct GPUFrameUBO {
     f32 viewProj[16];
     f32 preTransform[16];
-    f32 lightViewProj[16];
-    f32 cameraPos[4];
-    f32 sunDir[4];
-    f32 sunColor[4];
-    f32 shCoeffs[4][4];
-    f32 shadowParams[4];
+    f32 lightViewProj[16];      // Cascade 0 (near high-res 0..18m)
+    f32 lightViewProjFar[16];   // Cascade 1 (mid/far 0..85m)
+    f32 cameraPos[4];           // xyz = pos, w = time
+    f32 sunDir[4];              // xyz = normalized dir toward sun, w = intensity
+    f32 sunColor[4];            // rgb = sun tint, w = ambient exposure
+    f32 shCoeffs[4][4];         // 0=sky, 1=ground, 2=horizon, 3=fog
+    f32 shadowParams[4];        // x = invShadowRes, y = minBias, z = normalBias, w = cascadeSplitDist
     f32 muzzleLightPosRadius[4];
     f32 muzzleLightColorInt[4];
     f32 viewmodelViewProj[16];
     f32 invViewProj[16];
-    f32 inspectParams[4]; // x = inspectBlend (0..1), y = closeUpDetailBoost, z = 0, w = 0
+    f32 inspectParams[4];       // x = inspectBlend, y = closeUpDetailBoost, z = flashbangBlind, w = stormIntensity
+    u32 lightingFlags[4];       // x = activeLightCount, y = csmCascadeCount, z = 0, w = 0
 };
 
-struct GPUBonesUBO {
-    f32 bones[64][16];
+struct GPUPointLight {
+    f32 posRadius[4];      // xyz = world pos, w = radiusMeters
+    f32 colorIntensity[4]; // rgb = linear color, w = intensity
+    f32 dirCone[4];        // xyz = normalized spot dir, w = cosOuterCone (<= -1.5 = omni)
 };
 
 struct GPUInstanceData {
     f32 model[16];
-    u32 materialAndFlags[4]; // x = materialIndex, y = useLightmap, z = isViewmodel, w = useSkinning
+    u32 materialAndFlags[4]; // x = materialIndex, y = useLightmap, z = isViewmodel, w = boneOffsetPlusOne (0 = rigid)
 };
 
 struct FrameSlot {
@@ -48,9 +56,13 @@ struct FrameSlot {
     VmaAllocation frameUboAlloc = VK_NULL_HANDLE;
     void* frameUboMapped = nullptr;
 
-    VkBuffer bonesUboBuffer = VK_NULL_HANDLE;
-    VmaAllocation bonesUboAlloc = VK_NULL_HANDLE;
-    void* bonesUboMapped = nullptr;
+    VkBuffer bonePaletteBuffer = VK_NULL_HANDLE;
+    VmaAllocation bonePaletteAlloc = VK_NULL_HANDLE;
+    void* bonePaletteMapped = nullptr;
+
+    VkBuffer lightSsboBuffer = VK_NULL_HANDLE;
+    VmaAllocation lightSsboAlloc = VK_NULL_HANDLE;
+    void* lightSsboMapped = nullptr;
 
     VkBuffer instanceSsboBuffer = VK_NULL_HANDLE;
     VmaAllocation instanceSsboAlloc = VK_NULL_HANDLE;

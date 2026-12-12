@@ -32,6 +32,12 @@ struct DesktopInputContext {
     bool prev8 = false;
     bool prev9 = false;
     bool prev0 = false;
+    bool prev4 = false;
+    bool prevG = false;
+    bool prevT = false;
+    bool prevF = false;
+    bool prevZ = false;
+    bool prevX = false;
     bool prevUiInteractive = true;
 };
 
@@ -201,6 +207,31 @@ int main(int argc, char** argv) {
             input.selectWeaponSlot = 1;
         }
         ctx.prev2 = k2Now;
+
+        const bool k4Now = glfwGetKey(window, GLFW_KEY_4) == GLFW_PRESS;
+        input.plateArmorHeld = k4Now;
+        if (k4Now && !ctx.prev4) input.plateArmorPressed = true;
+        ctx.prev4 = k4Now;
+
+        const bool gNow = glfwGetKey(window, GLFW_KEY_G) == GLFW_PRESS;
+        if (gNow && !ctx.prevG) input.throwFragPressed = true;
+        ctx.prevG = gNow;
+
+        const bool tNow = glfwGetKey(window, GLFW_KEY_T) == GLFW_PRESS;
+        if (tNow && !ctx.prevT) input.throwSmokePressed = true;
+        ctx.prevT = tNow;
+
+        const bool fNow = glfwGetKey(window, GLFW_KEY_F) == GLFW_PRESS;
+        if (fNow && !ctx.prevF) input.throwFlashPressed = true;
+        ctx.prevF = fNow;
+
+        const bool zNow = glfwGetKey(window, GLFW_KEY_Z) == GLFW_PRESS;
+        if (zNow && !ctx.prevZ) input.pronePressed = true;
+        ctx.prevZ = zNow;
+
+        const bool xNow = glfwGetKey(window, GLFW_KEY_X) == GLFW_PRESS;
+        if (xNow && !ctx.prevX) input.divePressed = true;
+        ctx.prevX = xNow;
 
         const bool eNow = glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS;
         input.swapWeaponHeld = eNow;

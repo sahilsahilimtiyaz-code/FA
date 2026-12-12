@@ -7,6 +7,7 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     mat4 viewProj;
     mat4 preTransform;
     mat4 lightViewProj;
+    mat4 lightViewProjFar;
     vec4 cameraPos;
     vec4 sunDir;
     vec4 sunColor;
@@ -16,6 +17,8 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     vec4 muzzleLightColorInt;
     mat4 viewmodelViewProj;
     mat4 invViewProj;
+    vec4 inspectParams;
+    uvec4 lightingFlags;
 } frame;
 
 layout(location = 0) out vec4 outColor;

@@ -93,6 +93,13 @@ struct CombatRenderState {
     u32 armoryClassFilter = 0;
     i32 armoryFlashWeapon = -1;
     f32 armoryFlashTimer = 0.0f;
+    f32 flashbangBlind = 0.0f;
+    u32 armorPlatesReserve = 2;
+    u32 fragCount = 2;
+    u32 smokeCount = 1;
+    u32 flashCount = 1;
+    f32 fragFlash = 0.0f;
+    f32 plateFlash = 0.0f;
 };
 
 class ForwardRenderer {
@@ -212,11 +219,16 @@ private:
     VkDescriptorSetLayout m_globalSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_materialSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_singleTexSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_ssaoBlurSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_resolveSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet m_resolveSet = VK_NULL_HANDLE;
     VkDescriptorSet m_hudFontSet = VK_NULL_HANDLE;
     VkDescriptorSet m_ssaoSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_ssaoBlurSet = VK_NULL_HANDLE;
     VkDescriptorSet m_bloomDownSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_bloomDown2Set = VK_NULL_HANDLE;
+    VkDescriptorSet m_bloomDown3Set = VK_NULL_HANDLE;
+    VkDescriptorSet m_bloomUp1Set = VK_NULL_HANDLE;
     VkDescriptorSet m_bloomBlurSet = VK_NULL_HANDLE;
 
     VkFormat m_depthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
@@ -232,8 +244,10 @@ private:
     VkRenderPass m_bloomRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_resolveRenderPass = VK_NULL_HANDLE;
 
+    static constexpr u32 kShadowCascadeCount = 2;
     GpuTexture m_shadowTarget;
-    VkFramebuffer m_shadowFB = VK_NULL_HANDLE;
+    std::array<VkImageView, kShadowCascadeCount> m_shadowLayerViews{VK_NULL_HANDLE, VK_NULL_HANDLE};
+    std::array<VkFramebuffer, kShadowCascadeCount> m_shadowLayerFBs{VK_NULL_HANDLE, VK_NULL_HANDLE};
 
     GpuTexture m_transientDepth;
     GpuTexture m_offscreenColor;
@@ -242,14 +256,22 @@ private:
     bool m_offscreenDepthStored = false;
 
     GpuTexture m_ssaoColor;
+    GpuTexture m_ssaoBlurColor;
     VkExtent2D m_ssaoExtent{};
     VkFramebuffer m_ssaoFB = VK_NULL_HANDLE;
+    VkFramebuffer m_ssaoBlurFB = VK_NULL_HANDLE;
 
     GpuTexture m_bloomA;
     GpuTexture m_bloomB;
+    GpuTexture m_bloomC;
+    GpuTexture m_bloomD;
     VkExtent2D m_bloomExtent{};
+    VkExtent2D m_bloomExtent8{};
+    VkExtent2D m_bloomExtent16{};
     VkFramebuffer m_bloomFB_A = VK_NULL_HANDLE;
     VkFramebuffer m_bloomFB_B = VK_NULL_HANDLE;
+    VkFramebuffer m_bloomFB_C = VK_NULL_HANDLE;
+    VkFramebuffer m_bloomFB_D = VK_NULL_HANDLE;
 
     std::vector<VkFramebuffer> m_resolveFBs;
     std::vector<VkSemaphore> m_renderFinishedSemaphores;
@@ -258,6 +280,7 @@ private:
     VkPipelineLayout m_pbrPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_tracerPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_ssaoPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_ssaoBlurPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_bloomPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_resolvePipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_hudPipeLayout = VK_NULL_HANDLE;
@@ -268,6 +291,7 @@ private:
     VkPipeline m_tracerOffscreenPipeline = VK_NULL_HANDLE;
     VkPipeline m_particleOffscreenPipeline = VK_NULL_HANDLE;
     VkPipeline m_ssaoPipeline = VK_NULL_HANDLE;
+    VkPipeline m_ssaoBlurPipeline = VK_NULL_HANDLE;
     VkPipeline m_bloomDownPipeline = VK_NULL_HANDLE;
     VkPipeline m_bloomBlurPipeline = VK_NULL_HANDLE;
     VkPipeline m_resolvePipeline = VK_NULL_HANDLE;
@@ -280,6 +304,7 @@ private:
     FixedFrameBuffer<BatchCmd> m_drawBatches;
     FixedFrameBuffer<BatchCmd> m_viewmodelBatches;
     FixedFrameBuffer<BatchCmd> m_shadowBatches;
+    FixedFrameBuffer<BatchCmd> m_shadowFarBatches;
     u32 m_lastDrawCalls = 0;
     u32 m_lastCulledCount = 0;
     u32 m_lastHlodSwapped = 0;

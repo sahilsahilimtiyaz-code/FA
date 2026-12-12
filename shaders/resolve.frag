@@ -12,7 +12,7 @@ layout(push_constant) uniform ResolvePush {
     highp vec4 params;       // x = encodeSrgb, y = shootBlur, z = damageVignette, w = damageAngleRad
     mediump vec4 postParams; // x = fxaaEnabled, y = bloomStrength, z = ssaoStrength, w = colorGradeEnabled
     highp vec4 invSceneSize;  // x = 1/sceneW, y = 1/sceneH, z = exposure, w = vignetteStrength
-    mediump vec4 extraParams; // x = inspectDofStrength, y = sniperScopeBlend, z = chromaticAbStrength, w = timeSec
+    mediump vec4 extraParams; // x = inspectDofStrength, y = sniperScopeBlend, z = chromaticAbStrength, w = flashbangBlind
 } pc;
 
 layout(location = 0) in highp vec2 inUv;
@@ -115,12 +115,14 @@ void main() {
     float inspectDof = clamp(pc.extraParams.x, 0.0, 1.0);
     float scopeBlend = clamp(pc.extraParams.y, 0.0, 1.0);
     float chromaAmt  = clamp(pc.extraParams.z, 0.0, 1.0);
+    float flashBlind = clamp(pc.extraParams.w, 0.0, 1.0);
     bool isViewmodelPx = (centerTap.a > 0.5);
 
-    vec3 hdr;
+    // Run FXAA first so world geometry edges stay crisp even during recoil blur / inspect DoF
+    vec3 baseHdr = fxaaOn ? sampleFxaa(inUv, pc.invSceneSize.xy) : centerTap.rgb;
+    vec3 hdr = baseHdr;
+
     if (inspectDof > 0.01 && !isViewmodelPx) {
-        // Lightweight TBDR cinematic Inspect Depth-of-Field: blur background world pixels while
-        // keeping the foreground weapon & operator hands 100% razor-sharp (rejecting viewmodel taps).
         highp vec2 radius = pc.invSceneSize.xy * (3.6 * inspectDof);
         const vec2 kPoisson[8] = vec2[8](
             vec2( 1.000,  0.000), vec2(-1.000,  0.000),
@@ -128,7 +130,7 @@ void main() {
             vec2( 0.707,  0.707), vec2(-0.707,  0.707),
             vec2( 0.707, -0.707), vec2(-0.707, -0.707)
         );
-        vec3 acc = centerTap.rgb * 1.4;
+        vec3 acc = baseHdr * 1.4;
         float wSum = 1.4;
         for (int i = 0; i < 8; ++i) {
             vec4 s = texture(sceneTex, inUv + kPoisson[i] * radius);
@@ -137,25 +139,20 @@ void main() {
             wSum += bgWeight;
         }
         vec3 blurredBg = acc / max(wSum, 0.001);
-        hdr = mix(centerTap.rgb, blurredBg, inspectDof);
+        hdr = mix(baseHdr, blurredBg, inspectDof);
     } else if (blurAmt > 0.005) {
-        // Subtle 3-tap radial recoil blur when firing
         highp vec2 stepUv = delta * (blurAmt * 0.010);
-        hdr  = centerTap.rgb * 0.56;
+        hdr  = baseHdr * 0.56;
         hdr += texture(sceneTex, inUv - stepUv).rgb * 0.27;
         hdr += texture(sceneTex, inUv - stepUv * 2.0).rgb * 0.17;
-    } else if (fxaaOn) {
-        hdr = sampleFxaa(inUv, pc.invSceneSize.xy);
-    } else {
-        hdr = centerTap.rgb;
     }
 
-    // Subtle Warzone combat/sniper lens edge chromatic aberration (only active during recoil, damage, or scoped)
-    float activeChroma = max(chromaAmt * 0.0042, scopeBlend * 0.0028);
-    if (activeChroma > 0.0002 && dist > 0.18) {
-        highp vec2 caOff = delta * (activeChroma * smoothstep(0.18, 0.65, dist));
-        hdr.r = mix(hdr.r, texture(sceneTex, inUv + caOff).r, 0.65);
-        hdr.b = mix(hdr.b, texture(sceneTex, inUv - caOff).b, 0.65);
+    // Concussion / flashbang radial shockwave & chromatic dispersion
+    float activeChroma = max(max(chromaAmt * 0.0042, scopeBlend * 0.0028), flashBlind * 0.0095);
+    if (activeChroma > 0.0002 && dist > 0.14) {
+        highp vec2 caOff = delta * (activeChroma * smoothstep(0.14, 0.65, dist));
+        hdr.r = mix(hdr.r, texture(sceneTex, inUv + caOff).r, 0.68);
+        hdr.b = mix(hdr.b, texture(sceneTex, inUv - caOff).b, 0.68);
     }
 
     // Apply Half-Res SSAO (Ultra tier only)
@@ -203,6 +200,11 @@ void main() {
         float dirAlign = 0.5 + 0.5 * cos(pxAngle - float(pc.params.w));
         float redAmt = dmg * edgeMask * (0.38 + 0.62 * pow(dirAlign, 2.0));
         col = mix(col, vec3(0.76, 0.04, 0.03), clamp(redAmt * 0.68, 0.0, 0.72));
+    }
+
+    // Flashbang / stun grenade overexposure blind fade
+    if (flashBlind > 0.005) {
+        col = mix(col, vec3(0.96, 0.97, 1.0), clamp(flashBlind * 0.92, 0.0, 0.94));
     }
 
     // Gamma correction when swapchain surface is non-sRGB

@@ -19,13 +19,26 @@ void FpsController::reset(glm::vec3 spawnPos, f32 yawRadians) noexcept {
     m_prevStepBucket = 0.0f;
     m_slideTimer = 0.0f;
     m_slideCooldown = 0.0f;
+    m_tacSprintStamina = kMaxTacStamina;
+    m_tacLatchTimer = 0.0f;
+    m_diveTimer = 0.0f;
+    m_diveCooldown = 0.0f;
+    m_mantleTimer = 0.0f;
+    m_mantleStart = glm::vec3(0.0f);
+    m_mantleEnd = glm::vec3(0.0f);
     m_crouching = false;
+    m_prone = false;
     m_sprinting = false;
+    m_tacSprinting = false;
+    m_mantling = false;
     m_grounded = true;
     m_prevGrounded = true;
     m_prevCrouchHeld = false;
+    m_prevSprintHeld = false;
     m_prevAdsHeld = false;
     m_slideJustStarted = false;
+    m_diveJustStarted = false;
+    m_mantleJustStarted = false;
     m_footstepTriggered = false;
     m_adsJustToggled = false;
     m_landedThisFrame = false;
@@ -49,8 +62,11 @@ void FpsController::update(f32 dt, const InputState& input, PhysicsWorld& physic
     dt = std::clamp(dt, 0.0001f, 0.05f);
     m_totalTime += dt;
     m_slideJustStarted = false;
+    m_diveJustStarted = false;
+    m_mantleJustStarted = false;
     m_footstepTriggered = false;
     m_landedThisFrame = false;
+    const bool adsJustPressed = input.adsHeld && !m_prevAdsHeld;
     m_adsJustToggled = (input.adsHeld != m_prevAdsHeld);
     m_prevAdsHeld = input.adsHeld;
     m_fireShakeTimer = std::max(0.0f, m_fireShakeTimer - dt);
@@ -87,61 +103,214 @@ void FpsController::update(f32 dt, const InputState& input, PhysicsWorld& physic
     const f32 horizSpeed = glm::length(glm::vec2(m_velocity.x, m_velocity.z));
 
     m_slideCooldown = std::max(0.0f, m_slideCooldown - dt);
+    m_diveCooldown = std::max(0.0f, m_diveCooldown - dt);
+    m_tacLatchTimer = std::max(0.0f, m_tacLatchTimer - dt);
+
+    const bool sprintJustPressed = input.sprint && !m_prevSprintHeld;
+    m_prevSprintHeld = input.sprint;
+    if (sprintJustPressed && input.moveY > 0.25f) {
+        if (m_tacLatchTimer > 0.0f) {
+            // Double-tap Sprint toggles immediate Tac Sprint if stamina available
+            m_tacSprinting = (m_tacSprintStamina > 0.25f);
+        }
+        m_tacLatchTimer = 0.34f;
+    }
 
     const bool crouchJustPressed = input.crouchOrSlide && !m_prevCrouchHeld;
     m_prevCrouchHeld = input.crouchOrSlide;
 
-    if (crouchJustPressed && m_grounded && horizSpeed > 5.4f && m_slideCooldown <= 0.0f && m_slideTimer <= 0.0f) {
-        m_slideTimer = 0.55f;
-        m_slideCooldown = 0.85f;
+    // Smooth Mantle / Vault arc override
+    if (m_mantling) {
+        constexpr f32 kMantleDur = 0.34f;
+        m_mantleTimer += dt;
+        const f32 u = std::clamp(m_mantleTimer / kMantleDur, 0.0f, 1.0f);
+        const f32 easeY = u < 0.6f ? (u / 0.6f) : 1.0f;
+        const f32 easeXZ = std::max(0.0f, (u - 0.12f) / 0.88f);
+        const glm::vec3 curPos(
+            glm::mix(m_mantleStart.x, m_mantleEnd.x, easeXZ),
+            glm::mix(m_mantleStart.y, m_mantleEnd.y, easeY * easeY * (3.0f - 2.0f * easeY)),
+            glm::mix(m_mantleStart.z, m_mantleEnd.z, easeXZ));
+        physics.teleportCharacter(curPos);
+        m_position = physics.characterPosition();
+        m_velocity = glm::vec3(0.0f);
+        m_grounded = false;
+        m_crouching = false;
+        m_prone = false;
+        m_sprinting = false;
+        m_tacSprinting = false;
+        m_eyeHeight = glm::mix(m_eyeHeight, 1.48f, 1.0f - std::exp(-16.0f * dt));
+        m_currentFovDeg = glm::mix(m_currentFovDeg, 77.0f, 1.0f - std::exp(-14.0f * dt));
+        if (u >= 1.0f) {
+            m_mantling = false;
+            m_mantleTimer = 0.0f;
+        }
+        return;
+    }
+
+    // Prone toggle & wake-up triggers
+    if (input.pronePressed && m_slideTimer <= 0.0f && m_diveTimer <= 0.0f) {
+        if (m_tacSprinting || (m_sprinting && horizSpeed > 6.8f)) {
+            // Sprint/Tac-Sprint + Prone button triggers Dolphin Dive!
+            m_diveTimer = 0.65f;
+            m_diveCooldown = 1.05f;
+            const glm::vec3 diveDir = (glm::length(wishDir) > 0.05f) ? glm::normalize(wishDir) : flatForward;
+            m_slideVel = diveDir * 10.6f;
+            m_prone = true;
+            m_crouching = false;
+            m_sprinting = false;
+            m_tacSprinting = false;
+            m_diveJustStarted = true;
+            m_landingVel -= 0.45f;
+            physics.updateCharacter(dt, m_slideVel, false, false, m_slideVel, true, true, true, m_slideVel + glm::vec3(0.0f, 4.1f, 0.0f));
+            m_position = physics.characterPosition();
+            m_velocity = physics.characterVelocity();
+            return;
+        }
+        m_prone = !m_prone;
+        if (m_prone) {
+            m_crouching = false;
+            m_sprinting = false;
+            m_tacSprinting = false;
+        }
+    }
+
+    // Explicit Dive trigger (e.g. X key or double-tap crouch while sprinting)
+    if (input.divePressed && m_grounded && m_diveCooldown <= 0.0f && m_diveTimer <= 0.0f && (m_sprinting || m_tacSprinting || horizSpeed > 5.8f)) {
+        m_diveTimer = 0.65f;
+        m_diveCooldown = 1.05f;
+        const glm::vec3 diveDir = (glm::length(wishDir) > 0.05f) ? glm::normalize(wishDir) : flatForward;
+        m_slideVel = diveDir * 10.6f;
+        m_prone = true;
+        m_crouching = false;
+        m_sprinting = false;
+        m_tacSprinting = false;
+        m_slideTimer = 0.0f;
+        m_diveJustStarted = true;
+        m_landingVel -= 0.45f;
+        physics.updateCharacter(dt, m_slideVel, false, false, m_slideVel, true, true, true, m_slideVel + glm::vec3(0.0f, 4.1f, 0.0f));
+        m_position = physics.characterPosition();
+        m_velocity = physics.characterVelocity();
+        return;
+    }
+
+    if (m_diveTimer > 0.0f) {
+        m_diveTimer = std::max(0.0f, m_diveTimer - dt);
+        m_prone = true;
+        m_crouching = false;
+        m_sprinting = false;
+        m_tacSprinting = false;
+        const f32 decay = std::exp(-2.6f * dt);
+        m_slideVel.x *= decay;
+        m_slideVel.z *= decay;
+    }
+
+    // Tactical Slide trigger
+    if (m_diveTimer <= 0.0f && crouchJustPressed && m_grounded && horizSpeed > 5.4f && m_slideCooldown <= 0.0f && m_slideTimer <= 0.0f) {
+        m_slideTimer = 0.58f;
+        m_slideCooldown = 0.80f;
         const glm::vec3 slideDir = (glm::length(wishDir) > 0.05f) ? glm::normalize(wishDir) : flatForward;
-        m_slideVel = slideDir * 11.8f;
+        m_slideVel = slideDir * (m_tacSprinting ? 12.6f : 11.6f);
+        m_prone = false;
+        m_tacSprinting = false;
         m_slideJustStarted = true;
+    }
+
+    // Warzone Slide-Cancel: Jump OR ADS tap immediately cancels slide and resets tactical readiness
+    if (m_slideTimer > 0.0f && (input.jumpPressed || adsJustPressed)) {
+        m_slideTimer = 0.0f;
+        m_slideCooldown = 0.22f;
+        m_crouching = false;
+        m_prone = false;
+        m_desiredHorizVel = wishDir * 6.8f;
+        addCameraKick(0.022f, 0.0f, -0.025f);
     }
 
     if (m_slideTimer > 0.0f) {
         m_slideTimer = std::max(0.0f, m_slideTimer - dt);
         m_crouching = true;
+        m_prone = false;
         m_sprinting = false;
-        const f32 decay = std::exp(-3.2f * dt);
+        m_tacSprinting = false;
+        const f32 decay = std::exp(-3.1f * dt);
         m_slideVel.x *= decay;
         m_slideVel.z *= decay;
-    } else {
-        m_crouching = input.crouchOrSlide;
-        m_sprinting = input.sprint && !m_crouching && !input.adsHeld && !input.fireHeld && (input.moveY > 0.1f);
-        const f32 maxSpeed = m_crouching ? 3.2f : (m_sprinting ? 7.8f : 5.2f);
+    } else if (m_diveTimer <= 0.0f) {
+        if (input.jumpPressed || (input.sprint && input.moveY > 0.5f && !input.adsHeld && !input.fireHeld)) {
+            m_prone = false;
+        }
+        m_crouching = !m_prone && input.crouchOrSlide;
+        const bool canSprint = !m_crouching && !m_prone && !input.adsHeld && !input.fireHeld && (input.moveY > 0.2f);
+        const bool wantsBaseSprint = canSprint && (input.sprint || input.tacSprint);
+
+        if (wantsBaseSprint && (input.tacSprint || m_tacSprinting) && m_tacSprintStamina > 0.08f) {
+            m_tacSprinting = true;
+            m_sprinting = true;
+            m_tacSprintStamina = std::max(0.0f, m_tacSprintStamina - dt);
+        } else {
+            m_tacSprinting = false;
+            m_sprinting = wantsBaseSprint;
+            m_tacSprintStamina = std::min(kMaxTacStamina, m_tacSprintStamina + dt * (wantsBaseSprint ? 0.35f : 1.05f));
+        }
+
+        const f32 maxSpeed = m_prone ? 2.15f
+            : (m_crouching ? 3.25f
+                : (m_tacSprinting ? 9.15f
+                    : (m_sprinting ? 7.65f : (input.adsHeld ? 3.85f : 5.25f))));
         const glm::vec3 targetVel = wishDir * maxSpeed;
-        const f32 accelRate = m_grounded ? 18.0f : 5.5f;
+        const f32 accelRate = m_grounded ? 18.5f : 5.5f;
         const f32 alpha = 1.0f - std::exp(-accelRate * dt);
         m_desiredHorizVel.x = glm::mix(m_desiredHorizVel.x, targetVel.x, alpha);
         m_desiredHorizVel.z = glm::mix(m_desiredHorizVel.z, targetVel.z, alpha);
     }
 
-    const bool wantsJump = input.jumpPressed && m_grounded;
-    if (wantsJump) {
-        m_slideTimer = 0.0f;
+    // Ledge Mantle / Vault check before normal jump when moving forward against waist-chest cover
+    bool wantsJump = false;
+    if (input.jumpPressed && !m_prone && m_diveTimer <= 0.0f) {
+        if (input.moveY > 0.15f) {
+            f32 ledgeY = 0.0f;
+            glm::vec3 landPos{0.0f};
+            if (physics.probeMantleLedge(m_position, flatForward, ledgeY, landPos)) {
+                (void)ledgeY;
+                m_mantling = true;
+                m_mantleTimer = 0.0f;
+                m_mantleStart = m_position;
+                m_mantleEnd = landPos;
+                m_mantleJustStarted = true;
+                m_slideTimer = 0.0f;
+                m_crouching = false;
+                m_prone = false;
+                addCameraKick(-0.045f, 0.0f, 0.040f);
+            }
+        }
+        if (!m_mantling && m_grounded) {
+            wantsJump = true;
+        }
     }
 
-    physics.updateCharacter(dt, m_desiredHorizVel, wantsJump, m_crouching, m_slideVel, m_slideTimer > 0.0f);
+    physics.updateCharacter(dt, m_desiredHorizVel, wantsJump, m_crouching, m_slideVel,
+                            (m_slideTimer > 0.0f || m_diveTimer > 0.0f), m_prone, false, glm::vec3(0.0f));
 
     m_position = physics.characterPosition();
     m_velocity = physics.characterVelocity();
     m_prevGrounded = m_grounded;
     m_grounded = physics.isCharacterGrounded();
     m_crouching = physics.isCharacterCrouched();
+    m_prone = m_prone || physics.isCharacterProne();
 
     if (!m_prevGrounded && m_grounded) {
         m_landedThisFrame = true;
-        m_landingVel -= 0.72f;
+        m_landingVel -= (m_diveTimer > 0.0f) ? 1.10f : 0.72f;
     }
 
-    const f32 targetEye = (m_slideTimer > 0.0f) ? 0.88f : (m_crouching ? 1.00f : 1.66f);
+    const f32 targetEye = m_prone ? 0.50f : ((m_slideTimer > 0.0f) ? 0.86f : (m_crouching ? 1.00f : 1.66f));
     m_eyeHeight = glm::mix(m_eyeHeight, targetEye, 1.0f - std::exp(-14.0f * dt));
 
-    const f32 targetFov = input.adsHeld ? m_adsFovTarget : (m_slideTimer > 0.0f ? 82.0f : 75.0f);
+    const f32 targetFov = input.adsHeld ? m_adsFovTarget
+        : (m_slideTimer > 0.0f ? 82.0f
+            : (m_tacSprinting || m_diveTimer > 0.0f ? 80.5f : (m_sprinting ? 77.5f : 75.0f)));
     m_currentFovDeg = glm::mix(m_currentFovDeg, targetFov, 1.0f - std::exp(-16.0f * dt));
 
-    if (m_grounded && m_slideTimer <= 0.0f) {
+    if (m_grounded && m_slideTimer <= 0.0f && m_diveTimer <= 0.0f) {
         const f32 curHoriz = glm::length(glm::vec2(m_velocity.x, m_velocity.z));
         if (curHoriz > 0.8f) {
             m_walkPhase += curHoriz * dt * 1.55f;

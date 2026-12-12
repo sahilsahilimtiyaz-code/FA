@@ -43,7 +43,12 @@ enum class AnimClipState : u8 {
     SwapOut = 5,
     SwapIn = 6,
     Inspect = 7,
-    Count = 8,
+    StrafeLeft = 8,
+    StrafeRight = 9,
+    WalkBack = 10,
+    Death1 = 11,
+    Death2 = 12,
+    Count = 13,
 };
 
 struct BoneTRS {
@@ -152,6 +157,9 @@ public:
 
     // Zero-allocation per-frame evaluation (evaluates active + blending poses, fires frame-exact notetracks,
     // updates 64-bone skinning palette, and extracts tag_camera rotation/dip deltas)
+    void setPlaybackRate(f32 rate) noexcept { m_playbackRate = rate; }
+    void clearAdditiveRotations() noexcept;
+    void setAdditiveBoneRotation(i32 boneIdx, const glm::quat& delta) noexcept;
     void update(f32 dt) noexcept;
 
     AnimClipState currentState() const noexcept { return m_state; }
@@ -185,12 +193,15 @@ private:
     f32 m_prevTimeSec = 0.0f;
     f32 m_blendTimer = 0.0f;
     f32 m_blendDuration = 0.0f;
+    f32 m_playbackRate = 1.0f;
     bool m_clipFinished = false;
     bool m_notetracksSuppressed = false;
 
     std::array<BoneTRS, kMaxSkeletonBones> m_fromPose{};
     std::array<BoneTRS, kMaxSkeletonBones> m_currPose{};
     std::array<BoneTRS, kMaxSkeletonBones> m_blendedPose{};
+    std::array<glm::quat, kMaxSkeletonBones> m_additiveRotations{};
+    bool m_hasAdditiveRotations = false;
     std::array<glm::mat4, kMaxSkeletonBones> m_globalMatrices{};
     std::array<glm::mat4, kMaxSkeletonBones> m_skinMatrices{};
     CameraBoneDelta m_cameraDelta{};
