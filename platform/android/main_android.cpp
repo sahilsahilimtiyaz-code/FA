@@ -57,11 +57,20 @@ struct TouchState {
     g68::f32 lookLastY = 0.0f;
 };
 
+struct AThermalManager;
+using PFN_AThermal_acquireManager = AThermalManager* (*)();
+using PFN_AThermal_releaseManager = void (*)(AThermalManager*);
+using PFN_AThermal_getThermalHeadroom = float (*)(AThermalManager*, int32_t);
+
 struct AndroidRuntime {
     std::unique_ptr<g68::AndroidServices> services;
     std::unique_ptr<g68::EngineApp> engine;
     g68::InputState input;
     TouchState touch;
+    AThermalManager* thermalMgr = nullptr;
+    PFN_AThermal_releaseManager fnReleaseThermal = nullptr;
+    PFN_AThermal_getThermalHeadroom fnGetThermalHeadroom = nullptr;
+    g68::f32 thermalPollTimer = 10.0f;
     g68::u32 lastAppliedFps = 0;
     bool animating = false;
     bool initialized = false;
@@ -349,6 +358,17 @@ void android_main(struct android_app* app) {
     rt.services = std::make_unique<g68::AndroidServices>(app->activity->assetManager, dataPath);
     rt.engine = std::make_unique<g68::EngineApp>();
 
+    if (auto fnAcquire = reinterpret_cast<PFN_AThermal_acquireManager>(
+            dlsym(RTLD_DEFAULT, "AThermal_acquireManager"))) {
+        rt.fnReleaseThermal = reinterpret_cast<PFN_AThermal_releaseManager>(
+            dlsym(RTLD_DEFAULT, "AThermal_releaseManager"));
+        rt.fnGetThermalHeadroom = reinterpret_cast<PFN_AThermal_getThermalHeadroom>(
+            dlsym(RTLD_DEFAULT, "AThermal_getThermalHeadroom"));
+        if (rt.fnGetThermalHeadroom) {
+            rt.thermalMgr = fnAcquire();
+        }
+    }
+
     app->userData = &rt;
     app->onAppCmd = onAppCmd;
 
@@ -403,6 +423,18 @@ void android_main(struct android_app* app) {
             const g68::f32 dt = std::chrono::duration<g68::f32>(now - prevTime).count();
             prevTime = now;
 
+            // ADPF Thermal Governance: poll single-threaded at most once per 10s (Android power guideline)
+            if (rt.thermalMgr && rt.fnGetThermalHeadroom) {
+                rt.thermalPollTimer += dt;
+                if (rt.thermalPollTimer >= 10.0f) {
+                    rt.thermalPollTimer = 0.0f;
+                    const float headroom = rt.fnGetThermalHeadroom(rt.thermalMgr, 5);
+                    if (!std::isnan(headroom)) {
+                        rt.engine->setAdpfThermalHeadroom(headroom);
+                    }
+                }
+            }
+
             rt.engine->tick(dt, rt.input);
 
             const g68::u32 desiredFps = rt.engine->targetFrameRate();
@@ -416,5 +448,9 @@ void android_main(struct android_app* app) {
     if (rt.initialized) {
         rt.engine->shutdown(*rt.services);
         rt.initialized = false;
+    }
+    if (rt.thermalMgr && rt.fnReleaseThermal) {
+        rt.fnReleaseThermal(rt.thermalMgr);
+        rt.thermalMgr = nullptr;
     }
 }

@@ -28,6 +28,7 @@ function(g68_add_shader_compilation TARGET_NAME OUTPUT_DIR ANDROID_ASSETS_DIR)
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/ssao_blur.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_down.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/bloom_blur.frag"
+        "${CMAKE_CURRENT_SOURCE_DIR}/shaders/temporal_resolve.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/resolve.vert"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/resolve.frag"
         "${CMAKE_CURRENT_SOURCE_DIR}/shaders/hud.vert"

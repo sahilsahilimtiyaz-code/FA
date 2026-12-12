@@ -21,6 +21,10 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     mat4 invViewProj;
     vec4 inspectParams;
     uvec4 lightingFlags;
+    mat4 prevViewProj;
+    mat4 unjitteredInvViewProj;
+    vec4 shZH3;
+    vec4 temporalParams;
 } frame;
 
 layout(location = 0) out vec2 outUv;

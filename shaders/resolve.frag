@@ -10,37 +10,53 @@ layout(set = 0, binding = 2) uniform mediump sampler2D ssaoTex;
 layout(push_constant) uniform ResolvePush {
     highp mat4 preTransform;
     highp vec4 params;       // x = encodeSrgb, y = shootBlur, z = damageVignette, w = damageAngleRad
-    mediump vec4 postParams; // x = fxaaEnabled, y = bloomStrength, z = ssaoStrength, w = colorGradeEnabled
-    highp vec4 invSceneSize;  // x = 1/sceneW, y = 1/sceneH, z = exposure, w = vignetteStrength
+    mediump vec4 postParams; // x = flags (bit0=fxaa, bit1=grade), y = bloomStrength, z = ssaoStrength, w = scopeParallaxX
+    highp vec4 invSceneSize; // x = 1/sceneW, y = 1/sceneH, z = exposure, w = scopeParallaxY
     mediump vec4 extraParams; // x = inspectDofStrength, y = sniperScopeBlend, z = chromaticAbStrength, w = flashbangBlind
 } pc;
 
 layout(location = 0) in highp vec2 inUv;
 layout(location = 0) out mediump vec4 outColor;
 
-// Warzone PC AgX-inspired Filmic Tone Mapping (rich shadow contrast + creamy highlight desaturation)
-vec3 warzoneFilmicAgx(vec3 x) {
-    // Soft inset matrix prevents oversaturated neon clip on bright muzzle flashes & sunlit sky
+float luma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+// Lifted IW9 Filmic ACES/AgX Tone Mapping: rich sunlight punch + preserved shadow readability (NO black crush)
+vec3 warzoneFilmicLifted(vec3 x) {
+    // Subtle dark floor lift + soft gamut inset prevents oversaturated neon clip while lifting interior readability
     const mat3 inset = mat3(
-        0.856, 0.095, 0.049,
-        0.048, 0.876, 0.076,
-        0.032, 0.078, 0.890);
+        0.880, 0.078, 0.042,
+        0.042, 0.896, 0.062,
+        0.028, 0.064, 0.908);
     const mat3 outset = mat3(
-        1.178, -0.123, -0.055,
-       -0.061,  1.153, -0.092,
-       -0.037, -0.097,  1.134);
+        1.144, -0.100, -0.044,
+       -0.052,  1.124, -0.072,
+       -0.032, -0.080,  1.112);
     vec3 v = max(inset * x, vec3(0.0));
     const float a = 2.51;
-    const float b = 0.03;
+    const float b = 0.035;
     const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
+    const float d = 0.56;
+    const float e = 0.12;
     v = clamp((v * (a * v + b)) / (v * (c * v + d) + e), 0.0, 1.0);
     return clamp(outset * v, 0.0, 1.0);
 }
 
-float luma(vec3 c) {
-    return dot(c, vec3(0.299, 0.587, 0.114));
+// FidelityFX RCAS / CAS Contrast-Adaptive Sharpening on reconstructed HDR/linear buffer
+vec3 applyFidelityRcas(highp vec2 uv, highp vec2 invSize, vec3 centerCol, float sharpness) {
+    vec3 top   = texture(sceneTex, uv + vec2( 0.0, -invSize.y)).rgb;
+    vec3 bot   = texture(sceneTex, uv + vec2( 0.0,  invSize.y)).rgb;
+    vec3 left  = texture(sceneTex, uv + vec2(-invSize.x,  0.0)).rgb;
+    vec3 right = texture(sceneTex, uv + vec2( invSize.x,  0.0)).rgb;
+
+    float minG = min(centerCol.g, min(min(top.g, bot.g), min(left.g, right.g)));
+    float maxG = max(centerCol.g, max(max(top.g, bot.g), max(left.g, right.g)));
+    float dMin = max(minG, 0.001);
+    float dMax = max(1.0 - maxG, 0.001);
+    float amp  = clamp(min(dMin, dMax) / max(maxG, 0.001), 0.0, 1.0);
+    float w    = -sqrt(amp) * mix(0.0, 0.145, clamp(sharpness, 0.0, 1.0));
+    return max((centerCol + (top + bot + left + right) * w) / max(1.0 + 4.0 * w, 0.01), vec3(0.0));
 }
 
 // Lightweight Mobile FXAA 3.11 edge antialiasing
@@ -71,8 +87,7 @@ vec3 sampleFxaa(highp vec2 uv, highp vec2 invSize) {
 
     float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 0.0078125);
     highp float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
-    highp vec2 dirH = dir;
-    highp vec2 stepDir = clamp(dirH * rcpDirMin, vec2(-5.0), vec2(5.0)) * invSize;
+    highp vec2 stepDir = clamp(dir * rcpDirMin, vec2(-5.0), vec2(5.0)) * invSize;
 
     vec3 rgbA = 0.5 * (
         texture(sceneTex, uv + stepDir * (1.0 / 3.0 - 0.5)).rgb +
@@ -85,41 +100,58 @@ vec3 sampleFxaa(highp vec2 uv, highp vec2 invSize) {
     return (lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB;
 }
 
-// Gritty Warzone PC (IW9) Tactical Color Grade (cool steel shadows, crisp contrast, warm desert/urban highlights)
-vec3 warzoneColorGrade(vec3 c) {
-    float lum = luma(c);
-    vec3 shadowTint = vec3(0.93, 0.97, 1.05);
-    vec3 midTint    = vec3(1.01, 1.00, 0.98);
-    vec3 hiTint     = vec3(1.05, 1.01, 0.95);
-    vec3 grade = mix(shadowTint, midTint, smoothstep(0.04, 0.42, lum));
-    grade = mix(grade, hiTint, smoothstep(0.42, 0.90, lum));
-    c *= grade;
-    // Crisp S-curve micro-contrast without crushing shadow readability
-    c = clamp((c - 0.5) * 1.10 + 0.5, 0.0, 1.0);
-    float gLum = luma(c);
-    return clamp(mix(vec3(gLum), c, 1.05), 0.0, 1.0);
+// Perceptual-domain IW9 Split-Tone & Micro-Contrast (smooth S-curve around perceptual gamma, ZERO shadow black crush!)
+vec3 warzonePerceptualGrade(vec3 cLin) {
+    vec3 p = pow(max(cLin, vec3(0.0)), vec3(1.0 / 2.2));
+    float lum = luma(p);
+    vec3 shadowTint = vec3(0.96, 0.99, 1.04);
+    vec3 midTint    = vec3(1.01, 1.00, 0.99);
+    vec3 hiTint     = vec3(1.04, 1.01, 0.96);
+    vec3 grade = mix(shadowTint, midTint, smoothstep(0.08, 0.48, lum));
+    grade = mix(grade, hiTint, smoothstep(0.48, 0.92, lum));
+    p *= grade;
+    // Gentle smoothstep filmlook blend preserving shadow toe > 0
+    vec3 scurve = p * p * (3.0 - 2.0 * p);
+    p = mix(p, scurve, 0.14);
+    float gLum = luma(p);
+    p = clamp(mix(vec3(gLum), p, 1.06), 0.0, 1.0);
+    return pow(p, vec3(2.2));
 }
 
 void main() {
-    bool fxaaOn   = (pc.postParams.x > 0.5);
+    float flagBits = pc.postParams.x;
+    bool gradeOn  = (flagBits >= 1.5);
+    bool fxaaOn   = ((flagBits - (gradeOn ? 2.0 : 0.0)) >= 0.5);
     float bloomSt = pc.postParams.y;
     float ssaoSt  = pc.postParams.z;
-    bool gradeOn  = (pc.postParams.w > 0.5);
 
     highp vec2 center = vec2(0.5, 0.5);
     highp vec2 delta = inUv - center;
     float dist = length(delta);
     float blurAmt = pc.params.y;
 
-    vec4 centerTap = texture(sceneTex, inUv);
     float inspectDof = clamp(pc.extraParams.x, 0.0, 1.0);
     float scopeBlend = clamp(pc.extraParams.y, 0.0, 1.0);
     float chromaAmt  = clamp(pc.extraParams.z, 0.0, 1.0);
     float flashBlind = clamp(pc.extraParams.w, 0.0, 1.0);
+
+    // IW9 Fake-PiP Parallax Scope distortion inside optic glass radius (0.39)
+    highp vec2 sampleUv = inUv;
+    highp float aspect = pc.invSceneSize.y / max(pc.invSceneSize.x, 1e-6);
+    highp vec2 aspectDelta = vec2(delta.x * aspect, delta.y);
+    float scopeR = length(aspectDelta);
+    if (scopeBlend > 0.01 && scopeR < 0.395) {
+        float fish = 1.0 - smoothstep(0.0, 0.395, scopeR);
+        sampleUv = clamp(inUv - delta * (0.085 * scopeBlend * fish), vec2(0.002), vec2(0.998));
+    }
+
+    vec4 centerTap = texture(sceneTex, sampleUv);
     bool isViewmodelPx = (centerTap.a > 0.5);
 
-    // Run FXAA first so world geometry edges stay crisp even during recoil blur / inspect DoF
-    vec3 baseHdr = fxaaOn ? sampleFxaa(inUv, pc.invSceneSize.xy) : centerTap.rgb;
+    vec3 baseHdr = fxaaOn ? sampleFxaa(sampleUv, pc.invSceneSize.xy) : centerTap.rgb;
+    if (blurAmt < 0.05 && inspectDof < 0.05) {
+        baseHdr = applyFidelityRcas(sampleUv, pc.invSceneSize.xy, baseHdr, 0.52);
+    }
     vec3 hdr = baseHdr;
 
     if (inspectDof > 0.01 && !isViewmodelPx) {
@@ -133,7 +165,7 @@ void main() {
         vec3 acc = baseHdr * 1.4;
         float wSum = 1.4;
         for (int i = 0; i < 8; ++i) {
-            vec4 s = texture(sceneTex, inUv + kPoisson[i] * radius);
+            vec4 s = texture(sceneTex, sampleUv + kPoisson[i] * radius);
             float bgWeight = (s.a < 0.5) ? 1.0 : 0.0;
             acc += s.rgb * bgWeight;
             wSum += bgWeight;
@@ -141,54 +173,57 @@ void main() {
         vec3 blurredBg = acc / max(wSum, 0.001);
         hdr = mix(baseHdr, blurredBg, inspectDof);
     } else if (blurAmt > 0.005) {
-        highp vec2 stepUv = delta * (blurAmt * 0.010);
-        hdr  = baseHdr * 0.56;
-        hdr += texture(sceneTex, inUv - stepUv).rgb * 0.27;
-        hdr += texture(sceneTex, inUv - stepUv * 2.0).rgb * 0.17;
+        highp vec2 stepUv = delta * (blurAmt * 0.009);
+        hdr  = baseHdr * 0.58;
+        hdr += texture(sceneTex, sampleUv - stepUv).rgb * 0.26;
+        hdr += texture(sceneTex, sampleUv - stepUv * 2.0).rgb * 0.16;
     }
 
-    // Concussion / flashbang radial shockwave & chromatic dispersion
-    float activeChroma = max(max(chromaAmt * 0.0042, scopeBlend * 0.0028), flashBlind * 0.0095);
+    // Concussion / flashbang / optic edge chromatic dispersion
+    float activeChroma = max(max(chromaAmt * 0.0040, scopeBlend * 0.0032), flashBlind * 0.0095);
     if (activeChroma > 0.0002 && dist > 0.14) {
         highp vec2 caOff = delta * (activeChroma * smoothstep(0.14, 0.65, dist));
-        hdr.r = mix(hdr.r, texture(sceneTex, inUv + caOff).r, 0.68);
-        hdr.b = mix(hdr.b, texture(sceneTex, inUv - caOff).b, 0.68);
+        hdr.r = mix(hdr.r, texture(sceneTex, sampleUv + caOff).r, 0.68);
+        hdr.b = mix(hdr.b, texture(sceneTex, sampleUv - caOff).b, 0.68);
     }
 
-    // Apply Half-Res SSAO (Ultra tier only)
+    // Ambient-Weighted GTAO + Screen-Space Contact Shadows (bright sunlit faces stay 100% crisp)
     if (ssaoSt > 0.005) {
-        float ao = texture(ssaoTex, inUv).r;
-        hdr *= mix(1.0, ao, ssaoSt);
+        vec2 aoSss = texture(ssaoTex, inUv).rg;
+        float hdrLum = luma(hdr);
+        float ambientMask = 1.0 - smoothstep(0.32, 1.15, hdrLum);
+        hdr *= mix(1.0, aoSss.r, ssaoSt * (0.28 + 0.72 * ambientMask));
+        hdr *= mix(1.0, aoSss.g, 0.45);
     }
 
-    // Add Quarter-Res Kawase HDR Bloom
+    // Add 13-Tap Karis-Weighted Kawase HDR Bloom
     if (bloomSt > 0.005) {
         vec3 bloom = texture(bloomTex, inUv).rgb;
         hdr += bloom * bloomSt;
     }
 
-    // Gritty Warzone PC Exposure + AgX-inspired Filmic Tone Mapping
-    float exposure = (pc.invSceneSize.z > 0.05) ? float(pc.invSceneSize.z) : 0.92;
-    vec3 col = warzoneFilmicAgx(hdr * exposure);
+    // Calibrated Daylight Exposure + Lifted IW9 Filmic ACES Tone Mapping
+    float exposure = (pc.invSceneSize.z > 0.05) ? float(pc.invSceneSize.z) : 1.38;
+    vec3 col = warzoneFilmicLifted(hdr * exposure);
 
     if (gradeOn) {
-        col = warzoneColorGrade(col);
+        col = warzonePerceptualGrade(col);
     }
 
-    // Tactical subtle edge vignette
-    float vig = 1.0 - smoothstep(0.48, 0.98, dist) * float(pc.invSceneSize.w);
+    // Subtle edge vignette
+    float vig = 1.0 - smoothstep(0.55, 1.05, dist) * 0.14;
     col *= vig;
 
-    // Authentic Warzone Sniper Optical Lens Vignette & Eyepiece Mask (KATT-AMR 6x / Kar98k 4x)
+    // IW9 Simulated Parallax Scope Shader (dynamic eye-relief shadow ring + emerald lens AR reflection)
     if (scopeBlend > 0.01) {
-        highp float aspect = pc.invSceneSize.y / max(pc.invSceneSize.x, 1e-6);
-        highp vec2 aspectDelta = vec2(delta.x * aspect, delta.y);
-        float scopeR = length(aspectDelta);
-        // Subtle green-cyan AR lens coating rim + razor-sharp black optical tube mask outside lens radius 0.39
-        float lensEdgeShadow = 1.0 - smoothstep(0.31, 0.395, scopeR) * 0.42;
+        highp vec2 eyeOffset = vec2(pc.postParams.w, pc.invSceneSize.w);
+        float parallaxR = length(aspectDelta - eyeOffset);
+        float eyeReliefShadow = 1.0 - smoothstep(0.24, 0.375, parallaxR) * 0.78;
+        float lensEdgeGlint = smoothstep(0.33, 0.382, scopeR) * (1.0 - smoothstep(0.382, 0.398, scopeR));
         float tubeMask = 1.0 - smoothstep(0.382, 0.402, scopeR);
-        vec3 scopedCol = col * lensEdgeShadow * vec3(0.96, 1.01, 0.99);
-        scopedCol *= mix(0.03, 1.0, tubeMask);
+        vec3 scopedCol = col * eyeReliefShadow * vec3(0.97, 1.02, 1.00);
+        scopedCol += vec3(0.05, 0.18, 0.14) * lensEdgeGlint;
+        scopedCol *= mix(0.02, 1.0, tubeMask);
         col = mix(col, scopedCol, scopeBlend);
     }
 

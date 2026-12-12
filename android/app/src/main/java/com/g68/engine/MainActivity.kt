@@ -1,7 +1,9 @@
 package com.g68.engine
 
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.Display
 import android.view.View
 import android.view.WindowInsets
@@ -19,8 +21,18 @@ class MainActivity : GameActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        checkVulkanDeqpSupport()
         applyPreferredRefreshRate(targetHz = 120f)
         hideSystemUi()
+    }
+
+    private fun checkVulkanDeqpSupport() {
+        val hasDeqp2024 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_DEQP_LEVEL, 0x07E80301)
+        } else {
+            false
+        }
+        Log.i("G68Engine", "Vulkan dEQP conformance >= 2024-03-01 (0x07E80301): $hasDeqp2024")
     }
 
     override fun onResume() {

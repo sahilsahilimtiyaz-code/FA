@@ -47,13 +47,26 @@ bool VulkanContext::init(const PlatformServices& platform, bool preferDiscrete) 
         return false;
     }
 
+    u32 maxLoaderApi = VK_API_VERSION_1_1;
+    if (vkEnumerateInstanceVersion) {
+        u32 ver = 0;
+        if (vkEnumerateInstanceVersion(&ver) == VK_SUCCESS) {
+            maxLoaderApi = ver;
+        }
+    }
+#ifdef VK_API_VERSION_1_3
+    const u32 targetApiVersion = (maxLoaderApi >= VK_API_VERSION_1_3) ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1;
+#else
+    const u32 targetApiVersion = VK_API_VERSION_1_1;
+#endif
+
     VkApplicationInfo appInfo{};
     appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     appInfo.pApplicationName = "G68 Mobile FPS Engine";
     appInfo.applicationVersion = VK_MAKE_VERSION(0, 1, 0);
     appInfo.pEngineName = "G68";
     appInfo.engineVersion = VK_MAKE_VERSION(0, 1, 0);
-    appInfo.apiVersion = VK_API_VERSION_1_1;
+    appInfo.apiVersion = targetApiVersion;
 
     std::vector<const char*> extensions = platform.getRequiredVulkanExtensions();
     std::vector<const char*> layers;
@@ -235,8 +248,15 @@ bool VulkanContext::init(const PlatformServices& platform, bool preferDiscrete) 
     vmaFuncs.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
     vmaFuncs.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
 
+    m_apiVersion = std::min(appInfo.apiVersion, m_deviceProps.apiVersion);
+#ifdef VK_API_VERSION_1_3
+    const u32 vmaApi = (m_apiVersion >= VK_API_VERSION_1_3) ? VK_API_VERSION_1_3 : VK_API_VERSION_1_1;
+#else
+    const u32 vmaApi = VK_API_VERSION_1_1;
+#endif
+
     VmaAllocatorCreateInfo allocInfo{};
-    allocInfo.vulkanApiVersion = VK_API_VERSION_1_1;
+    allocInfo.vulkanApiVersion = vmaApi;
     allocInfo.physicalDevice = m_physicalDevice;
     allocInfo.device = m_device;
     allocInfo.instance = m_instance;
@@ -247,9 +267,9 @@ bool VulkanContext::init(const PlatformServices& platform, bool preferDiscrete) 
         return false;
     }
 
-    platform.logInfo("VulkanContext", "Initialized GPU: %s (lazyMem=%d, astc=%d, validation=%d)",
-                     m_deviceProps.deviceName, m_supportsLazilyAllocated ? 1 : 0,
-                     m_supportsAstcLdr ? 1 : 0, m_validationEnabled ? 1 : 0);
+    platform.logInfo("VulkanContext", "Initialized GPU: %s (vk=%u.%u, lazyMem=%d, astc=%d, validation=%d)",
+                     m_deviceProps.deviceName, VK_VERSION_MAJOR(m_apiVersion), VK_VERSION_MINOR(m_apiVersion),
+                     m_supportsLazilyAllocated ? 1 : 0, m_supportsAstcLdr ? 1 : 0, m_validationEnabled ? 1 : 0);
     return true;
 }
 

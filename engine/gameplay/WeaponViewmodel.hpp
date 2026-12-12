@@ -168,6 +168,8 @@ public:
     u32 magAmmo() const noexcept { return m_slots[m_activeSlot].magAmmo; }
     u32 magCapacity() const noexcept { return m_slots[m_activeSlot].spec.magCapacity; }
     u32 reserveAmmo() const noexcept { return m_slots[m_activeSlot].reserveAmmo; }
+    f32 swayX() const noexcept { return m_swayX; }
+    f32 swayY() const noexcept { return m_swayY; }
 
     bool firedThisFrame() const noexcept { return m_firedThisFrame; }
     bool dryFireJustTriggered() const noexcept { return m_dryFireTriggered; }

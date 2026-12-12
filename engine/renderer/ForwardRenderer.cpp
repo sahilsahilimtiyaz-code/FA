@@ -17,6 +17,17 @@ struct MaterialUniform {
     glm::vec4 detailParams;   // x = surfaceClass, y = detailStrength, z = edgeWear, w = grainScale
 };
 
+f32 haltonSeq(u32 index, u32 base) noexcept {
+    f32 f = 1.0f;
+    f32 r = 0.0f;
+    while (index > 0u) {
+        f /= static_cast<f32>(base);
+        r += f * static_cast<f32>(index % base);
+        index /= base;
+    }
+    return r;
+}
+
 std::array<glm::vec4, 6> extractFrustumPlanes(const glm::mat4& vp) noexcept {
     const glm::vec4 r0(vp[0][0], vp[1][0], vp[2][0], vp[3][0]);
     const glm::vec4 r1(vp[0][1], vp[1][1], vp[2][1], vp[3][1]);
@@ -121,8 +132,8 @@ bool ForwardRenderer::initCore(const PlatformServices& platform, bool preferFifo
     m_sceneReady = false;
     m_envCubemapLoaded = false;
 
-    // Default Android mobile GPUs to Balanced 60 FPS (1024x1024 shadows, 85% scale, TBDR transient depth, SSAO OFF)
-    // so midrange Mali/Adreno devices hit locked 60 FPS out of the box (Ultra remains selectable in Settings).
+    // Default Android mobile GPUs to Balanced 60 FPS (1024x1024 shadows, 78% internal -> 100% Temporal Upscaled,
+    // half-res Analytical GTAO + Contact Shadows, quarter-res smoke) so midrange Mali/Adreno stay sharp & locked at 60 FPS.
     m_quality = GraphicsQualityProfile::fromTier(
         isAndroid ? QualityTier::Balanced_60FPS : QualityTier::Ultra_Flagship_120FPS);
 
@@ -153,16 +164,23 @@ bool ForwardRenderer::initCore(const PlatformServices& platform, bool preferFifo
         VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
 
+    m_historyFormat = findSupportedFormat(
+        m_ctx.physicalDevice(),
+        {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM},
+        VK_IMAGE_TILING_OPTIMAL,
+        VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+            VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
+
     m_ssaoFormat = findSupportedFormat(
         m_ctx.physicalDevice(),
-        {VK_FORMAT_R8_UNORM, VK_FORMAT_R8G8B8A8_UNORM},
+        {VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8G8B8A8_UNORM},
         VK_IMAGE_TILING_OPTIMAL,
         VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
 
     m_bloomFormat = findSupportedFormat(
         m_ctx.physicalDevice(),
-        {VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM},
+        {VK_FORMAT_B10G11R11_UFLOAT_PACK32, VK_FORMAT_R16G16B16A16_SFLOAT, VK_FORMAT_R8G8B8A8_UNORM},
         VK_IMAGE_TILING_OPTIMAL,
         VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
             VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
@@ -333,10 +351,12 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
     destroyPipe(m_skyOffscreenPipeline);
     destroyPipe(m_tracerOffscreenPipeline);
     destroyPipe(m_particleOffscreenPipeline);
+    destroyPipe(m_particleQuarterPipeline);
     destroyPipe(m_ssaoPipeline);
     destroyPipe(m_ssaoBlurPipeline);
     destroyPipe(m_bloomDownPipeline);
     destroyPipe(m_bloomBlurPipeline);
+    destroyPipe(m_temporalPipeline);
     destroyPipe(m_resolvePipeline);
     destroyPipe(m_hudResolvePipeline);
 
@@ -349,9 +369,11 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
     destroyPipeLayout(m_shadowPipeLayout);
     destroyPipeLayout(m_pbrPipeLayout);
     destroyPipeLayout(m_tracerPipeLayout);
+    destroyPipeLayout(m_particlePipeLayout);
     destroyPipeLayout(m_ssaoPipeLayout);
     destroyPipeLayout(m_ssaoBlurPipeLayout);
     destroyPipeLayout(m_bloomPipeLayout);
+    destroyPipeLayout(m_temporalPipeLayout);
     destroyPipeLayout(m_resolvePipeLayout);
     destroyPipeLayout(m_hudPipeLayout);
 
@@ -367,8 +389,10 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
     destroyRP(m_shadowRenderPass);
     destroyRP(m_offscreenRenderPass);
     destroyRP(m_offscreenRenderPassStoreDepth);
+    destroyRP(m_particleQuarterRenderPass);
     destroyRP(m_ssaoRenderPass);
     destroyRP(m_bloomRenderPass);
+    destroyRP(m_temporalRenderPass);
     destroyRP(m_resolveRenderPass);
 
     unloadWorldScene();
@@ -410,6 +434,7 @@ void ForwardRenderer::shutdown(const PlatformServices& platform) {
     destroyDSL(m_materialSetLayout);
     destroyDSL(m_singleTexSetLayout);
     destroyDSL(m_ssaoBlurSetLayout);
+    destroyDSL(m_temporalSetLayout);
     destroyDSL(m_resolveSetLayout);
 
     m_swapchain.destroy(m_ctx);
@@ -456,7 +481,8 @@ void ForwardRenderer::setGraphicsProfile(const GraphicsQualityProfile& profile) 
     const bool targetsChanged =
         (std::abs(profile.resolutionScale - m_quality.resolutionScale) > 1e-3f) ||
         (profile.ssaoEnabled != m_quality.ssaoEnabled) ||
-        (profile.bloomEnabled != m_quality.bloomEnabled);
+        (profile.bloomEnabled != m_quality.bloomEnabled) ||
+        (profile.temporalEnabled != m_quality.temporalEnabled);
     const bool samplerChanged = (std::abs(profile.maxAnisotropy - m_quality.maxAnisotropy) > 1e-3f);
 
     m_quality = profile;
@@ -548,6 +574,18 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
         return false;
     }
 
+    // Temporal Resolve Set 0: currColorTex (0), depthTex (1), historyTex (2), quarterSmokeTex (3)
+    VkDescriptorSetLayoutBinding temporalBindings[4]{};
+    for (u32 b = 0; b < 4; ++b) {
+        temporalBindings[b] = {b, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+    }
+    VkDescriptorSetLayoutCreateInfo trInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    trInfo.bindingCount = 4;
+    trInfo.pBindings = temporalBindings;
+    if (vkCreateDescriptorSetLayout(m_ctx.device(), &trInfo, nullptr, &m_temporalSetLayout) != VK_SUCCESS) {
+        return false;
+    }
+
     // Resolve Set 0: sceneColorTex (0), bloomTex (1), ssaoTex (2)
     VkDescriptorSetLayoutBinding resolveBindings[3]{};
     for (u32 b = 0; b < 3; ++b) {
@@ -563,10 +601,10 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
     VkDescriptorPoolSize poolSizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, kFramesInFlight + 8},
         {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kFramesInFlight * 3 + 8},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2 + 48},
+        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kFramesInFlight * 2 + 64},
     };
     VkDescriptorPoolCreateInfo pInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pInfo.maxSets = kFramesInFlight + 24;
+    pInfo.maxSets = kFramesInFlight + 32;
     pInfo.poolSizeCount = 3;
     pInfo.pPoolSizes = poolSizes;
     if (vkCreateDescriptorPool(m_ctx.device(), &pInfo, nullptr, &m_descPool) != VK_SUCCESS) {
@@ -589,7 +627,18 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
     resAlloc.descriptorPool = m_descPool;
     resAlloc.descriptorSetCount = 1;
     resAlloc.pSetLayouts = &m_resolveSetLayout;
-    if (vkAllocateDescriptorSets(m_ctx.device(), &resAlloc, &m_resolveSet) != VK_SUCCESS) {
+    if (vkAllocateDescriptorSets(m_ctx.device(), &resAlloc, &m_resolveSet) != VK_SUCCESS ||
+        vkAllocateDescriptorSets(m_ctx.device(), &resAlloc, &m_resolveSetTemporal[0]) != VK_SUCCESS ||
+        vkAllocateDescriptorSets(m_ctx.device(), &resAlloc, &m_resolveSetTemporal[1]) != VK_SUCCESS) {
+        return false;
+    }
+
+    VkDescriptorSetAllocateInfo trAlloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    trAlloc.descriptorPool = m_descPool;
+    trAlloc.descriptorSetCount = 1;
+    trAlloc.pSetLayouts = &m_temporalSetLayout;
+    if (vkAllocateDescriptorSets(m_ctx.device(), &trAlloc, &m_temporalSet[0]) != VK_SUCCESS ||
+        vkAllocateDescriptorSets(m_ctx.device(), &trAlloc, &m_temporalSet[1]) != VK_SUCCESS) {
         return false;
     }
 
@@ -607,6 +656,7 @@ bool ForwardRenderer::createDescriptorLayoutsAndPool() {
     allocInfo.pSetLayouts = &m_singleTexSetLayout;
     if (vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_hudFontSet) != VK_SUCCESS ||
         vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_ssaoSet) != VK_SUCCESS ||
+        vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_particleFallbackSet) != VK_SUCCESS ||
         vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_bloomDownSet) != VK_SUCCESS ||
         vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_bloomDown2Set) != VK_SUCCESS ||
         vkAllocateDescriptorSets(m_ctx.device(), &allocInfo, &m_bloomDown3Set) != VK_SUCCESS ||
@@ -1266,13 +1316,13 @@ bool ForwardRenderer::createRenderPasses() {
         }
     }
 
-    // 2c. Lightweight Single-Color Post-Processing Render Passes (Half-Res SSAO + Quarter-Res Kawase Bloom)
+    // 2c. Lightweight Single-Color Post-Processing Render Passes (Half-Res SSAO, Quarter Smoke, Karis Bloom, Temporal)
     {
-        auto createPostRP = [&](VkFormat fmt, VkRenderPass& outRp) -> bool {
+        auto createPostRP = [&](VkFormat fmt, VkAttachmentLoadOp loadOp, VkRenderPass& outRp) -> bool {
             VkAttachmentDescription att{};
             att.format = fmt;
             att.samples = VK_SAMPLE_COUNT_1_BIT;
-            att.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+            att.loadOp = loadOp;
             att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             att.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
             att.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
@@ -1303,8 +1353,10 @@ bool ForwardRenderer::createRenderPasses() {
             return vkCreateRenderPass(m_ctx.device(), &rpInfo, nullptr, &outRp) == VK_SUCCESS;
         };
 
-        if (!createPostRP(m_ssaoFormat, m_ssaoRenderPass) ||
-            !createPostRP(m_bloomFormat, m_bloomRenderPass)) {
+        if (!createPostRP(m_ssaoFormat, VK_ATTACHMENT_LOAD_OP_DONT_CARE, m_ssaoRenderPass) ||
+            !createPostRP(m_offscreenFormat, VK_ATTACHMENT_LOAD_OP_CLEAR, m_particleQuarterRenderPass) ||
+            !createPostRP(m_bloomFormat, VK_ATTACHMENT_LOAD_OP_DONT_CARE, m_bloomRenderPass) ||
+            !createPostRP(m_historyFormat, VK_ATTACHMENT_LOAD_OP_DONT_CARE, m_temporalRenderPass)) {
             return false;
         }
     }
@@ -1434,6 +1486,8 @@ bool ForwardRenderer::createSizeDependentTargets() {
     m_offscreenExtent.height = std::max(64u, static_cast<u32>(static_cast<f32>(logi.height) * m_quality.resolutionScale));
     m_ssaoExtent.width = std::max(32u, m_offscreenExtent.width / 2u);
     m_ssaoExtent.height = std::max(32u, m_offscreenExtent.height / 2u);
+    m_particleQuarterExtent.width = std::max(16u, m_offscreenExtent.width / 4u);
+    m_particleQuarterExtent.height = std::max(16u, m_offscreenExtent.height / 4u);
     m_bloomExtent.width = std::max(16u, m_offscreenExtent.width / 4u);
     m_bloomExtent.height = std::max(16u, m_offscreenExtent.height / 4u);
     m_bloomExtent8.width = std::max(8u, m_bloomExtent.width / 2u);
@@ -1441,8 +1495,9 @@ bool ForwardRenderer::createSizeDependentTargets() {
     m_bloomExtent16.width = std::max(4u, m_bloomExtent.width / 4u);
     m_bloomExtent16.height = std::max(4u, m_bloomExtent.height / 4u);
 
-    // Pure TBDR transient lazily-allocated depth when SSAO is OFF; sampled depth store only when SSAO is ON
-    m_offscreenDepthStored = m_quality.ssaoEnabled;
+    // Pure TBDR transient lazily-allocated depth when BOTH GTAO & Temporal Upscaler are OFF;
+    // sampled depth store when GTAO or Temporal/Quarter-Smoke depth fade is active.
+    m_offscreenDepthStored = (m_quality.ssaoEnabled || m_quality.temporalEnabled);
 
     VkImageCreateInfo depthInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     depthInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -1538,13 +1593,42 @@ bool ForwardRenderer::createSizeDependentTargets() {
         }
     }
 
-    // Half-Res SSAO + Bilateral Blur & Multi-Mip Kawase HDR Bloom Pyramid Targets
-    if (m_offscreenDepthStored) {
+    // Half-Res Analytical GTAO + Contact Shadows, Quarter-Res Smoke, Temporal Ping-Pong History & Karis Bloom
+    if (m_quality.ssaoEnabled && m_offscreenDepthStored) {
         if (!createColorTarget(m_ssaoFormat, m_ssaoExtent, m_ssaoRenderPass, m_ssaoColor, m_ssaoFB) ||
             !createColorTarget(m_ssaoFormat, m_ssaoExtent, m_ssaoRenderPass, m_ssaoBlurColor, m_ssaoBlurFB)) {
             return false;
         }
     }
+    if (m_quality.temporalEnabled) {
+        if (!createColorTarget(m_offscreenFormat, m_particleQuarterExtent, m_particleQuarterRenderPass,
+                               m_particleQuarterColor, m_particleQuarterFB) ||
+            !createColorTarget(m_historyFormat, logi, m_temporalRenderPass, m_historyColor[0], m_historyFB[0]) ||
+            !createColorTarget(m_historyFormat, logi, m_temporalRenderPass, m_historyColor[1], m_historyFB[1])) {
+            return false;
+        }
+
+        // Transition temporal history ping-pong buffers out of UNDEFINED so frame 0 descriptor reads are 100% valid
+        VkCommandBuffer cmd = m_frames.slot(0).cmd;
+        vkResetCommandPool(m_ctx.device(), m_frames.slot(0).cmdPool, 0);
+        VkCommandBufferBeginInfo bInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        bInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cmd, &bInfo);
+        for (u32 hi = 0; hi < 2; ++hi) {
+            transitionImageLayout(cmd, m_historyColor[hi].image, VK_IMAGE_LAYOUT_UNDEFINED,
+                                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, 1, 1);
+        }
+        vkEndCommandBuffer(cmd);
+        VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        sub.commandBufferCount = 1;
+        sub.pCommandBuffers = &cmd;
+        vkQueueSubmit(m_ctx.graphicsQueue(), 1, &sub, VK_NULL_HANDLE);
+        vkQueueWaitIdle(m_ctx.graphicsQueue());
+    }
+    m_hasHistory = false;
+    m_historyFrameIdx = 0;
+    m_temporalFrameCount = 0;
+
     if (m_quality.bloomEnabled) {
         if (!createColorTarget(m_bloomFormat, m_bloomExtent, m_bloomRenderPass, m_bloomA, m_bloomFB_A) ||
             !createColorTarget(m_bloomFormat, m_bloomExtent, m_bloomRenderPass, m_bloomB, m_bloomFB_B) ||
@@ -1576,38 +1660,74 @@ bool ForwardRenderer::createSizeDependentTargets() {
         }
     }
 
-    // Update post-processing & resolve descriptor sets (safe 1x1 white/black fallbacks when disabled)
+    // Update post-processing, temporal & resolve descriptor sets (safe 1x1 white/black fallbacks when disabled)
     const VkImageView whiteView = (m_fallbackWhite.view != VK_NULL_HANDLE) ? m_fallbackWhite.view : m_offscreenColor.view;
     const VkImageView blackView = (m_fallbackBlack.view != VK_NULL_HANDLE) ? m_fallbackBlack.view : whiteView;
+    const VkImageView bloomView = (m_quality.bloomEnabled && m_bloomB.view != VK_NULL_HANDLE) ? m_bloomB.view : blackView;
+    const VkImageView ssaoView = (m_quality.ssaoEnabled && m_ssaoBlurColor.view != VK_NULL_HANDLE) ? m_ssaoBlurColor.view : whiteView;
 
-    VkDescriptorImageInfo resolveImgs[3] = {
-        {m_linearClampSampler, m_offscreenColor.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        {m_linearClampSampler, (m_quality.bloomEnabled && m_bloomB.view != VK_NULL_HANDLE) ? m_bloomB.view : blackView,
-         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        {m_linearClampSampler, (m_offscreenDepthStored && m_ssaoBlurColor.view != VK_NULL_HANDLE) ? m_ssaoBlurColor.view : whiteView,
-         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-    };
-    VkWriteDescriptorSet resWrites[3]{};
-    for (u32 b = 0; b < 3; ++b) {
-        resWrites[b] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_resolveSet, b, 0, 1,
-                        VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &resolveImgs[b], nullptr, nullptr};
+    {
+        VkDescriptorImageInfo fbInfo{m_nearestClampSampler, whiteView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        VkWriteDescriptorSet fbWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_particleFallbackSet, 0, 0, 1,
+                                     VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &fbInfo, nullptr, nullptr};
+        vkUpdateDescriptorSets(m_ctx.device(), 1, &fbWrite, 0, nullptr);
     }
-    vkUpdateDescriptorSets(m_ctx.device(), 3, resWrites, 0, nullptr);
+
+    auto writeResolveSet = [&](VkDescriptorSet dstSet, VkImageView sceneView) {
+        VkDescriptorImageInfo imgs[3] = {
+            {m_linearClampSampler, sceneView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {m_linearClampSampler, bloomView, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            {m_linearClampSampler, ssaoView,  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        };
+        VkWriteDescriptorSet writes[3]{};
+        for (u32 b = 0; b < 3; ++b) {
+            writes[b] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, dstSet, b, 0, 1,
+                         VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &imgs[b], nullptr, nullptr};
+        }
+        vkUpdateDescriptorSets(m_ctx.device(), 3, writes, 0, nullptr);
+    };
+    writeResolveSet(m_resolveSet, m_offscreenColor.view);
+
+    if (m_quality.temporalEnabled && m_historyColor[0].view != VK_NULL_HANDLE) {
+        writeResolveSet(m_resolveSetTemporal[0], m_historyColor[0].view);
+        writeResolveSet(m_resolveSetTemporal[1], m_historyColor[1].view);
+
+        VkDescriptorImageInfo depthInfo{m_nearestClampSampler, m_transientDepth.view,
+                                        VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
+        for (u32 ti = 0; ti < 2; ++ti) {
+            VkDescriptorImageInfo tImgs[4] = {
+                {m_linearClampSampler, m_offscreenColor.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                depthInfo,
+                {m_linearClampSampler, m_historyColor[1u - ti].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+                {m_linearClampSampler, m_particleQuarterColor.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+            };
+            VkWriteDescriptorSet tWrites[4]{};
+            for (u32 b = 0; b < 4; ++b) {
+                tWrites[b] = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_temporalSet[ti], b, 0, 1,
+                              VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &tImgs[b], nullptr, nullptr};
+            }
+            vkUpdateDescriptorSets(m_ctx.device(), 4, tWrites, 0, nullptr);
+        }
+    }
 
     if (m_offscreenDepthStored) {
         VkDescriptorImageInfo depthSample{m_nearestClampSampler, m_transientDepth.view,
                                           VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL};
-        VkDescriptorImageInfo rawSsaoSample{m_linearClampSampler, m_ssaoColor.view,
-                                            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-        VkWriteDescriptorSet ssaoWrites[3]{
-            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoSet, 0, 0, 1,
-             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depthSample, nullptr, nullptr},
-            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoBlurSet, 0, 0, 1,
-             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rawSsaoSample, nullptr, nullptr},
-            {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoBlurSet, 1, 0, 1,
-             VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depthSample, nullptr, nullptr},
-        };
-        vkUpdateDescriptorSets(m_ctx.device(), 3, ssaoWrites, 0, nullptr);
+        VkWriteDescriptorSet ssaoDepthWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoSet, 0, 0, 1,
+                                            VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depthSample, nullptr, nullptr};
+        vkUpdateDescriptorSets(m_ctx.device(), 1, &ssaoDepthWrite, 0, nullptr);
+
+        if (m_quality.ssaoEnabled && m_ssaoColor.view != VK_NULL_HANDLE) {
+            VkDescriptorImageInfo rawSsaoSample{m_linearClampSampler, m_ssaoColor.view,
+                                                VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+            VkWriteDescriptorSet blurWrites[2]{
+                {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoBlurSet, 0, 0, 1,
+                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rawSsaoSample, nullptr, nullptr},
+                {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, nullptr, m_ssaoBlurSet, 1, 0, 1,
+                 VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &depthSample, nullptr, nullptr},
+            };
+            vkUpdateDescriptorSets(m_ctx.device(), 2, blurWrites, 0, nullptr);
+        }
     }
 
     if (m_quality.bloomEnabled && m_bloomA.view != VK_NULL_HANDLE) {
@@ -1665,6 +1785,13 @@ void ForwardRenderer::destroySizeDependentTargets() {
             t.image = VK_NULL_HANDLE;
         }
     };
+
+    destroyFb(m_historyFB[1]);
+    destroyFb(m_historyFB[0]);
+    destroyImg(m_historyColor[1]);
+    destroyImg(m_historyColor[0]);
+    destroyFb(m_particleQuarterFB);
+    destroyImg(m_particleQuarterColor);
 
     destroyFb(m_bloomFB_D);
     destroyFb(m_bloomFB_C);
@@ -1765,7 +1892,16 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         }
     }
     {
-        VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(glm::mat4) + sizeof(glm::vec4) * 2};
+        VkDescriptorSetLayout sets[2] = {m_globalSetLayout, m_singleTexSetLayout};
+        VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        info.setLayoutCount = 2;
+        info.pSetLayouts = sets;
+        if (vkCreatePipelineLayout(m_ctx.device(), &info, nullptr, &m_particlePipeLayout) != VK_SUCCESS) {
+            return false;
+        }
+    }
+    {
+        VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(glm::mat4) + sizeof(glm::vec4) * 3};
         VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         info.setLayoutCount = 1;
         info.pSetLayouts = &m_singleTexSetLayout;
@@ -1794,6 +1930,17 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         info.pushConstantRangeCount = 1;
         info.pPushConstantRanges = &pc;
         if (vkCreatePipelineLayout(m_ctx.device(), &info, nullptr, &m_bloomPipeLayout) != VK_SUCCESS) {
+            return false;
+        }
+    }
+    {
+        VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(glm::mat4) + sizeof(glm::vec4) * 2};
+        VkPipelineLayoutCreateInfo info{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        info.setLayoutCount = 1;
+        info.pSetLayouts = &m_temporalSetLayout;
+        info.pushConstantRangeCount = 1;
+        info.pPushConstantRanges = &pc;
+        if (vkCreatePipelineLayout(m_ctx.device(), &info, nullptr, &m_temporalPipeLayout) != VK_SUCCESS) {
             return false;
         }
     }
@@ -1829,6 +1976,7 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
     VkShaderModule ssaoFrag = VK_NULL_HANDLE;
     VkShaderModule ssaoBlurFrag = VK_NULL_HANDLE;
     VkShaderModule bloomDownFrag = VK_NULL_HANDLE, bloomBlurFrag = VK_NULL_HANDLE;
+    VkShaderModule temporalFrag = VK_NULL_HANDLE;
     VkShaderModule resVert = VK_NULL_HANDLE, resFrag = VK_NULL_HANDLE;
     VkShaderModule hudVert = VK_NULL_HANDLE, hudFrag = VK_NULL_HANDLE;
 
@@ -1846,6 +1994,7 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         !loadShaderModule(platform, "shaders/ssao_blur.frag.spv", ssaoBlurFrag) ||
         !loadShaderModule(platform, "shaders/bloom_down.frag.spv", bloomDownFrag) ||
         !loadShaderModule(platform, "shaders/bloom_blur.frag.spv", bloomBlurFrag) ||
+        !loadShaderModule(platform, "shaders/temporal_resolve.frag.spv", temporalFrag) ||
         !loadShaderModule(platform, "shaders/resolve.vert.spv", resVert) ||
         !loadShaderModule(platform, "shaders/resolve.frag.spv", resFrag) ||
         !loadShaderModule(platform, "shaders/hud.vert.spv", hudVert) ||
@@ -2132,10 +2281,18 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         gp.pDepthStencilState = &ds;
         gp.pColorBlendState = &cb;
         gp.pDynamicState = &dynInfo;
-        gp.layout = m_tracerPipeLayout;
+        gp.layout = m_particlePipeLayout;
         gp.renderPass = m_offscreenRenderPass;
         gp.subpass = 0;
         if (vkCreateGraphicsPipelines(m_ctx.device(), m_pipelineCache.handle(), 1, &gp, nullptr, &m_particleOffscreenPipeline) != VK_SUCCESS) {
+            return false;
+        }
+
+        // Quarter-Resolution Smoke / Fireball pipeline (16x fillrate reduction vs full-res Warzone Mobile spike)
+        ds.depthTestEnable = VK_FALSE;
+        ds.depthWriteEnable = VK_FALSE;
+        gp.renderPass = m_particleQuarterRenderPass;
+        if (vkCreateGraphicsPipelines(m_ctx.device(), m_pipelineCache.handle(), 1, &gp, nullptr, &m_particleQuarterPipeline) != VK_SUCCESS) {
             return false;
         }
     }
@@ -2178,7 +2335,8 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
         if (!createFsPostPipe(ssaoFrag, m_ssaoPipeLayout, m_ssaoRenderPass, m_ssaoPipeline) ||
             !createFsPostPipe(ssaoBlurFrag, m_ssaoBlurPipeLayout, m_ssaoRenderPass, m_ssaoBlurPipeline) ||
             !createFsPostPipe(bloomDownFrag, m_bloomPipeLayout, m_bloomRenderPass, m_bloomDownPipeline) ||
-            !createFsPostPipe(bloomBlurFrag, m_bloomPipeLayout, m_bloomRenderPass, m_bloomBlurPipeline)) {
+            !createFsPostPipe(bloomBlurFrag, m_bloomPipeLayout, m_bloomRenderPass, m_bloomBlurPipeline) ||
+            !createFsPostPipe(temporalFrag, m_temporalPipeLayout, m_temporalRenderPass, m_temporalPipeline)) {
             return false;
         }
     }
@@ -2288,11 +2446,14 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
     vkDestroyShaderModule(m_ctx.device(), ssaoBlurFrag, nullptr);
     vkDestroyShaderModule(m_ctx.device(), bloomDownFrag, nullptr);
     vkDestroyShaderModule(m_ctx.device(), bloomBlurFrag, nullptr);
+    vkDestroyShaderModule(m_ctx.device(), temporalFrag, nullptr);
     vkDestroyShaderModule(m_ctx.device(), resVert, nullptr);
     vkDestroyShaderModule(m_ctx.device(), resFrag, nullptr);
     vkDestroyShaderModule(m_ctx.device(), hudVert, nullptr);
     vkDestroyShaderModule(m_ctx.device(), hudFrag, nullptr);
 
+    // Persist compiled Mali/Adreno pipeline binaries right after boot build so unexpected Android kills keep warm cache
+    m_pipelineCache.save(m_ctx.device(), platform, "pipeline_cache.bin");
     return true;
 }
 
@@ -2345,9 +2506,28 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         view = glm::lookAt(eyePos, combat.overrideCamTarget, glm::vec3(0.0f, 1.0f, 0.0f));
     }
 
+    const bool drawWorld3D = m_sceneReady && (combat.screen != AppScreen::Loading);
+    const bool useTemporal = drawWorld3D && m_quality.temporalEnabled &&
+                             (m_historyFB[0] != VK_NULL_HANDLE) && (m_historyFB[1] != VK_NULL_HANDLE);
+
+    f32 jitterUvX = 0.0f;
+    f32 jitterUvY = 0.0f;
+    const glm::mat4 unjitteredProj = proj;
+    const glm::mat4 unjitteredVP = unjitteredProj * view;
+    if (useTemporal) {
+        const u32 haltonIdx = (m_temporalFrameCount % 8u) + 1u;
+        const f32 jxPx = haltonSeq(haltonIdx, 2u) - 0.5f;
+        const f32 jyPx = haltonSeq(haltonIdx, 3u) - 0.5f;
+        jitterUvX = jxPx / static_cast<f32>(std::max(1u, m_offscreenExtent.width));
+        jitterUvY = jyPx / static_cast<f32>(std::max(1u, m_offscreenExtent.height));
+        proj[2][0] += jitterUvX * 2.0f;
+        proj[2][1] += jitterUvY * 2.0f;
+    }
+
     const glm::mat4 viewProj = proj * view;
     const glm::mat4 vmViewProj = viewmodel.weaponViewProjMatrix(fps, aspect);
     const glm::mat4 invViewProj = glm::inverse(viewProj);
+    const glm::mat4 unjitteredInvVP = glm::inverse(unjitteredVP);
 
     // Warm gritty afternoon (~28 deg elevation) 2-cascade texel-snapped directional sun CSM
     const glm::vec3 sunDir = glm::normalize(glm::vec3(0.68f, 0.47f, 0.56f));
@@ -2381,8 +2561,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     u32 culledCount = 0;
     u32 hlodSwapped = 0;
     u32 tracerVertCount = 0;
+    u32 decalVertCount = 0;
     u32 particleVertCount = 0;
-    const bool drawWorld3D = m_sceneReady && (combat.screen != AppScreen::Loading);
 
     if (drawWorld3D) {
         const std::array<glm::vec4, 6> frustum = extractFrustumPlanes(viewProj);
@@ -2598,9 +2778,14 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 tracerVertCount += br.append3DOverlayVertices(tracerDst + tracerVertCount, kMaxTracerCap - tracerVertCount, timeSec);
             }
 
+            decalVertCount = std::min(physics.decalVertexCount(), static_cast<u32>(PhysicsWorld::kMaxDecalVertices));
             particleVertCount = std::min(physics.particleVertexCount(), static_cast<u32>(PhysicsWorld::kMaxParticleVertices));
+            ParticleVertex* pDst = static_cast<ParticleVertex*>(frame.particleVertexMapped);
+            if (decalVertCount > 0) {
+                std::memcpy(pDst, physics.decalVertices(), decalVertCount * sizeof(ParticleVertex));
+            }
             if (particleVertCount > 0) {
-                std::memcpy(frame.particleVertexMapped, physics.particleVertices(), particleVertCount * sizeof(ParticleVertex));
+                std::memcpy(pDst + decalVertCount, physics.particleVertices(), particleVertCount * sizeof(ParticleVertex));
             }
         }
     }
@@ -2643,17 +2828,32 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     std::memcpy(ubo.lightViewProjFar, &lightViewProjFar[0][0], sizeof(f32) * 16);
 
     ubo.cameraPos[0] = eyePos.x; ubo.cameraPos[1] = eyePos.y; ubo.cameraPos[2] = eyePos.z; ubo.cameraPos[3] = timeSec;
-    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 3.65f;
+    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 4.35f;
 
     ubo.sunColor[0] = 1.00f;
-    ubo.sunColor[1] = 0.90f;
-    ubo.sunColor[2] = 0.74f;
-    ubo.sunColor[3] = 0.56f;
+    ubo.sunColor[1] = 0.94f;
+    ubo.sunColor[2] = 0.85f;
+    ubo.sunColor[3] = 1.15f;
 
-    ubo.shCoeffs[0][0] = 0.30f; ubo.shCoeffs[0][1] = 0.50f; ubo.shCoeffs[0][2] = 0.78f; ubo.shCoeffs[0][3] = 1.0f;
-    ubo.shCoeffs[1][0] = 0.30f; ubo.shCoeffs[1][1] = 0.26f; ubo.shCoeffs[1][2] = 0.19f; ubo.shCoeffs[1][3] = 1.0f;
-    ubo.shCoeffs[2][0] = 0.54f; ubo.shCoeffs[2][1] = 0.56f; ubo.shCoeffs[2][2] = 0.58f; ubo.shCoeffs[2][3] = 1.0f;
-    ubo.shCoeffs[3][0] = 0.44f; ubo.shCoeffs[3][1] = 0.52f; ubo.shCoeffs[3][2] = 0.62f; ubo.shCoeffs[3][3] = 1.0f;
+    ubo.shCoeffs[0][0] = 0.36f; ubo.shCoeffs[0][1] = 0.56f; ubo.shCoeffs[0][2] = 0.84f; ubo.shCoeffs[0][3] = 1.0f;
+    ubo.shCoeffs[1][0] = 0.32f; ubo.shCoeffs[1][1] = 0.29f; ubo.shCoeffs[1][2] = 0.24f; ubo.shCoeffs[1][3] = 1.0f;
+    ubo.shCoeffs[2][0] = 0.62f; ubo.shCoeffs[2][1] = 0.64f; ubo.shCoeffs[2][2] = 0.66f; ubo.shCoeffs[2][3] = 1.0f;
+    ubo.shCoeffs[3][0] = 0.50f; ubo.shCoeffs[3][1] = 0.58f; ubo.shCoeffs[3][2] = 0.68f; ubo.shCoeffs[3][3] = 1.0f;
+
+    const glm::vec3 zh3Axis = glm::normalize(sunDir * 0.65f + glm::vec3(0.0f, 0.75f, 0.0f));
+    ubo.shZH3[0] = zh3Axis.x;
+    ubo.shZH3[1] = zh3Axis.y;
+    ubo.shZH3[2] = zh3Axis.z;
+    ubo.shZH3[3] = 0.55f;
+
+    std::memcpy(ubo.prevViewProj, &m_prevUnjitteredVP[0][0], sizeof(f32) * 16);
+    std::memcpy(ubo.unjitteredInvViewProj, &unjitteredInvVP[0][0], sizeof(f32) * 16);
+    const f32 swayPx = (combat.screen == AppScreen::Playing) ? (viewmodel.swayX() * 1.4f) : 0.0f;
+    const f32 swayPy = (combat.screen == AppScreen::Playing) ? (viewmodel.swayY() * 1.4f) : 0.0f;
+    ubo.temporalParams[0] = jitterUvX;
+    ubo.temporalParams[1] = jitterUvY;
+    ubo.temporalParams[2] = swayPx;
+    ubo.temporalParams[3] = swayPy;
 
     ubo.shadowParams[0] = 1.0f / static_cast<f32>(m_quality.shadowMapResolution);
     ubo.shadowParams[1] = 0.0011f;
@@ -2681,8 +2881,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     ubo.inspectParams[3] = br.isPlayerInStorm() ? 1.0f : 0.0f;
     ubo.lightingFlags[0] = activeLightCount;
     ubo.lightingFlags[1] = kShadowCascadeCount;
-    ubo.lightingFlags[2] = 0u;
-    ubo.lightingFlags[3] = 0u;
+    ubo.lightingFlags[2] = (useTemporal && m_hasHistory) ? 1u : 0u;
+    ubo.lightingFlags[3] = m_temporalFrameCount & 1u;
     std::memcpy(frame.frameUboMapped, &ubo, sizeof(ubo));
 
     // Upload multi-character skinning palette: slot 0 = 1P viewmodel, slots 1..N = active AI operators
@@ -2920,13 +3120,15 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             vkCmdDraw(cmd, 3, 1, 0, 0);
             ++drawCallsThisFrame;
 
-            // 3. Bullet-hole decals & warm-backlit gunsmoke wisps
-            if (particleVertCount > 0) {
+            // 3. Full-res bullet-hole decals (+ inline smoke ONLY if temporal quarter-res path is off on Low tier)
+            const u32 pass2ParticleVerts = useTemporal ? decalVertCount : (decalVertCount + particleVertCount);
+            if (pass2ParticleVerts > 0) {
                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleOffscreenPipeline);
-                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_tracerPipeLayout, 0, 1, &frame.globalSet, 0, nullptr);
+                VkDescriptorSet pSets[2] = {frame.globalSet, m_particleFallbackSet};
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particlePipeLayout, 0, 2, pSets, 0, nullptr);
                 const VkDeviceSize vbOffset = 0;
                 vkCmdBindVertexBuffers(cmd, 0, 1, &frame.particleVertexBuffer, &vbOffset);
-                vkCmdDraw(cmd, particleVertCount, 1, 0, 0);
+                vkCmdDraw(cmd, pass2ParticleVerts, 1, 0, 0);
                 ++drawCallsThisFrame;
             }
 
@@ -2964,11 +3166,42 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         vkCmdEndRenderPass(cmd);
     }
 
-    // Pass 2b: Half-Resolution Horizon-Based SSAO + Depth-Aware Bilateral Blur (Ultra = ON)
+    // Pass 2a: Quarter-Resolution Volumetric Smoke & Fireballs (16x fillrate savings vs full-res mobile spike)
+    if (useTemporal && m_particleQuarterFB != VK_NULL_HANDLE) {
+        VkClearValue clearZero{};
+        clearZero.color = {{0.0f, 0.0f, 0.0f, 0.0f}};
+        VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rpBegin.renderPass = m_particleQuarterRenderPass;
+        rpBegin.framebuffer = m_particleQuarterFB;
+        rpBegin.renderArea = {{0, 0}, m_particleQuarterExtent};
+        rpBegin.clearValueCount = 1;
+        rpBegin.pClearValues = &clearZero;
+
+        vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+        if (particleVertCount > 0) {
+            VkViewport vp{0.0f, 0.0f, static_cast<f32>(m_particleQuarterExtent.width),
+                         static_cast<f32>(m_particleQuarterExtent.height), 0.0f, 1.0f};
+            VkRect2D sc{{0, 0}, m_particleQuarterExtent};
+            vkCmdSetViewport(cmd, 0, 1, &vp);
+            vkCmdSetScissor(cmd, 0, 1, &sc);
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particleQuarterPipeline);
+            VkDescriptorSet pSets[2] = {frame.globalSet, m_offscreenDepthStored ? m_ssaoSet : m_particleFallbackSet};
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_particlePipeLayout, 0, 2, pSets, 0, nullptr);
+            const VkDeviceSize vbOffset = 0;
+            vkCmdBindVertexBuffers(cmd, 0, 1, &frame.particleVertexBuffer, &vbOffset);
+            vkCmdDraw(cmd, particleVertCount, 1, decalVertCount, 0);
+            ++drawCallsThisFrame;
+        }
+        vkCmdEndRenderPass(cmd);
+    }
+
+    // Pass 2b: Half-Resolution Analytical GTAO + 4-Step Screen-Space Contact Shadows + Bilateral Blur
     if (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored &&
         m_ssaoFB != VK_NULL_HANDLE && m_ssaoBlurFB != VK_NULL_HANDLE) {
         VkViewport vp{0.0f, 0.0f, static_cast<f32>(m_ssaoExtent.width), static_cast<f32>(m_ssaoExtent.height), 0.0f, 1.0f};
         VkRect2D sc{{0, 0}, m_ssaoExtent};
+        const glm::vec3 sunViewDir = glm::normalize(glm::mat3(view) * sunDir);
 
         {
             VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -2985,10 +3218,12 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 glm::mat4 invProj;
                 glm::vec4 texelParams;
                 glm::vec4 aoParams;
+                glm::vec4 sunView;
             } ssaoPc{
-                glm::inverse(proj),
-                {1.0f / static_cast<f32>(m_offscreenExtent.width), 1.0f / static_cast<f32>(m_offscreenExtent.height), 0.10f, 560.0f},
-                {1.05f, 0.035f, 1.85f, 52.0f}
+                glm::inverse(unjitteredProj),
+                {1.0f / static_cast<f32>(m_offscreenExtent.width), 1.0f / static_cast<f32>(m_offscreenExtent.height), 0.10f, 1.0f},
+                {1.15f, 56.0f, 1.35f, 0.65f},
+                {sunViewDir.x, sunViewDir.y, sunViewDir.z, 0.85f}
             };
             vkCmdPushConstants(cmd, m_ssaoPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(ssaoPc), &ssaoPc);
             vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -3071,7 +3306,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 glm::vec4 threshParams;
             } bdPc{
                 {1.0f / static_cast<f32>(m_offscreenExtent.width), 1.0f / static_cast<f32>(m_offscreenExtent.height), 0.0f, 0.0f},
-                {1.08f, 0.48f, 8.0f, 0.0f}
+                {1.28f, 0.52f, 10.0f, 0.0f}
             };
             vkCmdPushConstants(cmd, m_bloomPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(bdPc), &bdPc);
             vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -3086,8 +3321,52 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         runKawase(m_bloomFB_B, m_bloomExtent,   m_bloomBlurSet,  m_bloomExtent,   1.15f, 1.12f);
     }
 
-    // Pass 3: TBDR Consolidated Resolve (Subpass 0: FXAA + SSAO + Bloom + ACES + Grade) + Crisp Native-Res HUD (Subpass 1)
+    // Pass 2d: Arm ASR / Filmic TU2X Temporal Upscaler (5-Tap Catmull-Rom + Lottes Clamp + Quarter Smoke Composite)
+    if (useTemporal) {
+        VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+        rpBegin.renderPass = m_temporalRenderPass;
+        rpBegin.framebuffer = m_historyFB[m_historyFrameIdx];
+        rpBegin.renderArea = {{0, 0}, logi};
+        vkCmdBeginRenderPass(cmd, &rpBegin, VK_SUBPASS_CONTENTS_INLINE);
+
+        VkViewport vp{0.0f, 0.0f, static_cast<f32>(logi.width), static_cast<f32>(logi.height), 0.0f, 1.0f};
+        VkRect2D sc{{0, 0}, logi};
+        vkCmdSetViewport(cmd, 0, 1, &vp);
+        vkCmdSetScissor(cmd, 0, 1, &sc);
+
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_temporalPipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_temporalPipeLayout, 0, 1,
+                                &m_temporalSet[m_historyFrameIdx], 0, nullptr);
+        struct {
+            glm::mat4 currToPrev;
+            glm::vec4 invCurrSize;
+            glm::vec4 params;
+        } tempPc{
+            m_prevUnjitteredVP * unjitteredInvVP,
+            {
+                1.0f / static_cast<f32>(m_offscreenExtent.width),
+                1.0f / static_cast<f32>(m_offscreenExtent.height),
+                -jitterUvX,
+                -jitterUvY
+            },
+            {
+                m_hasHistory ? 1.0f : 0.0f,
+                m_offscreenDepthStored ? 0.10f : 0.0f,
+                1.0f / static_cast<f32>(std::max(1u, logi.width)),
+                1.0f / static_cast<f32>(std::max(1u, logi.height))
+            }
+        };
+        vkCmdPushConstants(cmd, m_temporalPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(tempPc), &tempPc);
+        vkCmdDraw(cmd, 3, 1, 0, 0);
+        ++drawCallsThisFrame;
+        vkCmdEndRenderPass(cmd);
+    }
+
+    // Pass 3: TBDR Consolidated Resolve (Subpass 0: RCAS/FXAA + GTAO/SSS + Bloom + Lifted IW9 ACES) + Native-Res HUD (Subpass 1)
     {
+        const VkExtent2D sceneSrcExt = useTemporal ? logi : m_offscreenExtent;
+        const VkDescriptorSet activeResolveSet = useTemporal ? m_resolveSetTemporal[m_historyFrameIdx] : m_resolveSet;
+
         VkRenderPassBeginInfo rpBegin{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         rpBegin.renderPass = m_resolveRenderPass;
         rpBegin.framebuffer = m_resolveFBs[imageIndex];
@@ -3100,7 +3379,9 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         vkCmdSetScissor(cmd, 0, 1, &sc);
 
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resolvePipeline);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resolvePipeLayout, 0, 1, &m_resolveSet, 0, nullptr);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resolvePipeLayout, 0, 1, &activeResolveSet, 0, nullptr);
+        const f32 resolveFlags = ((drawWorld3D && m_quality.fxaaEnabled) ? 1.0f : 0.0f) +
+                                 ((drawWorld3D && m_quality.colorGradeEnabled) ? 2.0f : 0.0f);
         struct {
             glm::mat4 preTransform;
             glm::vec4 params;
@@ -3116,16 +3397,16 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 combat.damageVignetteAngleRad
             },
             {
-                (drawWorld3D && m_quality.fxaaEnabled) ? 1.0f : 0.0f,
-                (drawWorld3D && m_quality.bloomEnabled) ? 0.36f : 0.0f,
+                resolveFlags,
+                (drawWorld3D && m_quality.bloomEnabled) ? 0.28f : 0.0f,
                 (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored) ? 0.72f : 0.0f,
-                (drawWorld3D && m_quality.colorGradeEnabled) ? 1.0f : 0.0f
+                swayPx
             },
             {
-                1.0f / static_cast<f32>(m_offscreenExtent.width),
-                1.0f / static_cast<f32>(m_offscreenExtent.height),
-                0.90f, // Gritty Warzone exposure drop before ACES Filmic tone mapping
-                0.22f
+                1.0f / static_cast<f32>(sceneSrcExt.width),
+                1.0f / static_cast<f32>(sceneSrcExt.height),
+                1.38f,
+                swayPy
             },
             {
                 (combat.screen == AppScreen::Playing) ? viewmodel.inspectDofIntensity() : 0.0f,
@@ -3167,6 +3448,13 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     m_lastDrawCalls = drawCallsThisFrame;
     m_lastCulledCount = culledCount;
     m_lastHlodSwapped = hlodSwapped;
+
+    m_prevUnjitteredVP = unjitteredVP;
+    m_hasHistory = useTemporal;
+    if (useTemporal) {
+        m_historyFrameIdx = 1u - m_historyFrameIdx;
+        ++m_temporalFrameCount;
+    }
 
     const VkSemaphore renderDoneSem = m_renderFinishedSemaphores[imageIndex];
     const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;

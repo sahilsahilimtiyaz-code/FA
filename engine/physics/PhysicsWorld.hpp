@@ -212,7 +212,8 @@ public:
     static constexpr size_t kMaxProjectileHits = 128;
     static constexpr size_t kMaxDynamicLights = 48;
     static constexpr size_t kMaxTracerVertices = (kMaxTracers + kMaxSparks + kMaxFlashes * 3 + kMaxProjectiles + kMaxGrenades * 3) * 6 + 1024;
-    static constexpr size_t kMaxParticleVertices = (kMaxSmoke + kMaxDecals + kMaxFireballs) * 6;
+    static constexpr size_t kMaxParticleVertices = (kMaxSmoke + kMaxFireballs + kMaxGrenades) * 6;
+    static constexpr size_t kMaxDecalVertices = kMaxDecals * 6;
 
     PhysicsWorld();
     ~PhysicsWorld();
@@ -300,6 +301,9 @@ public:
     const ParticleVertex* particleVertices() const noexcept { return m_particleVertices.data(); }
     u32 particleVertexCount() const noexcept { return static_cast<u32>(m_particleVertices.size()); }
 
+    const ParticleVertex* decalVertices() const noexcept { return m_decalVertices.data(); }
+    u32 decalVertexCount() const noexcept { return static_cast<u32>(m_decalVertices.size()); }
+
     const EjectedShell* shells() const noexcept { return m_shells.data(); }
     u32 shellCount() const noexcept { return static_cast<u32>(m_shells.size()); }
 
@@ -332,6 +336,7 @@ private:
     FixedFrameBuffer<DynamicLightDesc> m_dynamicLights;
     FixedFrameBuffer<TracerVertex> m_effectVertices;
     FixedFrameBuffer<ParticleVertex> m_particleVertices;
+    FixedFrameBuffer<ParticleVertex> m_decalVertices;
     std::array<BallisticProjectile, kMaxProjectiles> m_projectiles{};
 
     glm::vec3 m_prevCharPos{0.0f};

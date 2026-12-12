@@ -18,6 +18,10 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     highp mat4 invViewProj;
     mediump vec4 inspectParams;
     uvec4 lightingFlags;
+    highp mat4 prevViewProj;
+    highp mat4 unjitteredInvViewProj;
+    mediump vec4 shZH3;
+    highp vec4 temporalParams;
 } frame;
 
 layout(set = 0, binding = 3) uniform mediump samplerCube envCubemap;

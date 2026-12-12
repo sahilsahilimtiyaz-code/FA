@@ -25,6 +25,7 @@ public:
     void onPause();
     void onResume();
     void tick(f32 dt, InputState& input);
+    void setAdpfThermalHeadroom(f32 headroom) noexcept;
 
     Extent2D logicalExtent() const noexcept { return m_renderer.logicalExtent(); }
     u32 targetFrameRate() const noexcept { return m_renderer.qualityProfile().targetFrameRate; }
@@ -84,6 +85,9 @@ private:
     u32 m_armoryClassFilter = 0;
     i32 m_armoryFlashWeapon = -1;
     f32 m_armoryFlashTimer = 0.0f;
+
+    GraphicsQualityProfile m_unthrottledProfile{};
+    u32 m_thermalThrottleLevel = 0;
 
     // Player combat survival state (100 HP + 150 Armor [3x50 plates], 4.5s regen delay, BR match reset)
     static constexpr f32 kPlayerMaxHp = 100.0f;

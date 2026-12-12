@@ -14,7 +14,7 @@ layout(location = 0) out mediump vec4 outColor;
 
 float karisWeight(vec3 c) {
     float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    return 1.0 / (1.0 + l);
+    return 1.0 / (1.0 + l * 0.25);
 }
 
 vec3 prefilter(vec3 c, float thresh, float knee, float clampMax) {
@@ -26,24 +26,40 @@ vec3 prefilter(vec3 c, float thresh, float knee, float clampMax) {
     return c * contrib;
 }
 
+vec3 karisBox4(vec3 a, vec3 b, vec3 c, vec3 d) {
+    float wa = karisWeight(a);
+    float wb = karisWeight(b);
+    float wc = karisWeight(c);
+    float wd = karisWeight(d);
+    return (a * wa + b * wb + c * wc + d * wd) / max(wa + wb + wc + wd, 0.0001);
+}
+
+// Activision / CoD 13-Tap Karis-Average HDR Downsample Filter (Jimenez SIGGRAPH 2014)
 void main() {
-    highp vec2 d = pc.invSrcSize.xy * 1.5;
+    highp vec2 t = pc.invSrcSize.xy;
     float th = pc.threshParams.x;
     float kn = pc.threshParams.y;
     float cm = max(pc.threshParams.z, 2.0);
 
-    vec3 c0 = prefilter(texture(srcTex, inUv).rgb, th, kn, cm);
-    vec3 c1 = prefilter(texture(srcTex, inUv + vec2(-d.x, -d.y)).rgb, th, kn, cm);
-    vec3 c2 = prefilter(texture(srcTex, inUv + vec2( d.x, -d.y)).rgb, th, kn, cm);
-    vec3 c3 = prefilter(texture(srcTex, inUv + vec2(-d.x,  d.y)).rgb, th, kn, cm);
-    vec3 c4 = prefilter(texture(srcTex, inUv + vec2( d.x,  d.y)).rgb, th, kn, cm);
+    vec3 A = prefilter(texture(srcTex, inUv + vec2(-2.0, -2.0) * t).rgb, th, kn, cm);
+    vec3 B = prefilter(texture(srcTex, inUv + vec2( 0.0, -2.0) * t).rgb, th, kn, cm);
+    vec3 C = prefilter(texture(srcTex, inUv + vec2( 2.0, -2.0) * t).rgb, th, kn, cm);
+    vec3 D = prefilter(texture(srcTex, inUv + vec2(-1.0, -1.0) * t).rgb, th, kn, cm);
+    vec3 E = prefilter(texture(srcTex, inUv + vec2( 1.0, -1.0) * t).rgb, th, kn, cm);
+    vec3 F = prefilter(texture(srcTex, inUv + vec2(-2.0,  0.0) * t).rgb, th, kn, cm);
+    vec3 G = prefilter(texture(srcTex, inUv).rgb,                         th, kn, cm);
+    vec3 H = prefilter(texture(srcTex, inUv + vec2( 2.0,  0.0) * t).rgb, th, kn, cm);
+    vec3 I = prefilter(texture(srcTex, inUv + vec2(-1.0,  1.0) * t).rgb, th, kn, cm);
+    vec3 J = prefilter(texture(srcTex, inUv + vec2( 1.0,  1.0) * t).rgb, th, kn, cm);
+    vec3 K = prefilter(texture(srcTex, inUv + vec2(-2.0,  2.0) * t).rgb, th, kn, cm);
+    vec3 L = prefilter(texture(srcTex, inUv + vec2( 0.0,  2.0) * t).rgb, th, kn, cm);
+    vec3 M = prefilter(texture(srcTex, inUv + vec2( 2.0,  2.0) * t).rgb, th, kn, cm);
 
-    float w0 = karisWeight(c0) * 0.40;
-    float w1 = karisWeight(c1) * 0.15;
-    float w2 = karisWeight(c2) * 0.15;
-    float w3 = karisWeight(c3) * 0.15;
-    float w4 = karisWeight(c4) * 0.15;
+    vec3 g0 = karisBox4(D, E, I, J) * 0.500;
+    vec3 g1 = karisBox4(A, B, G, F) * 0.125;
+    vec3 g2 = karisBox4(B, C, H, G) * 0.125;
+    vec3 g3 = karisBox4(F, G, L, K) * 0.125;
+    vec3 g4 = karisBox4(G, H, M, L) * 0.125;
 
-    vec3 avg = (c0 * w0 + c1 * w1 + c2 * w2 + c3 * w3 + c4 * w4) / max(w0 + w1 + w2 + w3 + w4, 0.0001);
-    outColor = vec4(avg, 1.0);
+    outColor = vec4(g0 + g1 + g2 + g3 + g4, 1.0);
 }

@@ -19,7 +19,11 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     highp mat4 viewmodelViewProj;
     highp mat4 invViewProj;
     mediump vec4 inspectParams;       // x = inspectBlend, y = closeUpDetailBoost, z = flashbangBlind, w = stormIntensity
-    uvec4 lightingFlags;              // x = activeLightCount, y = csmCascadeCount, z = 0, w = 0
+    uvec4 lightingFlags;              // x = activeLightCount, y = csmCascadeCount, z = hasHistory, w = frameParity
+    highp mat4 prevViewProj;
+    highp mat4 unjitteredInvViewProj;
+    mediump vec4 shZH3;               // xyz = normalized dominant SH axis q, w = k2 strength
+    highp vec4 temporalParams;        // xy = jitterUV, zw = scopeParallaxXY
 } frame;
 
 struct PointLight {
@@ -74,6 +78,29 @@ float DistributionGGX(float NdotH, float roughness) {
     float a2 = a * a;
     float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
     return a2 / max(PI * denom * denom, 0.0005);
+}
+
+// IW9 Anisotropic GGX (stretched brushed-steel & lathe-barrel specular highlights)
+float DistributionGGXAniso(float NdotH, float TdotH, float BdotH, float aT, float aB) {
+    float d = (TdotH * TdotH) / max(aT * aT, 0.0004) +
+              (BdotH * BdotH) / max(aB * aB, 0.0004) +
+              NdotH * NdotH;
+    return 1.0 / max(PI * aT * aB * d * d, 0.0005);
+}
+
+// IW9 Hallucinated ZH3 (Quadratic Zonal Harmonics, I3D 2024) from L0/L1 bands along dominant axis q
+mediump vec3 evalHallucinatedZH3(mediump vec3 N) {
+    mediump vec3 sky = frame.shCoeffs[0].rgb;
+    mediump vec3 gnd = frame.shCoeffs[1].rgb;
+    mediump vec3 hor = frame.shCoeffs[2].rgb;
+    mediump float up = N.y * 0.5 + 0.5;
+    mediump vec3 l1 = (up < 0.5)
+        ? mix(gnd, hor, clamp(up * 2.0, 0.0, 1.0))
+        : mix(hor, sky, clamp((up - 0.5) * 2.0, 0.0, 1.0));
+    mediump float qDotN = dot(N, normalize(frame.shZH3.xyz));
+    mediump float zh3Lobe = (3.0 * qDotN * qDotN - 1.0) * 0.315392 * frame.shZH3.w;
+    mediump vec3 zh3Tint = mix(gnd * 0.68, frame.sunColor.rgb * 0.42 + sky * 0.38, clamp(qDotN * 0.5 + 0.5, 0.0, 1.0));
+    return max(l1 + zh3Tint * max(zh3Lobe, -0.16), vec3(0.08));
 }
 
 float GeometrySchlickGGX(float NdotV, float roughness) {
@@ -233,13 +260,16 @@ void main() {
 
         float inspectCloseUp = isViewmodel ? clamp(frame.inspectParams.x, 0.0, 1.0) : 0.0;
         if (surfaceClass < 1.5) {
-            float edgeMask = pow(1.0 - max(dot(N, V), 0.0), 2.5) * edgeWear * (1.0 + 0.55 * inspectCloseUp);
+            // IW9 Smith-Schlick grazing Geometric Opacity for brushed wear & chipping
+            float nDotV = max(dot(N, V), 0.04);
+            float geoOpacity = clamp((1.0 - nDotV) / (nDotV + 0.35), 0.0, 1.0);
+            float edgeMask = pow(geoOpacity, 1.45) * edgeWear * (1.0 + 0.55 * inspectCloseUp);
             float scratch = fastBreakup2D(vec2(grainCoord.x * 2.8, grainCoord.y * 0.45));
             float scratchHighlight = smoothstep(0.76, 0.96, scratch) * (0.28 + 0.45 * inspectCloseUp) * edgeWear;
-            baseColor.rgb = mix(baseColor.rgb * (0.94 + 0.10 * grain), vec3(0.46, 0.49, 0.53),
+            baseColor.rgb = mix(baseColor.rgb * (0.96 + 0.09 * grain), vec3(0.50, 0.53, 0.57),
                                 clamp(edgeMask * 0.52 + scratchHighlight * 0.42, 0.0, 0.78));
             metallic = clamp(metallic + edgeMask * 0.18 + scratchHighlight * 0.16, 0.0, 1.0);
-            roughness = clamp(roughness + (grain - 0.5) * 0.09 - edgeMask * 0.15 - scratchHighlight * 0.14, 0.10, 0.85);
+            roughness = clamp(roughness + (grain - 0.5) * 0.09 - edgeMask * 0.15 - scratchHighlight * 0.14, 0.09, 0.85);
         } else if (surfaceClass < 2.5) {
             float stipple = fastBreakup2D(grainCoord * 2.2);
             float microPore = mix(grain, stipple, 0.45 + 0.35 * inspectCloseUp);
@@ -270,7 +300,9 @@ void main() {
     float dfgApprox = clamp(1.0 - specRoughness * 0.48 * (1.0 - NdotV * 0.5), 0.38, 1.0);
     vec3 energyComp = 1.0 + F0 * (1.0 / dfgApprox - 1.0);
 
-    float D = DistributionGGX(NdotH, specRoughness);
+    float D = (isViewmodel && surfaceClass > 0.5 && surfaceClass < 1.5)
+        ? DistributionGGXAniso(NdotH, dot(T, H), dot(B, H), max(specRoughness * 1.42, 0.04), max(specRoughness * 0.66, 0.04))
+        : DistributionGGX(NdotH, specRoughness);
     float G = GeometrySmith(NdotV, NdotL, specRoughness);
     vec3 F = FresnelSchlickRoughness(HdotV, F0, specRoughness);
 
@@ -278,13 +310,16 @@ void main() {
     vec3 specular = ((D * G * F) / max(4.0 * NdotV * NdotL, 0.001)) * energyComp;
 
     if (isViewmodel && surfaceClass > 0.5 && surfaceClass < 1.5) {
-        float Dcc = DistributionGGX(NdotH, 0.16);
+        // IW9 Beer-Lambert ceramic/oil lacquer clearcoat + subtle thin-film iridescence on metal edges
+        float Dcc = DistributionGGX(NdotH, 0.14);
         float Fcc = 0.04 + 0.96 * pow(1.0 - HdotV, 5.0);
-        specular += vec3(Dcc * Fcc * 0.14);
+        vec3 coatTrans = exp(-vec3(0.05, 0.06, 0.08) * (0.28 / max(NdotV, 0.12) + 0.28 / max(NdotL, 0.12)));
+        vec3 irid = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + NdotV * 0.90));
+        specular = specular * coatTrans + vec3(Dcc * Fcc * 0.18) * mix(vec3(1.0), irid, 0.16 * edgeWear);
     }
 
     float shadow = isViewmodel ? 1.0 : SampleShadowCSM(viewDist, NdotL, gl_FragCoord.xy);
-    float contactAo = isViewmodel ? 1.0 : mix(0.84, 1.0, smoothstep(0.0, 0.55, inWorldPos.y));
+    float contactAo = isViewmodel ? 1.0 : mix(0.92, 1.0, smoothstep(0.0, 0.45, inWorldPos.y));
 
     float wrapNdotL = NdotL;
     if (isViewmodel && (surfaceClass < 0.5 || (surfaceClass > 2.5 && surfaceClass < 3.5))) {
@@ -332,30 +367,30 @@ void main() {
         dynamicLights += (diffuseAlbedo + lSpec) * pl.colorIntensity.rgb * pl.colorIntensity.w * lNdotL * atten;
     }
 
-    // IBL Diffuse & Specular
+    // IBL Diffuse & Specular with IW9 Hallucinated ZH3 directional bounce
     vec3 F_ibl = FresnelSchlickRoughness(NdotV, F0, specRoughness);
     vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic);
 
-    vec3 hemiIrradiance = mix(frame.shCoeffs[1].rgb, frame.shCoeffs[0].rgb, N.y * 0.5 + 0.5);
-    vec3 envDiffuse = textureLod(envCubemap, N, 4.0).rgb * 0.64 + hemiIrradiance * 0.36;
+    vec3 zh3Irradiance = evalHallucinatedZH3(N);
+    vec3 envDiffuse = textureLod(envCubemap, N, 4.0).rgb * 0.56 + zh3Irradiance * 0.62;
 
     vec3 R = reflect(-V, N);
     float envMip = specRoughness * 4.0;
     vec3 envSpec = textureLod(envCubemap, R, envMip).rgb * energyComp;
 
-    float envBrdfScale = (1.0 - specRoughness * 0.50);
+    float envBrdfScale = (1.0 - specRoughness * 0.46);
     float inspectIblBoost = isViewmodel ? (1.0 + 0.36 * clamp(frame.inspectParams.x, 0.0, 1.0)) : 1.0;
-    float specBoost = isViewmodel ? ((1.22 + 0.36 * metallic) * inspectIblBoost) : 1.04;
+    float specBoost = isViewmodel ? ((1.28 + 0.38 * metallic) * inspectIblBoost) : 1.10;
 
     vec3 lightmapBounce = vec3(1.0);
     if (inFlags.x > 0.5 && !isViewmodel) {
         lightmapBounce = texture(lightmapTex, inUv1).rgb;
     }
 
-    // Cavity / shadow-ambient calibration (prevents flat washed-out interiors)
-    float shadowAmbientLift = mix(0.76, 1.0, shadow);
-    vec3 shadowCoolTint = mix(vec3(0.88, 0.94, 1.06), vec3(1.0), shadow);
-    float specularOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * specRoughness - 1.0)) - 1.0 + ao, 0.15, 1.0);
+    // Balanced daylight ambient floor (never crushes shadows to pitch black)
+    float shadowAmbientLift = mix(0.88, 1.0, shadow);
+    vec3 shadowCoolTint = mix(vec3(0.92, 0.96, 1.04), vec3(1.0), shadow);
+    float specularOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * specRoughness - 1.0)) - 1.0 + ao, 0.25, 1.0);
     vec3 ambient = (kD_ibl * baseColor.rgb * envDiffuse * lightmapBounce * shadowCoolTint * ao +
                     F_ibl * envSpec * envBrdfScale * specBoost * specularOcclusion) *
                    contactAo * shadowAmbientLift * frame.sunColor.w;
@@ -367,16 +402,16 @@ void main() {
 
     vec3 color = directSun + dynamicLights + ambient + emissive;
 
-    // Height-Attenuated Atmospheric Aerial Perspective + Mie Sun-Shaft Glow
+    // Height-Attenuated Atmospheric Aerial Perspective (clear near/mid combat readability)
     if (!isViewmodel) {
-        float fogDist = max(float(viewDist) - 18.0, 0.0);
+        float fogDist = max(float(viewDist) - 34.0, 0.0);
         float heightFalloff = exp(-max(inWorldPos.y, 0.0) * 0.055);
-        float fogDensity = 0.0036 + 0.0022 * heightFalloff;
-        float fogFactor = clamp(1.0 - exp(-fogDist * fogDensity), 0.0, 0.78);
+        float fogDensity = 0.0020 + 0.0014 * heightFalloff;
+        float fogFactor = clamp(1.0 - exp(-fogDist * fogDensity), 0.0, 0.58);
         float sunForward = pow(max(dot(-V, L), 0.0), 6.0);
         float sunHaloWide = pow(max(dot(-V, L), 0.0), 2.0);
-        vec3 aerialBlue = mix(frame.shCoeffs[3].rgb, frame.shCoeffs[0].rgb * 0.78 + vec3(0.14, 0.18, 0.22), 0.22);
-        vec3 fogColor = mix(aerialBlue, vec3(0.92, 0.81, 0.64), sunForward * 0.52 + sunHaloWide * 0.14);
+        vec3 aerialBlue = mix(frame.shCoeffs[3].rgb, frame.shCoeffs[0].rgb * 0.85 + vec3(0.14, 0.18, 0.22), 0.26);
+        vec3 fogColor = mix(aerialBlue, vec3(0.95, 0.86, 0.72), sunForward * 0.45 + sunHaloWide * 0.14);
         color = mix(color, fogColor, fogFactor);
     }
 

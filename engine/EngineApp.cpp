@@ -21,6 +21,8 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     if (!m_renderer.initCore(platform, preferFifo, m_hud, isAndroid)) {
         return false;
     }
+    m_unthrottledProfile = m_renderer.qualityProfile();
+    m_thermalThrottleLevel = 0;
 
     m_audio.init(platform);
 
@@ -79,6 +81,48 @@ void EngineApp::onPause() {
 void EngineApp::onResume() {
     if (m_initialized) {
         m_audio.onResume();
+    }
+}
+
+void EngineApp::setAdpfThermalHeadroom(f32 headroom) noexcept {
+    if (!m_initialized || std::isnan(headroom)) {
+        return;
+    }
+    u32 nextLevel = 0;
+    if (headroom >= 0.95f) {
+        nextLevel = 3;
+    } else if (headroom >= 0.85f) {
+        nextLevel = 2;
+    } else if (headroom >= 0.75f) {
+        nextLevel = 1;
+    }
+    if (nextLevel == m_thermalThrottleLevel) {
+        return;
+    }
+    m_thermalThrottleLevel = nextLevel;
+
+    GraphicsQualityProfile scaled = m_unthrottledProfile;
+    if (nextLevel == 1u) {
+        scaled.resolutionScale = std::min(scaled.resolutionScale, 0.72f);
+        scaled.isCustom = true;
+    } else if (nextLevel == 2u) {
+        scaled.resolutionScale = std::min(scaled.resolutionScale, 0.65f);
+        scaled.ssaoEnabled = false;
+        scaled.targetFrameRate = std::min(scaled.targetFrameRate, 60u);
+        scaled.isCustom = true;
+    } else if (nextLevel >= 3u) {
+        scaled.resolutionScale = std::min(scaled.resolutionScale, 0.58f);
+        scaled.ssaoEnabled = false;
+        scaled.bloomEnabled = false;
+        scaled.targetFrameRate = std::min(scaled.targetFrameRate, 45u);
+        scaled.isCustom = true;
+    }
+
+    m_renderer.setGraphicsProfile(scaled);
+    if (m_platform) {
+        m_platform->logInfo("ADPF", "Thermal headroom=%.2f -> throttle level %u (scale=%.0f%%, ssao=%d, bloom=%d, fps=%u)",
+                            headroom, nextLevel, scaled.resolutionScale * 100.0f,
+                            scaled.ssaoEnabled ? 1 : 0, scaled.bloomEnabled ? 1 : 0, scaled.targetFrameRate);
     }
 }
 
@@ -384,6 +428,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
 
     if (input.cycleQualityPressed) {
         m_renderer.setQualityTier(GraphicsQualityProfile::nextTier(m_renderer.qualityTier()));
+        m_unthrottledProfile = m_renderer.qualityProfile();
+        m_thermalThrottleLevel = 0;
         input.cycleQualityPressed = false;
         m_qualityFlash = 1.0f;
     }
@@ -458,9 +504,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
                             break;
                         case 1u:
                             if (p.resolutionScale >= 0.95f) {
-                                p.resolutionScale = 0.85f;
-                            } else if (p.resolutionScale >= 0.78f) {
-                                p.resolutionScale = 0.70f;
+                                p.resolutionScale = 0.88f;
+                            } else if (p.resolutionScale >= 0.83f) {
+                                p.resolutionScale = 0.78f;
+                            } else if (p.resolutionScale >= 0.73f) {
+                                p.resolutionScale = 0.68f;
                             } else {
                                 p.resolutionScale = 1.00f;
                             }
@@ -506,6 +554,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
                             break;
                     }
                     if (row < 8u) {
+                        m_unthrottledProfile = p;
+                        m_thermalThrottleLevel = 0;
                         m_renderer.setGraphicsProfile(p);
                     }
                     m_settingsFlashRow = static_cast<i32>(row);

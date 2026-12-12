@@ -21,6 +21,10 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     mat4 invViewProj;
     vec4 inspectParams;
     uvec4 lightingFlags;
+    mat4 prevViewProj;
+    mat4 unjitteredInvViewProj;
+    vec4 shZH3;
+    vec4 temporalParams;
 } frame;
 
 struct PointLight {
@@ -33,6 +37,8 @@ layout(std430, set = 0, binding = 5) readonly buffer LightBuffer {
     PointLight lights[];
 } lightBuf;
 
+layout(set = 1, binding = 0) uniform highp sampler2D worldDepthTex;
+
 layout(location = 0) out vec4 outColor;
 
 void main() {
@@ -40,6 +46,24 @@ void main() {
     float r = length(p);
     if (r > 1.0) {
         discard;
+    }
+
+    // Soft depth occlusion against stored world depth when rendering quarter-res smoke/fireballs
+    float softDepthFade = 1.0;
+    if (inMode < 0.5 || inMode > 1.5) {
+        vec4 clipPos = frame.viewProj * vec4(inWorldPos, 1.0);
+        if (clipPos.w > 0.01) {
+            vec2 screenUv = (clipPos.xy / clipPos.w) * 0.5 + 0.5;
+            float fragNdcZ = clamp(clipPos.z / clipPos.w, 0.0, 1.0);
+            float rawSceneD = texture(worldDepthTex, clamp(screenUv, vec2(0.002), vec2(0.998))).r;
+            if (rawSceneD < 0.999) {
+                float sceneNdcZ = clamp((rawSceneD - 0.10) / 0.90, 0.0, 1.0);
+                softDepthFade = clamp((sceneNdcZ - fragNdcZ) * 48.0 + 0.35, 0.0, 1.0);
+                if (fragNdcZ > sceneNdcZ + 0.006 && rawSceneD >= 0.095) {
+                    discard;
+                }
+            }
+        }
     }
 
     if (inMode > 1.5) {
@@ -51,7 +75,7 @@ void main() {
         float radial = clamp(1.0 - r / max(turb, 0.25), 0.0, 1.0);
         float core = pow(radial, 2.2);
         vec3 fireCol = mix(vec3(1.15, 0.28, 0.04), vec3(2.8, 1.85, 0.65), core);
-        outColor = vec4(fireCol * inColor.rgb, clamp(radial * inColor.a, 0.0, 0.96));
+        outColor = vec4(fireCol * inColor.rgb, clamp(radial * inColor.a * softDepthFade, 0.0, 0.96));
         return;
     }
 
@@ -107,6 +131,6 @@ void main() {
             }
         }
 
-        outColor = vec4(smokeLit, clamp(inColor.a * feather, 0.0, 0.88));
+        outColor = vec4(smokeLit, clamp(inColor.a * feather * softDepthFade, 0.0, 0.88));
     }
 }

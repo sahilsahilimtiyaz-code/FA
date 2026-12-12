@@ -274,6 +274,7 @@ PhysicsWorld::PhysicsWorld() : m_impl(std::make_unique<Impl>()) {
     m_dynamicLights.init(kMaxDynamicLights);
     m_effectVertices.init(kMaxTracerVertices);
     m_particleVertices.init(kMaxParticleVertices);
+    m_decalVertices.init(kMaxDecalVertices);
 }
 
 PhysicsWorld::~PhysicsWorld() {
@@ -1318,6 +1319,7 @@ bool PhysicsWorld::consumeShellClinkEvent() noexcept {
 void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
     m_effectVertices.clear();
     m_particleVertices.clear();
+    m_decalVertices.clear();
 
     auto emitQuad = [&](glm::vec3 a, glm::vec3 b, f32 halfWidth, glm::vec4 col) {
         if (m_effectVertices.size() + 6 > m_effectVertices.capacity()) {
@@ -1445,7 +1447,19 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         m_particleVertices.push_back({v3, {0.0f, 1.0f}, col, mode});
     };
 
-    // Bullet-hole impact decals (surface-tinted, mode = 1)
+    auto emitDecalQuad = [&](glm::vec3 v0, glm::vec3 v1, glm::vec3 v2, glm::vec3 v3, glm::vec4 col) {
+        if (m_decalVertices.size() + 6 > m_decalVertices.capacity()) {
+            return;
+        }
+        m_decalVertices.push_back({v0, {0.0f, 0.0f}, col, 1.0f});
+        m_decalVertices.push_back({v1, {1.0f, 0.0f}, col, 1.0f});
+        m_decalVertices.push_back({v2, {1.0f, 1.0f}, col, 1.0f});
+        m_decalVertices.push_back({v0, {0.0f, 0.0f}, col, 1.0f});
+        m_decalVertices.push_back({v2, {1.0f, 1.0f}, col, 1.0f});
+        m_decalVertices.push_back({v3, {0.0f, 1.0f}, col, 1.0f});
+    };
+
+    // Bullet-hole impact decals (full-res world pass, mode = 1)
     size_t dWrite = 0;
     for (size_t i = 0; i < m_decals.size(); ++i) {
         BulletDecal& d = m_decals[i];
@@ -1455,8 +1469,8 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             const glm::vec3 bitan = glm::cross(d.normal, d.tangent);
             const glm::vec3 u = d.tangent * d.size;
             const glm::vec3 v = bitan * d.size;
-            emitParticleQuad(d.pos - u - v, d.pos + u - v, d.pos + u + v, d.pos - u + v,
-                             {d.tint.r, d.tint.g, d.tint.b, alpha}, 1.0f);
+            emitDecalQuad(d.pos - u - v, d.pos + u - v, d.pos + u + v, d.pos - u + v,
+                          {d.tint.r, d.tint.g, d.tint.b, alpha});
             m_decals[dWrite++] = d;
         }
     }

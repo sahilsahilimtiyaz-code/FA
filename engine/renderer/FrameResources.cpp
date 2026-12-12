@@ -92,7 +92,8 @@ bool FrameResources::init(const VulkanContext& ctx, VkDescriptorSetLayout global
                                 s.tracerVertexBuffer, s.tracerVertexAlloc, s.tracerVertexMapped)) {
             return false;
         }
-        if (!createMappedBuffer(ctx, sizeof(ParticleVertex) * PhysicsWorld::kMaxParticleVertices,
+        if (!createMappedBuffer(ctx,
+                                sizeof(ParticleVertex) * (PhysicsWorld::kMaxParticleVertices + PhysicsWorld::kMaxDecalVertices),
                                 VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                                 s.particleVertexBuffer, s.particleVertexAlloc, s.particleVertexMapped)) {
             return false;

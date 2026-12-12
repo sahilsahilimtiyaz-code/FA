@@ -27,6 +27,7 @@ public:
     bool supportsLazilyAllocated() const noexcept { return m_supportsLazilyAllocated; }
     bool supportsAstcLdr() const noexcept { return m_supportsAstcLdr; }
     bool validationEnabled() const noexcept { return m_validationEnabled; }
+    u32 negotiatedApiVersion() const noexcept { return m_apiVersion; }
 
     u32 findMemoryType(u32 typeFilter, VkMemoryPropertyFlags properties) const noexcept;
 
@@ -39,6 +40,7 @@ private:
     VkDevice m_device = VK_NULL_HANDLE;
     VkQueue m_graphicsQueue = VK_NULL_HANDLE;
     u32 m_graphicsQueueFamily = 0;
+    u32 m_apiVersion = VK_API_VERSION_1_1;
     VmaAllocator m_allocator = VK_NULL_HANDLE;
 
     VkPhysicalDeviceProperties m_deviceProps{};

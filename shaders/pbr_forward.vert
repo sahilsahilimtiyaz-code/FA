@@ -15,7 +15,11 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     mat4 viewmodelViewProj;
     mat4 invViewProj;
     vec4 inspectParams;         // x = inspectBlend, y = closeUpDetailBoost, z = flashbangBlind, w = stormIntensity
-    uvec4 lightingFlags;        // x = activeLightCount, y = csmCascadeCount, z = 0, w = 0
+    uvec4 lightingFlags;        // x = activeLightCount, y = csmCascadeCount, z = hasHistory, w = frameParity
+    mat4 prevViewProj;
+    mat4 unjitteredInvViewProj;
+    vec4 shZH3;                 // xyz = dominant SH axis q, w = k2 strength
+    vec4 temporalParams;        // xy = jitterUV, zw = scopeParallaxXY
 } frame;
 
 struct InstanceData {

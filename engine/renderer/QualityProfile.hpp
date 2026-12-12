@@ -13,25 +13,26 @@ enum class QualityTier : u32 {
 struct GraphicsQualityProfile {
     QualityTier tier = QualityTier::Ultra_Flagship_120FPS;
     const char* name = "ULTRA";
-    f32 resolutionScale = 1.0f;     // 1.00, 0.85, 0.70
+    f32 resolutionScale = 0.88f;    // 0.88 (TU2X->100%), 0.78 (TU2X->100%), 0.68
     u32 shadowMapResolution = 2048; // 2048, 1024, 512
     f32 maxAnisotropy = 8.0f;       // 8.0, 4.0, 1.0
     u32 targetFrameRate = 120;      // 120, 60
-    bool ssaoEnabled = true;        // Half-res Horizon-Based SSAO (Ultra = ON, Balanced/Low = OFF)
-    bool bloomEnabled = true;       // 2-pass quarter-res Kawase HDR Bloom
-    bool fxaaEnabled = true;        // Single-pass FXAA 3.11 edge smoothing
-    bool colorGradeEnabled = true;  // Gritty military tactical split-tone & S-curve
+    bool ssaoEnabled = true;        // Half-res Analytical GTAO + Contact Shadows
+    bool bloomEnabled = true;       // 13-tap Karis HDR Bloom pyramid
+    bool fxaaEnabled = true;        // Edge smoothing + RCAS sharpening
+    bool colorGradeEnabled = true;  // Lifted IW9 ACES Filmic + perceptual split-tone
+    bool temporalEnabled = true;    // Arm ASR / Filmic TU2X Temporal Upscaler
     bool isCustom = false;
 
     static constexpr GraphicsQualityProfile fromTier(QualityTier t) noexcept {
         switch (t) {
             case QualityTier::Ultra_Flagship_120FPS:
-                return {t, "ULTRA", 1.0f, 2048, 8.0f, 120, true, true, true, true, false};
+                return {t, "ULTRA", 0.88f, 2048, 8.0f, 120, true, true, true, true, true, false};
             case QualityTier::Balanced_60FPS:
-                return {t, "BALANCED", 0.85f, 1024, 4.0f, 60, false, true, true, true, false};
+                return {t, "BALANCED", 0.78f, 1024, 4.0f, 60, true, true, true, true, true, false};
             case QualityTier::Low_Mobile_60FPS:
             default:
-                return {QualityTier::Low_Mobile_60FPS, "LOW", 0.70f, 512, 1.0f, 60, false, false, false, true, false};
+                return {QualityTier::Low_Mobile_60FPS, "LOW", 0.68f, 512, 1.0f, 60, false, false, false, true, false, false};
         }
     }
 

@@ -220,11 +220,15 @@ private:
     VkDescriptorSetLayout m_materialSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_singleTexSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_ssaoBlurSetLayout = VK_NULL_HANDLE;
+    VkDescriptorSetLayout m_temporalSetLayout = VK_NULL_HANDLE;
     VkDescriptorSetLayout m_resolveSetLayout = VK_NULL_HANDLE;
     VkDescriptorSet m_resolveSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_resolveSetTemporal[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
     VkDescriptorSet m_hudFontSet = VK_NULL_HANDLE;
     VkDescriptorSet m_ssaoSet = VK_NULL_HANDLE;
     VkDescriptorSet m_ssaoBlurSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_particleFallbackSet = VK_NULL_HANDLE;
+    VkDescriptorSet m_temporalSet[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
     VkDescriptorSet m_bloomDownSet = VK_NULL_HANDLE;
     VkDescriptorSet m_bloomDown2Set = VK_NULL_HANDLE;
     VkDescriptorSet m_bloomDown3Set = VK_NULL_HANDLE;
@@ -234,14 +238,17 @@ private:
     VkFormat m_depthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
     VkFormat m_shadowFormat = VK_FORMAT_D16_UNORM;
     VkFormat m_offscreenFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
-    VkFormat m_ssaoFormat = VK_FORMAT_R8_UNORM;
-    VkFormat m_bloomFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    VkFormat m_historyFormat = VK_FORMAT_R16G16B16A16_SFLOAT;
+    VkFormat m_ssaoFormat = VK_FORMAT_R8G8_UNORM;
+    VkFormat m_bloomFormat = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
 
     VkRenderPass m_shadowRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_offscreenRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_offscreenRenderPassStoreDepth = VK_NULL_HANDLE;
+    VkRenderPass m_particleQuarterRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_ssaoRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_bloomRenderPass = VK_NULL_HANDLE;
+    VkRenderPass m_temporalRenderPass = VK_NULL_HANDLE;
     VkRenderPass m_resolveRenderPass = VK_NULL_HANDLE;
 
     static constexpr u32 kShadowCascadeCount = 2;
@@ -261,6 +268,17 @@ private:
     VkFramebuffer m_ssaoFB = VK_NULL_HANDLE;
     VkFramebuffer m_ssaoBlurFB = VK_NULL_HANDLE;
 
+    GpuTexture m_particleQuarterColor;
+    VkExtent2D m_particleQuarterExtent{};
+    VkFramebuffer m_particleQuarterFB = VK_NULL_HANDLE;
+
+    GpuTexture m_historyColor[2];
+    VkFramebuffer m_historyFB[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
+    glm::mat4 m_prevUnjitteredVP{1.0f};
+    u32 m_temporalFrameCount = 0;
+    u32 m_historyFrameIdx = 0;
+    bool m_hasHistory = false;
+
     GpuTexture m_bloomA;
     GpuTexture m_bloomB;
     GpuTexture m_bloomC;
@@ -279,9 +297,11 @@ private:
     VkPipelineLayout m_shadowPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_pbrPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_tracerPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_particlePipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_ssaoPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_ssaoBlurPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_bloomPipeLayout = VK_NULL_HANDLE;
+    VkPipelineLayout m_temporalPipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_resolvePipeLayout = VK_NULL_HANDLE;
     VkPipelineLayout m_hudPipeLayout = VK_NULL_HANDLE;
 
@@ -290,10 +310,12 @@ private:
     VkPipeline m_skyOffscreenPipeline = VK_NULL_HANDLE;
     VkPipeline m_tracerOffscreenPipeline = VK_NULL_HANDLE;
     VkPipeline m_particleOffscreenPipeline = VK_NULL_HANDLE;
+    VkPipeline m_particleQuarterPipeline = VK_NULL_HANDLE;
     VkPipeline m_ssaoPipeline = VK_NULL_HANDLE;
     VkPipeline m_ssaoBlurPipeline = VK_NULL_HANDLE;
     VkPipeline m_bloomDownPipeline = VK_NULL_HANDLE;
     VkPipeline m_bloomBlurPipeline = VK_NULL_HANDLE;
+    VkPipeline m_temporalPipeline = VK_NULL_HANDLE;
     VkPipeline m_resolvePipeline = VK_NULL_HANDLE;
     VkPipeline m_hudResolvePipeline = VK_NULL_HANDLE;
 

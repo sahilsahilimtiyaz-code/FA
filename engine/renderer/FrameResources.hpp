@@ -31,7 +31,11 @@ struct GPUFrameUBO {
     f32 viewmodelViewProj[16];
     f32 invViewProj[16];
     f32 inspectParams[4];       // x = inspectBlend, y = closeUpDetailBoost, z = flashbangBlind, w = stormIntensity
-    u32 lightingFlags[4];       // x = activeLightCount, y = csmCascadeCount, z = 0, w = 0
+    u32 lightingFlags[4];       // x = activeLightCount, y = csmCascadeCount, z = hasHistory, w = frameParity
+    f32 prevViewProj[16];
+    f32 unjitteredInvViewProj[16];
+    f32 shZH3[4];               // xyz = normalized dominant SH luminance axis q, w = k2 strength
+    f32 temporalParams[4];      // xy = jitterUV, zw = scopeParallaxXY
 };
 
 struct GPUPointLight {
