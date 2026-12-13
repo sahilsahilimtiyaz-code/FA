@@ -224,6 +224,59 @@ void main() {
         return;
     }
 
+    // Reflective Animated Coastal Ocean Water (surfaceClass == 6): zero extra texture fetches
+    if (surfaceClass > 5.5 && surfaceClass < 6.5 && !isViewmodel) {
+        highp float distSqW = max(dot(inViewVec, inViewVec), 0.0001);
+        highp float invDistW = inversesqrt(distSqW);
+        highp float viewDistW = distSqW * invDistW;
+        vec3 Vw = vec3(inViewVec * invDistW);
+        vec3 Lw = frame.sunDir.xyz;
+        highp float t = frame.cameraPos.w;
+
+        // Multi-band analytical coastal swell + capillary ripple normals
+        highp vec2 wp = inWorldPos.xz;
+        float w1 = sin(wp.x * 0.42 + wp.y * 0.28 + t * 1.85);
+        float w2 = cos(wp.x * 0.78 - wp.y * 0.64 + t * 2.40);
+        float w3 = sin(wp.x * 1.95 + wp.y * 1.55 - t * 3.10) * 0.45;
+        float w4 = cos(wp.x * 3.60 - wp.y * 2.90 + t * 3.90) * 0.25;
+        float distDamp = clamp(1.0 - float(viewDistW) / 280.0, 0.20, 1.0);
+        vec3 Nw = normalize(vec3((w1 * 0.055 + w3 * 0.040 + w4 * 0.025) * distDamp,
+                                 1.0,
+                                 (w2 * 0.055 - w3 * 0.035 + w4 * 0.025) * distDamp));
+
+        float NdotVw = max(dot(Nw, Vw), 0.02);
+        float NdotLw = max(dot(Nw, Lw), 0.0);
+        vec3 Rw = reflect(-Vw, Nw);
+        Rw.y = max(Rw.y, 0.03);
+        vec3 skyRefl = textureLod(envCubemap, Rw, 0.65).rgb;
+
+        // Schlick Fresnel (water F0 = 0.025) blending coastal turquoise depth with crisp azure sky reflection
+        float fresnel = 0.025 + 0.975 * pow(1.0 - NdotVw, 4.5);
+        vec3 deepOcean = vec3(0.018, 0.145, 0.245);
+        vec3 coastalShallow = vec3(0.045, 0.340, 0.420);
+        float sunScatter = pow(max(dot(-Vw, Lw), 0.0), 4.0) * 0.35 + (0.5 + 0.5 * w1) * 0.18;
+        vec3 waterBody = mix(deepOcean, coastalShallow, clamp(0.32 + sunScatter + (1.0 - NdotVw) * 0.25, 0.0, 1.0)) *
+                         (0.45 + 0.55 * NdotLw) * frame.sunColor.w;
+
+        // Glittering midday coastal sun specular highlights on wave crests
+        vec3 Hw = normalize(Vw + Lw);
+        float NdotHw = max(dot(Nw, Hw), 0.0);
+        float glintTight = pow(NdotHw, 260.0) * 5.2;
+        float glintBroad = pow(NdotHw, 36.0) * 0.42;
+        vec3 sunSparkle = frame.sunColor.rgb * frame.sunDir.w * (glintTight + glintBroad);
+
+        vec3 waterCol = mix(waterBody, skyRefl * 1.12, clamp(fresnel * 1.05, 0.08, 0.94)) + sunSparkle;
+
+        // Subtle coastal distance sea haze seamlessly merging water into azure horizon
+        float seaFogDist = max(float(viewDistW) - 24.0, 0.0);
+        float seaFog = clamp(1.0 - exp(-seaFogDist * 0.0034), 0.0, 0.72);
+        vec3 seaHazeCol = mix(frame.shCoeffs[3].rgb, vec3(0.56, 0.76, 0.92), 0.40);
+        waterCol = mix(waterCol, seaHazeCol, seaFog);
+
+        outColor = vec4(waterCol, 0.0);
+        return;
+    }
+
     vec3 ormSample = texture(mrMap, inUv0).rgb;
     float aoTex = ormSample.r;
     float occStrength = abs(material.emissiveFactor.w);
@@ -325,10 +378,13 @@ void main() {
     float contactAo = isViewmodel ? 1.0 : mix(0.92, 1.0, smoothstep(0.0, 0.45, inWorldPos.y));
 
     float wrapNdotL = NdotL;
+    vec3 warmHandTint = vec3(1.0);
     if (isViewmodel && (surfaceClass < 0.5 || (surfaceClass > 2.5 && surfaceClass < 3.5))) {
-        wrapNdotL = max((dot(N, L) + 0.18) / 1.18, 0.0);
+        wrapNdotL = max((dot(N, L) + 0.22) / 1.22, 0.0);
+        // Slightly warm-shaded tactical hands/sleeves under midday coastal sun
+        warmHandTint = vec3(1.06, 0.99, 0.93);
     }
-    vec3 directSun = (kD * baseColor.rgb / PI * wrapNdotL + specular * NdotL) *
+    vec3 directSun = (kD * baseColor.rgb * warmHandTint / PI * wrapNdotL + specular * NdotL) *
                      frame.sunColor.rgb * frame.sunDir.w * shadow;
 
     // Multi-Light Dynamic Lighting Pass (muzzle flashes, explosions, bot gunfire, POI beacons, tactical lights)
@@ -391,11 +447,11 @@ void main() {
         lightmapBounce = texture(lightmapTex, inUv1).rgb;
     }
 
-    // Calibrated directional relief (crisp Warzone weapon cavities while preserving bright world shadows)
-    float vmCavity = isViewmodel ? mix(0.62, 1.0, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) : 1.0;
-    float shadowAmbientLift = isViewmodel ? 1.0 : mix(0.76, 1.0, shadow);
-    vec3 shadowCoolTint = mix(vec3(0.90, 0.95, 1.05), vec3(1.0), shadow);
-    float specularOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * specRoughness - 1.0)) - 1.0 + ao, 0.12, 1.0);
+    // Calibrated directional relief (warm coastal sun vs cool shaded interior ambient fill)
+    float vmCavity = isViewmodel ? mix(0.66, 1.0, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) : 1.0;
+    float shadowAmbientLift = isViewmodel ? 1.0 : mix(0.84, 1.0, shadow);
+    vec3 shadowCoolTint = mix(vec3(0.84, 0.93, 1.08), vec3(1.0), shadow);
+    float specularOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * specRoughness - 1.0)) - 1.0 + ao, 0.14, 1.0);
     vec3 ambient = (kD_ibl * baseColor.rgb * envDiffuse * lightmapBounce * shadowCoolTint * ao +
                     F_ibl * envSpec * envBrdfScale * specBoost * specularOcclusion) *
                    contactAo * shadowAmbientLift * vmCavity * frame.sunColor.w;
@@ -407,16 +463,16 @@ void main() {
 
     vec3 color = directSun + dynamicLights + ambient + emissive;
 
-    // Height-Attenuated Atmospheric Aerial Perspective (clear near/mid combat readability)
+    // Height-Attenuated Coastal Distance Haze (clear near/mid combat readability, azure haze over far structures/water)
     if (!isViewmodel) {
-        float fogDist = max(float(viewDist) - 34.0, 0.0);
-        float heightFalloff = exp(-max(inWorldPos.y, 0.0) * 0.055);
-        float fogDensity = 0.0020 + 0.0014 * heightFalloff;
-        float fogFactor = clamp(1.0 - exp(-fogDist * fogDensity), 0.0, 0.58);
+        float fogDist = max(float(viewDist) - 28.0, 0.0);
+        float heightFalloff = exp(-max(inWorldPos.y, 0.0) * 0.052);
+        float fogDensity = 0.0022 + 0.0016 * heightFalloff;
+        float fogFactor = clamp(1.0 - exp(-fogDist * fogDensity), 0.0, 0.62);
         float sunForward = pow(max(dot(-V, L), 0.0), 6.0);
         float sunHaloWide = pow(max(dot(-V, L), 0.0), 2.0);
-        vec3 aerialBlue = mix(frame.shCoeffs[3].rgb, frame.shCoeffs[0].rgb * 0.85 + vec3(0.14, 0.18, 0.22), 0.26);
-        vec3 fogColor = mix(aerialBlue, vec3(0.95, 0.86, 0.72), sunForward * 0.45 + sunHaloWide * 0.14);
+        vec3 aerialBlue = mix(frame.shCoeffs[3].rgb, vec3(0.54, 0.75, 0.93), 0.34);
+        vec3 fogColor = mix(aerialBlue, vec3(1.00, 0.93, 0.80), sunForward * 0.42 + sunHaloWide * 0.12);
         color = mix(color, fogColor, fogFactor);
     }
 

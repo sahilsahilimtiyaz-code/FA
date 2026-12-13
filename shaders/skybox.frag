@@ -47,37 +47,49 @@ float cloudNoise(highp vec2 p) {
 
 void main() {
     vec3 dir = normalize(vec3(inWorldDir));
-    // Sample base mip of prefiltered HDRI skybox cubemap
+    // Sample base mip of prefiltered coastal HDRI skybox cubemap
     vec3 sky = textureLod(envCubemap, dir, 0.0).rgb;
 
-    // Physical Rayleigh zenith-to-horizon atmospheric depth
+    // Vibrant coastal midday Rayleigh zenith-to-horizon gradient (Rebirth Island azure clarity)
     float up = clamp(dir.y, 0.0, 1.0);
-    vec3 rayleighGrad = mix(frame.shCoeffs[2].rgb * 1.15, frame.shCoeffs[0].rgb * 0.92, pow(up, 0.55));
-    sky = mix(sky, rayleighGrad, 0.20);
+    vec3 coastalZenith = mix(frame.shCoeffs[0].rgb, vec3(0.06, 0.32, 0.82), 0.38);
+    vec3 coastalMidSky = mix(frame.shCoeffs[2].rgb, vec3(0.32, 0.64, 0.94), 0.42);
+    vec3 rayleighGrad = mix(coastalMidSky * 1.12, coastalZenith * 1.04, pow(up, 0.52));
+    sky = mix(sky, rayleighGrad, 0.36);
 
-    // Dual-lobe Mie solar disc + golden atmospheric corona aligned with directional sun
+    // Bright midday solar disc + warm coastal atmospheric corona
     vec3 sunDir = frame.sunDir.xyz;
     float sunDot = max(dot(dir, sunDir), 0.0);
-    float sunDisc = smoothstep(0.99935, 0.99985, sunDot);
-    float sunCorona = pow(sunDot, 160.0) * 0.68 + pow(sunDot, 16.0) * 0.12 + pow(sunDot, 3.0) * 0.04;
-    sky += frame.sunColor.rgb * (sunDisc * 14.0 + sunCorona * 1.55);
+    float sunDisc = smoothstep(0.99930, 0.99985, sunDot);
+    float sunCorona = pow(sunDot, 140.0) * 0.78 + pow(sunDot, 18.0) * 0.16 + pow(sunDot, 3.5) * 0.05;
+    sky += frame.sunColor.rgb * (sunDisc * 15.0 + sunCorona * 1.45);
 
-    // Drifting high-altitude Warzone PC cloud deck (2-octave FBM, zero extra texture fetches)
-    if (dir.y > 0.03) {
-        highp vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.35 + vec2(frame.cameraPos.w * 0.012, frame.cameraPos.w * 0.005);
+    // Soft coastal cumulus clouds (3-octave FBM with sunlit tops & cool azure undersides, zero extra texture fetches)
+    if (dir.y > 0.025) {
+        highp vec2 drift = vec2(frame.cameraPos.w * 0.011, frame.cameraPos.w * 0.004);
+        highp vec2 cloudUv = dir.xz / (dir.y + 0.22) * 1.28 + drift;
         float c1 = cloudNoise(cloudUv);
-        float c2 = cloudNoise(cloudUv * 2.35 + vec2(3.7, 1.9));
-        float fbm = c1 * 0.65 + c2 * 0.35;
-        float cloudMask = smoothstep(0.52, 0.84, fbm) * smoothstep(0.03, 0.24, dir.y) * 0.52;
-        vec3 cloudBase = mix(frame.shCoeffs[2].rgb * 0.85, vec3(0.95, 0.94, 0.92), 0.55);
-        vec3 cloudRim = frame.sunColor.rgb * (1.25 + pow(sunDot, 8.0) * 1.65);
-        vec3 cloudCol = mix(cloudBase, cloudRim, smoothstep(0.55, 0.90, fbm) * 0.45 + pow(sunDot, 6.0) * 0.45);
+        float c2 = cloudNoise(cloudUv * 2.15 + vec2(3.7, 1.9));
+        float c3 = cloudNoise(cloudUv * 4.40 + vec2(7.1, 4.3));
+        float fbm = c1 * 0.56 + c2 * 0.30 + c3 * 0.14;
+
+        // Cheap sunward density step for crisp cumulus self-shadowing (warm top, cool blue base)
+        highp vec2 sunOff = normalize(sunDir.xz + vec2(0.0001)) * 0.22;
+        float cSun = cloudNoise(cloudUv + sunOff) * 0.65 + cloudNoise((cloudUv + sunOff) * 2.15 + vec2(3.7, 1.9)) * 0.35;
+        float litFactor = clamp((fbm - cSun) * 2.8 + 0.62, 0.0, 1.0);
+
+        float cloudMask = smoothstep(0.49, 0.80, fbm) * smoothstep(0.025, 0.22, dir.y) * 0.76;
+        vec3 cloudUnder = mix(vec3(0.46, 0.59, 0.76), frame.shCoeffs[2].rgb * 0.95, 0.45);
+        vec3 cloudLit = mix(vec3(0.98, 0.98, 0.97), frame.sunColor.rgb * 1.28, 0.42) +
+                        frame.sunColor.rgb * pow(sunDot, 10.0) * 0.95;
+        vec3 cloudCol = mix(cloudUnder, cloudLit, litFactor);
         sky = mix(sky, cloudCol, cloudMask);
     }
 
-    // Horizon aerial haze band seamlessly matching pbr_forward.frag distance fog
-    float horizon = pow(1.0 - abs(dir.y), 5.5);
-    sky = mix(sky, frame.shCoeffs[3].rgb, horizon * 0.34);
+    // Subtle coastal sea-mist horizon band seamlessly matching pbr_forward.frag distance haze
+    float horizon = pow(1.0 - abs(dir.y), 5.0);
+    vec3 coastalHaze = mix(frame.shCoeffs[3].rgb, vec3(0.60, 0.78, 0.92), 0.35);
+    sky = mix(sky, coastalHaze, horizon * 0.46);
 
     outColor = vec4(sky, 0.0);
 }

@@ -10,8 +10,8 @@ layout(set = 0, binding = 2) uniform mediump sampler2D ssaoTex;
 layout(push_constant) uniform ResolvePush {
     highp mat4 preTransform;
     highp vec4 params;       // x = encodeSrgb, y = shootBlur, z = damageVignette, w = damageAngleRad
-    mediump vec4 postParams; // x = flags (bit0=fxaa, bit1=grade), y = bloomStrength, z = ssaoStrength, w = scopeParallaxX
-    highp vec4 invSceneSize; // x = 1/sceneW, y = 1/sceneH, z = exposure, w = scopeParallaxY
+    mediump vec4 postParams; // x = flags (bit0=fxaa, bit1=grade), y = bloomStrength, z = ssaoStrength, w = scopeParallaxX (or rotMotionBlurX when scopeBlend<=0.01)
+    highp vec4 invSceneSize; // x = 1/sceneW, y = 1/sceneH, z = autoExposure, w = scopeParallaxY (or adsBlend when scopeBlend<=0.01)
     mediump vec4 extraParams; // x = inspectDofStrength, y = sniperScopeBlend, z = chromaticAbStrength, w = flashbangBlind
 } pc;
 
@@ -154,6 +154,10 @@ void main() {
     }
     vec3 hdr = baseHdr;
 
+    // Unpack rotational motion blur & ADS vignette cleanly when not inside PiP sniper scope (keeps push constants <= 128B)
+    float rotBlurX = (scopeBlend <= 0.01) ? clamp(float(pc.postParams.w), -1.0, 1.0) : 0.0;
+    float adsBlend = (scopeBlend <= 0.01) ? clamp(float(pc.invSceneSize.w), 0.0, 1.0) : 0.0;
+
     if (inspectDof > 0.01 && !isViewmodelPx) {
         highp vec2 radius = pc.invSceneSize.xy * (3.6 * inspectDof);
         const vec2 kPoisson[8] = vec2[8](
@@ -177,6 +181,20 @@ void main() {
         hdr  = baseHdr * 0.58;
         hdr += texture(sceneTex, sampleUv - stepUv).rgb * 0.26;
         hdr += texture(sceneTex, sampleUv - stepUv * 2.0).rgb * 0.16;
+    } else if (abs(rotBlurX) > 0.006 && !isViewmodelPx) {
+        // Light rotational motion blur on fast camera turns (viewmodel pixels remain 100% crisp)
+        highp vec2 rotStep = vec2(rotBlurX * 0.0085, 0.0);
+        vec3 acc = baseHdr * 0.44;
+        float wSum = 0.44;
+        vec4 s1 = texture(sceneTex, clamp(sampleUv + rotStep, vec2(0.002), vec2(0.998)));
+        vec4 s2 = texture(sceneTex, clamp(sampleUv - rotStep, vec2(0.002), vec2(0.998)));
+        vec4 s3 = texture(sceneTex, clamp(sampleUv + rotStep * 2.0, vec2(0.002), vec2(0.998)));
+        vec4 s4 = texture(sceneTex, clamp(sampleUv - rotStep * 2.0, vec2(0.002), vec2(0.998)));
+        if (s1.a < 0.5) { acc += s1.rgb * 0.18; wSum += 0.18; }
+        if (s2.a < 0.5) { acc += s2.rgb * 0.18; wSum += 0.18; }
+        if (s3.a < 0.5) { acc += s3.rgb * 0.10; wSum += 0.10; }
+        if (s4.a < 0.5) { acc += s4.rgb * 0.10; wSum += 0.10; }
+        hdr = acc / max(wSum, 0.001);
     }
 
     // Concussion / flashbang / optic edge chromatic dispersion
@@ -210,8 +228,10 @@ void main() {
         col = warzonePerceptualGrade(col);
     }
 
-    // Subtle edge vignette
-    float vig = 1.0 - smoothstep(0.55, 1.05, dist) * 0.14;
+    // Subtle edge vignette that deepens smoothly during snappy ADS zoom
+    float vigStart = mix(0.55, 0.36, adsBlend);
+    float vigStrength = mix(0.13, 0.34, adsBlend);
+    float vig = 1.0 - smoothstep(vigStart, 1.04, dist) * vigStrength;
     col *= vig;
 
     // IW9 Simulated Parallax Scope Shader (dynamic eye-relief shadow ring + emerald lens AR reflection)

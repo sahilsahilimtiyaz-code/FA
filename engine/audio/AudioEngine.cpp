@@ -44,34 +44,36 @@ AudioEngine::~AudioEngine() {
 void AudioEngine::synthesizeFallbacks() {
     u32 rng = 0x51A7F00Du;
 
-    // RifleShot (260 ms)
+    // RifleShot (290 ms): punchy bass-heavy sub-thump + supersonic crack + coastal open-air tail
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::RifleShot)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.26f);
+        const size_t n = static_cast<size_t>(kSampleRate * 0.29f);
         s.resize(n);
         f32 lp = 0.0f;
         for (size_t i = 0; i < n; ++i) {
             const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 crack = std::exp(-t * 95.0f) * pseudoNoise(rng);
-            const f32 body = std::exp(-t * 28.0f) * std::sin(2.0f * 3.14159265f * (150.0f * std::exp(-t * 14.0f) + 52.0f) * t);
-            const f32 tail = std::exp(-t * 14.0f) * pseudoNoise(rng) * 0.35f;
-            lp = lp * 0.65f + (crack * 0.8f + body * 0.75f + tail) * 0.35f;
-            s[i] = std::tanh((crack * 0.65f + body * 0.70f + lp * 0.55f) * 1.6f) * 0.75f;
+            const f32 crack = std::exp(-t * 105.0f) * pseudoNoise(rng);
+            const f32 subPunch = std::exp(-t * 19.0f) * std::sin(2.0f * 3.14159265f * (88.0f * std::exp(-t * 16.0f) + 46.0f) * t);
+            const f32 body = std::exp(-t * 32.0f) * std::sin(2.0f * 3.14159265f * (175.0f * std::exp(-t * 18.0f) + 64.0f) * t);
+            const f32 tail = std::exp(-t * 12.5f) * pseudoNoise(rng) * 0.36f;
+            lp = lp * 0.68f + (crack * 0.80f + subPunch * 0.85f + body * 0.65f + tail) * 0.32f;
+            s[i] = std::tanh((crack * 0.62f + subPunch * 0.82f + body * 0.55f + lp * 0.58f) * 1.75f) * 0.82f;
         }
     }
 
-    // SmgShot: tighter, snappier 9mm tactical pop (180 ms)
+    // SmgShot: snappy, punchy 9mm tactical pop with tight chest bass (195 ms)
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::SmgShot)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.18f);
+        const size_t n = static_cast<size_t>(kSampleRate * 0.195f);
         s.resize(n);
         f32 lp = 0.0f;
         for (size_t i = 0; i < n; ++i) {
             const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 crack = std::exp(-t * 135.0f) * pseudoNoise(rng);
-            const f32 body = std::exp(-t * 42.0f) * std::sin(2.0f * 3.14159265f * (220.0f * std::exp(-t * 18.0f) + 85.0f) * t);
-            lp = lp * 0.55f + (crack * 0.85f + body * 0.65f) * 0.45f;
-            s[i] = std::tanh((crack * 0.70f + body * 0.58f + lp * 0.45f) * 1.5f) * 0.72f;
+            const f32 crack = std::exp(-t * 140.0f) * pseudoNoise(rng);
+            const f32 sub = std::exp(-t * 28.0f) * std::sin(2.0f * 3.14159265f * (115.0f * std::exp(-t * 20.0f) + 58.0f) * t);
+            const f32 body = std::exp(-t * 44.0f) * std::sin(2.0f * 3.14159265f * (230.0f * std::exp(-t * 22.0f) + 88.0f) * t);
+            lp = lp * 0.58f + (crack * 0.85f + sub * 0.72f + body * 0.58f) * 0.42f;
+            s[i] = std::tanh((crack * 0.68f + sub * 0.68f + body * 0.52f + lp * 0.46f) * 1.65f) * 0.78f;
         }
     }
 
@@ -205,16 +207,21 @@ void AudioEngine::synthesizeFallbacks() {
         }
     }
 
-    // ShellClink (140 ms)
+    // ShellClink (210 ms): realistic multi-bounce brass casing clatter on concrete
     {
         auto& s = m_clips[static_cast<size_t>(SoundId::ShellClink)].samples;
-        const size_t n = static_cast<size_t>(kSampleRate * 0.14f);
+        const size_t n = static_cast<size_t>(kSampleRate * 0.21f);
         s.resize(n);
         for (size_t i = 0; i < n; ++i) {
             const f32 t = static_cast<f32>(i) / static_cast<f32>(kSampleRate);
-            const f32 env = std::exp(-t * 36.0f);
-            s[i] = env * (std::sin(2.0f * 3.14159265f * 4120.0f * t) * 0.45f +
-                          std::sin(2.0f * 3.14159265f * 6180.0f * t) * 0.25f) * 0.35f;
+            const f32 b1 = std::exp(-t * 54.0f);
+            const f32 b2 = (t > 0.068f) ? std::exp(-(t - 0.068f) * 68.0f) * 0.65f : 0.0f;
+            const f32 b3 = (t > 0.122f) ? std::exp(-(t - 0.122f) * 85.0f) * 0.38f : 0.0f;
+            const f32 env = b1 + b2 + b3;
+            const f32 brass = std::sin(2.0f * 3.14159265f * 4180.0f * t) * 0.44f +
+                              std::sin(2.0f * 3.14159265f * 6340.0f * t) * 0.30f +
+                              std::sin(2.0f * 3.14159265f * 8920.0f * t) * 0.18f;
+            s[i] = env * (brass + pseudoNoise(rng) * 0.10f * b1) * 0.46f;
         }
     }
 

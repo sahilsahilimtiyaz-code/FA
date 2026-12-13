@@ -135,6 +135,9 @@ private:
     DamageIndicatorMode m_damageIndicatorMode = DamageIndicatorMode::WarzoneColor;
     f32 m_armorBrokenBannerTimer = 0.0f;
     f32 m_hitMarkerArmorBreakTimer = 0.0f;
+    static constexpr u32 kMaxXpPopups = 4;
+    FloatingXpPopup m_xpPopups[kMaxXpPopups]{};
+    void pushXpPopup(const char* label) noexcept;
     f32 m_hudToastTimer = 0.0f;
     char m_hudToastBuf[48] = {};
 

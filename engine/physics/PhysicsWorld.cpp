@@ -1095,25 +1095,25 @@ void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceM
     f32 speedScale = 3.6f;
     switch (surface) {
         case SurfaceMaterial::Metal:
-            sparkCol = {1.0f, 0.90f, 0.42f}; // Bright hot yellow-white ricochet sparks
-            count = 9;
-            speedScale = 5.4f;
+            sparkCol = {1.00f, 0.92f, 0.46f}; // Hot yellow-white ricochet sparks on painted/corrugated steel
+            count = 11;
+            speedScale = 5.8f;
             break;
         case SurfaceMaterial::Wood:
-            sparkCol = {0.78f, 0.56f, 0.30f}; // Warm wood splinter chips
-            count = 6;
-            speedScale = 3.1f;
+            sparkCol = {0.78f, 0.56f, 0.30f}; // Warm wooden crate splinters
+            count = 7;
+            speedScale = 3.2f;
             break;
         case SurfaceMaterial::Dirt:
-            sparkCol = {0.54f, 0.42f, 0.28f}; // Earthy dust & gravel puff
-            count = 5;
-            speedScale = 2.6f;
+            sparkCol = {0.58f, 0.46f, 0.32f}; // Earthy dust & gravel chips
+            count = 6;
+            speedScale = 2.8f;
             break;
         case SurfaceMaterial::Concrete:
         default:
-            sparkCol = {0.92f, 0.74f, 0.46f}; // Concrete chip + amber spark
-            count = 6;
-            speedScale = 3.8f;
+            sparkCol = {0.92f, 0.78f, 0.56f}; // Concrete chip + amber spark
+            count = 7;
+            speedScale = 3.9f;
             break;
     }
 
@@ -1131,6 +1131,17 @@ void PhysicsWorld::spawnImpactSparks(glm::vec3 point, glm::vec3 normal, SurfaceM
             m_sparks[m_sparks.size() - 1] = sp;
         } else {
             m_sparks.push_back(sp);
+        }
+    }
+
+    // Surface-specific dust puffs on Concrete, Dirt, and Wood impacts (zero-alloc ring buffer)
+    if (surface == SurfaceMaterial::Concrete || surface == SurfaceMaterial::Dirt || surface == SurfaceMaterial::Wood) {
+        const u32 dustCount = (surface == SurfaceMaterial::Wood) ? 1u : 2u;
+        for (u32 d = 0; d < dustCount; ++d) {
+            const f32 s1 = (nextRandFloat(m_rngState) - 0.5f) * 0.85f;
+            const f32 s2 = (nextRandFloat(m_rngState) - 0.5f) * 0.85f;
+            const glm::vec3 dustVel = normal * (0.65f + nextRandFloat(m_rngState) * 0.45f) + t1 * s1 + t2 * s2 + glm::vec3(0.0f, 0.25f, 0.0f);
+            spawnGunSmoke(point + normal * 0.04f, dustVel, 0.085f, 0.36f);
         }
     }
 }
@@ -1157,6 +1168,10 @@ void PhysicsWorld::spawnBotHitSparks(glm::vec3 point, glm::vec3 normal, bool hea
             m_sparks.push_back(sp);
         }
     }
+
+    // Subtle enemy impact mist puff
+    const glm::vec3 mistVel = normal * 0.55f + glm::vec3(0.0f, 0.18f, 0.0f);
+    spawnGunSmoke(point + normal * 0.03f, mistVel, headshot ? 0.095f : 0.072f, 0.26f);
 }
 
 void PhysicsWorld::spawnImpactDecal(glm::vec3 point, glm::vec3 normal, SurfaceMaterial surface, f32 sizeScale) noexcept {
@@ -1248,8 +1263,8 @@ void PhysicsWorld::spawnExplosionFx(glm::vec3 pos, bool isFlashbang) noexcept {
 
 void PhysicsWorld::spawnMuzzleFlash(glm::vec3 pos, glm::vec3 forward, glm::vec3 right, glm::vec3 up) noexcept {
     const f32 roll = nextRandFloat(m_rngState) * 6.2831853f;
-    const f32 sz = 0.13f + nextRandFloat(m_rngState) * 0.06f;
-    MuzzleFlashBurst f{pos, glm::normalize(forward), glm::normalize(right), glm::normalize(up), roll, sz, 0.038f, 0.038f};
+    const f32 sz = 0.15f + nextRandFloat(m_rngState) * 0.07f;
+    MuzzleFlashBurst f{pos, glm::normalize(forward), glm::normalize(right), glm::normalize(up), roll, sz, 0.032f, 0.032f};
     if (m_flashes.size() >= kMaxFlashes) {
         for (size_t i = 1; i < m_flashes.size(); ++i) {
             m_flashes[i - 1] = m_flashes[i];

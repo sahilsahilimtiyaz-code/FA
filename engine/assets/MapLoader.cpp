@@ -141,7 +141,9 @@ struct MapBuilder {
                     i32 occlusionTex = -1,
                     glm::vec3 emissive = {0.0f, 0.0f, 0.0f},
                     f32 emissiveStrength = 1.0f,
-                    bool useLightmap = false) {
+                    bool useLightmap = false,
+                    u32 surfaceClass = 0,
+                    f32 detailStrength = 0.0f) {
         MaterialDesc m{};
         m.baseColorFactor = baseColor;
         m.metallicFactor = metallic;
@@ -155,8 +157,8 @@ struct MapBuilder {
         m.emissiveStrength = emissiveStrength;
         m.emissiveTexIndex = (glm::dot(emissive, emissive) > 1e-4f) ? 0 : 2;
         m.lightmapTexIndex = useLightmap ? lightmapTexIdx : -1;
-        m.surfaceClass = 0;
-        m.detailStrength = 0.0f;
+        m.surfaceClass = surfaceClass;
+        m.detailStrength = detailStrength;
         scene.materials.push_back(m);
         return static_cast<u32>(scene.materials.size() - 1);
     }
@@ -965,11 +967,21 @@ void MapLoader::buildArborValeIsland(const PlatformServices& platform,
                                              fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
     const u32 matMetalDark   = b.addMaterial({0.58f, 0.62f, 0.60f, 1.0f}, pbrMetal.mr >= 0 ? 0.96f : 0.82f, pbrMetal.mr >= 0 ? 0.80f : 0.36f,
                                              fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
-    const u32 matWood        = b.addMaterial({0.95f, 0.90f, 0.82f, 1.0f}, 0.02f, 0.85f, woodTex,       pbrConcrete.normal);
+    const i32 canvasTex     = b.makeSurfaceTexture(128, SurfaceMaterial::Dirt,     { 86,  96,  64}, 10); // Olive-drab military canvas
+    const i32 paintedSteelT = b.makeSurfaceTexture(128, SurfaceMaterial::Metal,    { 54, 108, 128},  9); // Painted coastal industrial steel
+
+    const u32 matWood        = b.addMaterial({0.95f, 0.90f, 0.82f, 1.0f}, 0.02f, 0.84f, woodTex,       pbrConcrete.normal);
     const u32 matBark        = b.addMaterial({0.52f, 0.40f, 0.30f, 1.0f}, 0.01f, 0.94f, woodTex,       pbrConcrete.normal);
     const u32 matCypress     = b.addMaterial({0.86f, 0.95f, 0.82f, 1.0f}, 0.01f, 0.92f, cypressTex);
     const u32 matOlive       = b.addMaterial({0.90f, 0.96f, 0.84f, 1.0f}, 0.01f, 0.90f, oliveTex);
-    const u32 matWater       = b.addMaterial({0.09f, 0.44f, 0.54f, 1.0f}, 0.08f, 0.10f, -1, pbrAsphalt.normal);
+    const u32 matBrickWalk   = b.addMaterial({0.86f, 0.56f, 0.46f, 1.0f}, 0.02f, pbrBrick.mr >= 0 ? 0.95f : 0.86f,
+                                             fbBrick, pbrBrick.normal, pbrBrick.mr, pbrBrick.ao);
+    const u32 matCorrugated  = b.addMaterial({0.76f, 0.80f, 0.83f, 1.0f}, pbrMetal.mr >= 0 ? 0.92f : 0.78f, pbrMetal.mr >= 0 ? 0.86f : 0.42f,
+                                             fbMetal, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
+    const u32 matCanvasTent  = b.addMaterial({0.88f, 0.92f, 0.82f, 1.0f}, 0.01f, 0.92f, canvasTex, pbrConcrete.normal, -1, -1, {0.0f, 0.0f, 0.0f}, 1.0f, false, 3u, 0.85f);
+    const u32 matPaintedSteel= b.addMaterial({0.84f, 0.92f, 0.96f, 1.0f}, pbrMetal.mr >= 0 ? 0.88f : 0.68f, pbrMetal.mr >= 0 ? 0.84f : 0.40f,
+                                             paintedSteelT, pbrMetal.normal, pbrMetal.mr, pbrMetal.ao);
+    const u32 matWater       = b.addMaterial({0.07f, 0.46f, 0.58f, 1.0f}, 0.04f, 0.08f, -1, pbrAsphalt.normal, -1, -1, {0.0f, 0.0f, 0.0f}, 1.0f, false, 6u, 0.0f);
     const u32 matBeaconWarm  = b.addMaterial({1.00f, 0.90f, 0.68f, 1.0f}, 0.0f,  0.18f, -1, -1, -1, -1, {1.00f, 0.78f, 0.38f}, 7.0f);
     const u32 matBeaconCyan  = b.addMaterial({0.42f, 0.92f, 1.00f, 1.0f}, 0.0f,  0.18f, -1, -1, -1, -1, {0.22f, 0.82f, 1.00f}, 6.0f);
 
@@ -1171,6 +1183,27 @@ void MapLoader::buildArborValeIsland(const PlatformServices& platform,
         b.addBox({-37.0f, baseY, 114.0f}, {-35.6f, baseY + 15.5f, 115.4f}, matMetalRust, SurfaceMaterial::Metal, true, true);
         b.addBox({-45.5f, baseY + 14.4f, 113.2f}, {-34.0f, baseY + 16.0f, 116.2f}, matMetalRust, SurfaceMaterial::Metal, true, true);
         b.addBox({-42.0f, baseY + 15.2f, 114.0f}, {-24.0f, baseY + 16.4f, 115.4f}, matMetalRust, SurfaceMaterial::Metal, false, true);
+
+        // Coastal Rebirth-style Brick Promenade Walkway, Olive-Drab Canvas Command Tent,
+        // Corrugated Metal Supply Shed, Painted Industrial Steel Containers & Wooden Supply Crates
+        b.addBox({-44.0f, baseY + 0.03f, 92.0f}, {-8.0f, baseY + 0.11f, 96.5f},
+                 matBrickWalk, SurfaceMaterial::Concrete, true, false, UINT32_MAX, false, 2.2f);
+        // Olive-drab military canvas tent (open sides for tactical sightlines + interior shade)
+        b.addBox({-23.5f, baseY, 97.5f}, {-23.2f, baseY + 2.8f, 97.8f}, matMetalDark, SurfaceMaterial::Metal, true, true);
+        b.addBox({-15.8f, baseY, 97.5f}, {-15.5f, baseY + 2.8f, 97.8f}, matMetalDark, SurfaceMaterial::Metal, true, true);
+        b.addBox({-23.5f, baseY, 104.2f}, {-23.2f, baseY + 2.8f, 104.5f}, matMetalDark, SurfaceMaterial::Metal, true, true);
+        b.addBox({-15.8f, baseY, 104.2f}, {-15.5f, baseY + 2.8f, 104.5f}, matMetalDark, SurfaceMaterial::Metal, true, true);
+        b.addBox({-23.8f, baseY + 2.65f, 97.2f}, {-15.2f, baseY + 3.05f, 104.8f},
+                 matCanvasTent, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 2.0f);
+        // Corrugated metal coastal shed & painted industrial steel shipping container
+        b.addBox({-12.5f, baseY, 108.5f}, {-4.5f, baseY + 3.1f, 113.0f},
+                 matCorrugated, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.0f);
+        b.addBox({-34.0f, baseY, 109.0f}, {-26.5f, baseY + 2.85f, 112.2f},
+                 matPaintedSteel, SurfaceMaterial::Metal, true, true, UINT32_MAX, false, 2.4f);
+        // Stacked wooden tactical supply crates for waist-high cover
+        b.addBox({-25.5f, baseY, 94.0f}, {-24.1f, baseY + 1.15f, 95.4f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
+        b.addBox({-24.0f, baseY, 94.3f}, {-22.8f, baseY + 1.00f, 95.5f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
+        b.addBox({-25.2f, baseY + 1.15f, 94.2f}, {-24.1f, baseY + 2.10f, 95.3f}, matWood, SurfaceMaterial::Wood, true, true, UINT32_MAX, false, 1.4f);
 
         // SIGNATURE LANDMARK: 30m Leaning Clocktower Lighthouse on the Pier!
         b.addOrientedBox({-19.0f, baseY + 13.5f, 131.0f}, {2.6f, 13.8f, 2.6f}, {0.0f, 0.0f, 0.055f},

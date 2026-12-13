@@ -49,6 +49,8 @@ void FpsController::reset(glm::vec3 spawnPos, f32 yawRadians) noexcept {
     m_landingDip = 0.0f;
     m_landingVel = 0.0f;
     m_fireShakeTimer = 0.0f;
+    m_fovPunch = 0.0f;
+    m_angularTurnVel = 0.0f;
     m_totalTime = 0.0f;
 }
 
@@ -70,6 +72,7 @@ void FpsController::update(f32 dt, const InputState& input, PhysicsWorld& physic
     m_adsJustToggled = (input.adsHeld != m_prevAdsHeld);
     m_prevAdsHeld = input.adsHeld;
     m_fireShakeTimer = std::max(0.0f, m_fireShakeTimer - dt);
+    m_fovPunch *= std::exp(-22.0f * dt);
 
     // Step camera kick & landing dip critically damped springs cleanly
     {
@@ -89,6 +92,8 @@ void FpsController::update(f32 dt, const InputState& input, PhysicsWorld& physic
 
     m_yaw -= input.lookDeltaX;
     m_pitch = std::clamp(m_pitch - input.lookDeltaY, glm::radians(-85.0f), glm::radians(85.0f));
+    const f32 instTurnRate = std::clamp((input.lookDeltaX / std::max(dt, 0.004f)) * 0.22f, -1.0f, 1.0f);
+    m_angularTurnVel = glm::mix(m_angularTurnVel, instTurnRate, 1.0f - std::exp(-18.0f * dt));
 
     const glm::vec3 flatForward(-std::sin(m_yaw), 0.0f, -std::cos(m_yaw));
     const glm::vec3 flatRight(std::cos(m_yaw), 0.0f, -std::sin(m_yaw));

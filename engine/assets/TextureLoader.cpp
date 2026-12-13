@@ -89,59 +89,66 @@ glm::vec3 cubemapFaceDir(u32 face, f32 u, f32 v) noexcept {
     return glm::normalize(d);
 }
 
-// Tactical urban environment radiance function:
-// Combines cool sky dome, warm sunlit concrete ground bounce, crisp urban skyline contrast bands,
-// and HDR sun + cool sky fill lobes so gunmetal catches realistic light/dark reflection breaks.
+// Coastal Battle Royale (Rebirth Island midday) environment radiance function:
+// Vibrant azure sky dome, soft cumulus highlights, coastal turquoise ocean reflection band,
+// distant coastal industrial silhouette, and crisp midday sun lobe for realistic metal/glass/water IBL.
 glm::vec3 evalTacticalUrbanEnv(glm::vec3 dir) noexcept {
-    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.45f, 0.80f, 0.38f));
-    const glm::vec3 fillDir = glm::normalize(glm::vec3(-0.62f, 0.54f, -0.56f));
+    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.42f, 0.82f, 0.39f));
+    const glm::vec3 fillDir = glm::normalize(glm::vec3(-0.62f, 0.56f, -0.54f));
     const f32 up = dir.y;
     const f32 mu = std::max(glm::dot(dir, sunDir), 0.0f);
 
-    const glm::vec3 zenithCol(0.11f, 0.22f, 0.44f);
-    const glm::vec3 midSkyCol(0.30f, 0.44f, 0.64f);
-    const glm::vec3 horizonCool(0.46f, 0.50f, 0.56f);
-    const glm::vec3 horizonWarm(0.92f, 0.66f, 0.40f);
-    const glm::vec3 groundSunlit(0.16f, 0.145f, 0.125f);
-    const glm::vec3 groundNadir(0.06f, 0.06f, 0.07f);
+    const glm::vec3 zenithCol(0.08f, 0.34f, 0.86f);      // Vibrant coastal midday azure
+    const glm::vec3 midSkyCol(0.28f, 0.62f, 0.94f);      // Bright sunlit marine sky
+    const glm::vec3 horizonCoastal(0.62f, 0.80f, 0.94f); // Crisp sea-mist horizon
+    const glm::vec3 horizonWarm(1.00f, 0.88f, 0.68f);    // Warm solar scatter
+    const glm::vec3 seaBounce(0.09f, 0.24f, 0.34f);      // Reflective coastal ocean bounce
+    const glm::vec3 groundSunlit(0.22f, 0.21f, 0.19f);   // Sun-baked concrete deck
+    const glm::vec3 groundNadir(0.08f, 0.10f, 0.12f);
 
     glm::vec3 col(0.0f);
     if (up >= 0.0f) {
-        const f32 tMid = glm::smoothstep(0.0f, 0.30f, up);
-        const f32 tZen = glm::smoothstep(0.22f, 0.88f, up);
-        col = glm::mix(horizonCool, midSkyCol, tMid);
+        const f32 tMid = glm::smoothstep(0.0f, 0.28f, up);
+        const f32 tZen = glm::smoothstep(0.20f, 0.86f, up);
+        col = glm::mix(horizonCoastal, midSkyCol, tMid);
         col = glm::mix(col, zenithCol, tZen);
 
-        // Warm Mie scatter band toward sun along horizon
-        const f32 hBand = std::exp(-up * 6.5f);
-        col += horizonWarm * (std::pow(mu, 3.0f) * hBand * 0.65f);
+        // Soft warm Mie solar scatter band near horizon
+        const f32 hBand = std::exp(-up * 5.8f);
+        col += horizonWarm * (std::pow(mu, 3.0f) * hBand * 0.52f);
 
-        // High-contrast urban skyline silhouettes (creates crisp dark/light metallic bands on gun receivers)
+        // Subtle sunlit cumulus cloud puffs in IBL so gunmetal/glass pick up crisp sky contrast
         const f32 az = std::atan2(dir.z, dir.x);
-        const f32 bldgHeight = 0.055f +
-            0.055f * std::max(0.0f, std::sin(az * 4.0f + 0.4f)) +
-            0.045f * std::max(0.0f, std::cos(az * 7.0f - 1.1f)) +
-            0.030f * std::max(0.0f, std::sin(az * 13.0f + 2.2f));
-        const f32 bldgMask = 1.0f - glm::smoothstep(bldgHeight - 0.015f, bldgHeight + 0.015f, up);
+        const f32 cloudBand = std::max(0.0f, std::sin(az * 3.0f + 0.6f) * std::cos(up * 9.0f - 1.2f));
+        const f32 cloudMask = glm::smoothstep(0.10f, 0.45f, up) * (1.0f - glm::smoothstep(0.55f, 0.88f, up)) * cloudBand;
+        col = glm::mix(col, glm::vec3(0.95f, 0.96f, 0.98f), cloudMask * 0.42f);
+
+        // Low coastal island industrial structures along horizon for sharp metallic reflection breaks
+        const f32 bldgHeight = 0.035f +
+            0.038f * std::max(0.0f, std::sin(az * 4.0f + 0.4f)) +
+            0.032f * std::max(0.0f, std::cos(az * 7.0f - 1.1f)) +
+            0.020f * std::max(0.0f, std::sin(az * 11.0f + 2.2f));
+        const f32 bldgMask = 1.0f - glm::smoothstep(bldgHeight - 0.012f, bldgHeight + 0.012f, up);
         const f32 sunFacing = 0.5f + 0.5f * glm::dot(glm::normalize(glm::vec3(dir.x, 0.0f, dir.z)),
                                                      glm::normalize(glm::vec3(sunDir.x, 0.0f, sunDir.z)));
-        const glm::vec3 bldgCol = glm::mix(glm::vec3(0.045f, 0.055f, 0.075f), glm::vec3(0.17f, 0.155f, 0.14f), sunFacing);
-        col = glm::mix(col, bldgCol, bldgMask * 0.90f);
+        const glm::vec3 bldgCol = glm::mix(glm::vec3(0.11f, 0.14f, 0.18f), glm::vec3(0.32f, 0.30f, 0.27f), sunFacing);
+        col = glm::mix(col, bldgCol, bldgMask * 0.78f);
     } else {
-        // Grounded concrete/asphalt ground bounce so gun undersides keep deep metallic contrast
+        // Coastal concrete deck + sapphire ocean bounce under horizon
         const f32 tDown = glm::smoothstep(0.0f, -0.55f, up);
+        const f32 seaBand = 1.0f - glm::smoothstep(0.0f, -0.28f, up);
         col = glm::mix(groundSunlit, groundNadir, tDown);
-        // Subtle sunlit concrete bounce patch on ground opposite sun
+        col = glm::mix(col, seaBounce, seaBand * 0.55f);
         const f32 bounce = std::pow(std::max(glm::dot(glm::normalize(glm::vec3(dir.x, -0.25f, dir.z)), -sunDir), 0.0f), 2.0f);
-        col += glm::vec3(0.08f, 0.07f, 0.055f) * bounce * (1.0f - tDown * 0.5f);
+        col += glm::vec3(0.10f, 0.095f, 0.08f) * bounce * (1.0f - tDown * 0.5f);
     }
 
-    // Crisp HDR sun specular highlight + cool opposite sky window fill
-    const f32 sunCore = std::pow(mu, 96.0f) * 6.5f + std::pow(mu, 18.0f) * 0.95f;
-    col += glm::vec3(1.0f, 0.92f, 0.78f) * sunCore;
+    // Crisp HDR midday sun specular lobe + cool coastal opposite-sky fill
+    const f32 sunCore = std::pow(mu, 110.0f) * 8.2f + std::pow(mu, 20.0f) * 1.15f;
+    col += glm::vec3(1.0f, 0.96f, 0.88f) * sunCore;
 
     const f32 fillDot = std::max(glm::dot(dir, fillDir), 0.0f);
-    col += glm::vec3(0.45f, 0.64f, 0.92f) * (std::pow(fillDot, 6.0f) * 0.55f);
+    col += glm::vec3(0.36f, 0.66f, 0.96f) * (std::pow(fillDot, 5.0f) * 0.62f);
 
     return col;
 }

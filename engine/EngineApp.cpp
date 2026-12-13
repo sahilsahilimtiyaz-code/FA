@@ -1055,6 +1055,15 @@ void EngineApp::tick(f32 dt, InputState& input) {
     m_damageIndicators.update(dt);
     m_armorBrokenBannerTimer = std::max(0.0f, m_armorBrokenBannerTimer - dt);
     m_hitMarkerArmorBreakTimer = std::max(0.0f, m_hitMarkerArmorBreakTimer - dt);
+    for (u32 xi = 0u; xi < kMaxXpPopups; ++xi) {
+        if (m_xpPopups[xi].active) {
+            m_xpPopups[xi].timer -= dt;
+            if (m_xpPopups[xi].timer <= 0.0f) {
+                m_xpPopups[xi].active = false;
+                m_xpPopups[xi].timer = 0.0f;
+            }
+        }
+    }
     m_hudToastTimer = std::max(0.0f, m_hudToastTimer - dt);
     m_flashbangBlind = std::max(0.0f, m_flashbangBlind - dt * 0.42f);
     m_fragFlash = std::max(0.0f, m_fragFlash - dt * 5.0f);
@@ -1352,11 +1361,13 @@ void EngineApp::tick(f32 dt, InputState& input) {
                         m_physics.spawnBotHitSparks(rr.hitPos, rr.hitNormal, isHead);
                         if (rr.armorBroken && !playedArmorBreakSfx) {
                             m_audio.play(SoundId::ArmorCrack, 0.94f, 1.0f);
-                            m_hitMarkerArmorBreakTimer = 0.26f;
+                            m_hitMarkerArmorBreakTimer = 0.28f;
+                            pushXpPopup("+50 ARMOR BREAK");
                             playedArmorBreakSfx = true;
                         }
                         if (isHead && !playedHeadSfx) {
                             m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
+                            pushXpPopup("+25 HEADSHOT");
                             playedHeadSfx = true;
                         } else if (!playedBodySfx) {
                             if (rr.armorDamage > 0.5f) {
@@ -1367,6 +1378,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
                         }
                         if (rr.targetDowned && !playedKillSfx) {
                             m_audio.play(SoundId::KillConfirm, 0.86f, 1.0f);
+                            pushXpPopup("+100 ELIMINATION");
                             playedKillSfx = true;
                         }
                     }
@@ -1414,6 +1426,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
                     m_physics.spawnBotHitSparks(ev.hitPos, ev.hitNormal, res.headshot);
                     if (res.headshot && !playedHead) {
                         m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
+                        pushXpPopup("+25 HEADSHOT");
                         playedHead = true;
                     } else if (!playedBody) {
                         m_audio.play(SoundId::HitBody, 0.78f, 1.0f);
@@ -1421,6 +1434,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
                     }
                     if (res.lethal && !playedKill) {
                         m_audio.play(SoundId::KillConfirm, 0.85f, 1.0f);
+                        pushXpPopup("+100 ELIMINATION");
                         playedKill = true;
                     }
                 }
@@ -1644,6 +1658,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.inspectFlash = m_inspectFlash;
     combat.qualityFlash = m_qualityFlash;
     combat.hitMarkerArmorBreak = (m_hitMarkerArmorBreakTimer > 0.0f);
+    combat.xpPopups = m_xpPopups;
+    combat.xpPopupCount = kMaxXpPopups;
     combat.damageArcs = m_damageIndicators.data();
     combat.damageArcCount = DamageIndicatorPool::capacity();
     combat.temperedPerkEnabled = m_temperedPerkEnabled;
@@ -1708,6 +1724,19 @@ void EngineApp::tick(f32 dt, InputState& input) {
     m_renderer.renderFrame(m_fps, m_viewmodel, m_physics, m_bots, m_br, m_range, m_hud, input, combat,
                            m_totalTime, m_smoothedFps, m_smoothedFrameMs,
                            m_audio.statusText(), m_isAndroid);
+}
+
+void EngineApp::pushXpPopup(const char* label) noexcept {
+    if (!label || label[0] == '\0') {
+        return;
+    }
+    for (u32 i = kMaxXpPopups - 1u; i > 0u; --i) {
+        m_xpPopups[i] = m_xpPopups[i - 1u];
+    }
+    std::snprintf(m_xpPopups[0].text, sizeof(m_xpPopups[0].text), "%s", label);
+    m_xpPopups[0].duration = 1.25f;
+    m_xpPopups[0].timer = 1.25f;
+    m_xpPopups[0].active = true;
 }
 
 } // namespace g68

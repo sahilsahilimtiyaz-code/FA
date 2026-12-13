@@ -207,8 +207,11 @@ const HTML = `<!doctype html>
     .tool-btn.primary[aria-pressed="true"] {
       background: var(--amber); color: #12151a;
     }
+    .tool-btn:not(.primary)[aria-pressed="true"] {
+      background: #1d2d3d; color: #dcf4ff; border-color: #4cc2f0;
+    }
     .header-actions {
-      display: flex; align-items: center; gap: 8px;
+      display: flex; align-items: center; gap: 6px;
     }
     .studio-view {
       position: relative;
@@ -442,6 +445,8 @@ const HTML = `<!doctype html>
         <button id="tabCodeInspector" class="nav-tab" type="button" aria-pressed="false">Engine Code &amp; Assets</button>
       </nav>
       <div class="header-actions" id="studioToolbar">
+        <button id="btnToggleExposure" class="tool-btn" type="button" aria-pressed="false">Lighting: Coastal Sun</button>
+        <button id="btnToggleTacSprint" class="tool-btn" type="button" aria-pressed="false">Tac Sprint</button>
         <button id="btnCustomizeHud" class="tool-btn primary" type="button" aria-pressed="false">Customize HUD</button>
         <button id="btnToggleTempered" class="tool-btn" type="button" aria-pressed="false">Armor: Standard (3 Cyan)</button>
         <button id="btnExportCfg" class="tool-btn" type="button">Export .cfg</button>
@@ -752,8 +757,18 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  if (req.method === 'GET' && (url.pathname === '/api/hud-layout-logic.mjs' || url.pathname === '/api/hud-studio-client.mjs')) {
-    const fileName = url.pathname === '/api/hud-layout-logic.mjs' ? 'hud-layout-logic.mjs' : 'hud-studio-client.mjs';
+  if (
+    req.method === 'GET' &&
+    (url.pathname === '/api/hud-layout-logic.mjs' ||
+      url.pathname === '/api/hud-studio-client.mjs' ||
+      url.pathname === '/api/coastal-gunplay-logic.mjs')
+  ) {
+    const fileMap = {
+      '/api/hud-layout-logic.mjs': 'hud-layout-logic.mjs',
+      '/api/hud-studio-client.mjs': 'hud-studio-client.mjs',
+      '/api/coastal-gunplay-logic.mjs': 'coastal-gunplay-logic.mjs',
+    };
+    const fileName = fileMap[url.pathname];
     const jsPath = path.join(ROOT, fileName);
     if (!fs.existsSync(jsPath)) {
       res.writeHead(404); res.end('Not found'); return;

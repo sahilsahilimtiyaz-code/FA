@@ -77,6 +77,8 @@ struct CombatRenderState {
     f32 inspectFlash = 0.0f;
     f32 qualityFlash = 0.0f;
     bool hitMarkerArmorBreak = false;
+    const FloatingXpPopup* xpPopups = nullptr;
+    u32 xpPopupCount = 0;
     const DamageIndicatorArc* damageArcs = nullptr;
     u32 damageArcCount = 0;
     bool temperedPerkEnabled = false;
@@ -338,6 +340,8 @@ private:
     u32 m_lastDrawCalls = 0;
     u32 m_lastCulledCount = 0;
     u32 m_lastHlodSwapped = 0;
+    f32 m_autoExposure = 1.18f;
+    f32 m_prevTimeSec = 0.0f;
 };
 
 } // namespace g68

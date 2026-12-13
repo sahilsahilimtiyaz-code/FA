@@ -1,7 +1,6 @@
 import {
   HUD_WIDGETS,
   HUD_WIDGET_BY_ID,
-  HUD_PRESETS,
   createPresetConfig,
   cloneConfig,
   applyPreset,
@@ -15,6 +14,14 @@ import {
   hitTestWidget,
   clamp,
 } from '/api/hud-layout-logic.mjs';
+
+import {
+  createCoastalCombatState,
+  fireCoastalWeapon,
+  stepCoastalCombat,
+  cycleLoadoutWeapon,
+  beginReloadWeapon,
+} from '/api/coastal-gunplay-logic.mjs';
 
 const STORAGE_KEY = 'g68_wzm_hud_v1';
 
@@ -54,15 +61,164 @@ function roundRectPath(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+// -----------------------------------------------------------------------------
+// Procedural Web Audio Synthesizer: Punchy Gunfire, Brass Casings & Hitmarkers
+// Lazily initialized on first user gesture so browsers emit zero autoplay warnings.
+// -----------------------------------------------------------------------------
+function createCoastalSoundEngine() {
+  let ac = null;
+  let noiseBuf = null;
+
+  function ensureContext() {
+    if (typeof window === 'undefined') return null;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!ac) {
+      ac = new Ctx();
+      const len = Math.floor(ac.sampleRate * 0.35);
+      noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
+      const ch = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = Math.random() * 2 - 1;
+      }
+    }
+    if (ac.state === 'suspended') {
+      ac.resume().catch(() => {});
+    }
+    return ac;
+  }
+
+  function playShot(kind) {
+    const c = ensureContext();
+    if (!c || !noiseBuf) return;
+    const t = c.currentTime;
+
+    // 1) Sub-bass punchy chamber thump
+    const sub = c.createOscillator();
+    const subGain = c.createGain();
+    sub.type = 'triangle';
+    const startHz = kind === 'sniper' ? 145 : kind === 'rifle' ? 165 : kind === 'pistol' ? 195 : 185;
+    const endHz = kind === 'sniper' ? 32 : kind === 'rifle' ? 42 : 56;
+    const dur = kind === 'sniper' ? 0.24 : kind === 'rifle' ? 0.16 : 0.12;
+    sub.frequency.setValueAtTime(startHz, t);
+    sub.frequency.exponentialRampToValueAtTime(endHz, t + dur);
+    subGain.gain.setValueAtTime(kind === 'sniper' ? 0.42 : 0.30, t);
+    subGain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    sub.connect(subGain).connect(c.destination);
+    sub.start(t);
+    sub.stop(t + dur + 0.01);
+
+    // 2) Supersonic muzzle crack (bandpass-shaped noise burst)
+    const crack = c.createBufferSource();
+    crack.buffer = noiseBuf;
+    const filter = c.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(kind === 'sniper' ? 1450 : kind === 'smg' ? 2100 : 1750, t);
+    filter.Q.setValueAtTime(0.85, t);
+    const crackGain = c.createGain();
+    crackGain.gain.setValueAtTime(kind === 'sniper' ? 0.36 : 0.25, t);
+    crackGain.gain.exponentialRampToValueAtTime(0.001, t + (kind === 'sniper' ? 0.22 : 0.11));
+    crack.connect(filter).connect(crackGain).connect(c.destination);
+    crack.start(t);
+    crack.stop(t + 0.26);
+
+    // 3) Multi-bounce metallic brass casing clatter
+    const bounces = [0.24, 0.33, 0.39];
+    bounces.forEach((delay, idx) => {
+      const ping = c.createOscillator();
+      const pg = c.createGain();
+      ping.type = 'sine';
+      ping.frequency.setValueAtTime(4300 + idx * 720 + Math.random() * 450, t + delay);
+      pg.gain.setValueAtTime(0.028 / (idx + 1), t + delay);
+      pg.gain.exponentialRampToValueAtTime(0.0005, t + delay + 0.045);
+      ping.connect(pg).connect(c.destination);
+      ping.start(t + delay);
+      ping.stop(t + delay + 0.05);
+    });
+  }
+
+  function playHitmarker(type) {
+    const c = ensureContext();
+    if (!c || !noiseBuf) return;
+    const t = c.currentTime;
+
+    if (type === 'armor_break') {
+      // Ceramic plate shatter + crisp high-frequency crystalline burst
+      const src = c.createBufferSource();
+      src.buffer = noiseBuf;
+      const hp = c.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(2600, t);
+      const g = c.createGain();
+      g.gain.setValueAtTime(0.22, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      src.connect(hp).connect(g).connect(c.destination);
+      src.start(t);
+      src.stop(t + 0.15);
+
+      [3100, 4450, 5600].forEach((hz, i) => {
+        const o = c.createOscillator();
+        const og = c.createGain();
+        o.type = 'triangle';
+        o.frequency.setValueAtTime(hz, t + i * 0.012);
+        o.frequency.exponentialRampToValueAtTime(hz * 0.72, t + 0.09 + i * 0.012);
+        og.gain.setValueAtTime(0.075, t + i * 0.012);
+        og.gain.exponentialRampToValueAtTime(0.001, t + 0.10 + i * 0.012);
+        o.connect(og).connect(c.destination);
+        o.start(t + i * 0.012);
+        o.stop(t + 0.12 + i * 0.012);
+      });
+      return;
+    }
+
+    // Crisp Warzone hitmarker tick (double chime for elimination)
+    const count = type === 'elimination' ? 2 : 1;
+    for (let i = 0; i < count; i++) {
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = 'triangle';
+      const st = t + i * 0.055;
+      o.frequency.setValueAtTime(type === 'elimination' ? 2350 + i * 480 : 1850, st);
+      o.frequency.exponentialRampToValueAtTime(1180, st + 0.042);
+      g.gain.setValueAtTime(0.14, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.045);
+      o.connect(g).connect(c.destination);
+      o.start(st);
+      o.stop(st + 0.05);
+    }
+  }
+
+  function playMechanicalClick() {
+    const c = ensureContext();
+    if (!c) return;
+    const t = c.currentTime;
+    const o = c.createOscillator();
+    const g = c.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(760, t);
+    o.frequency.exponentialRampToValueAtTime(240, t + 0.04);
+    g.gain.setValueAtTime(0.07, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+    o.connect(g).connect(c.destination);
+    o.start(t);
+    o.stop(t + 0.05);
+  }
+
+  return { playShot, playHitmarker, playMechanicalClick };
+}
+
 export function initHudStudio() {
   const stage = document.getElementById('hudStudioStage');
   const canvas = document.getElementById('hudCanvas');
   if (!stage || !canvas) return;
   const ctx = canvas.getContext('2d');
+  const audio = createCoastalSoundEngine();
 
   // Accessible DOM controls
   const btnCustomize = document.getElementById('btnCustomizeHud');
   const btnToggleTempered = document.getElementById('btnToggleTempered');
+  const btnToggleExposure = document.getElementById('btnToggleExposure');
+  const btnToggleTacSprint = document.getElementById('btnToggleTacSprint');
   const btnExportCfg = document.getElementById('btnExportCfg');
   const inspector = document.getElementById('hudInspector');
   const selWidget = document.getElementById('inspWidgetSelect');
@@ -98,35 +254,8 @@ export function initHudStudio() {
   let activePressId = null;
   let rects = {};
 
-  // Live tactical combat preview state
-  const combat = {
-    yawDeg: 315, // NW dead-center under gold caret just like reference screenshot
-    activeSlot: 1, // 0 = secondary sniper, 1 = primary SMG/AR (active olive green)
-    weapons: [
-      { name: 'KAR98K', mode: 'SEMI', ammo: 5, mag: 5, reserve: 40, kind: 'sniper' },
-      { name: 'STRIKER 9', mode: 'AUTO', ammo: 30, mag: 30, reserve: 150, kind: 'smg' },
-    ],
-    health: 100,
-    armorPlates: 3, // 3 cyan segments (or 2 orange tempered)
-    tempered: false,
-    plateReserve: 3,
-    tacticalCount: 1,
-    lethalCount: 2,
-    cash: 16550,
-    gasSeconds: 33,
-    adsActive: false,
-    crouched: false,
-    muzzleFlash: 0,
-    recoilKick: 0,
-    inspectTimer: 0,
-    uavTimer: 0,
-    pingTimer: 0,
-    jumpOffset: 0,
-    joyX: 0,
-    joyY: 0,
-    toastText: '',
-    toastTimer: 0,
-  };
+  // Live Coastal Battle Royale gunplay state
+  const combat = createCoastalCombatState();
 
   let rafId = 0;
   let lastTime = 0;
@@ -135,13 +264,25 @@ export function initHudStudio() {
     combat.toastText = msg;
     combat.toastTimer = 1.6;
     if (statusBanner) statusBanner.textContent = msg;
-    scheduleAnim();
   }
 
-  function syncAttributesAndInspector() {
+  function syncStageDataset() {
+    const activeWpn = combat.weapons[combat.activeSlot];
     stage.dataset.mode = mode;
     stage.dataset.preset = config.activePreset;
     stage.dataset.selectedWidget = selectedId;
+    stage.dataset.weapon = activeWpn.name;
+    stage.dataset.exposure = combat.autoExposure.toFixed(2);
+    stage.dataset.indoor = combat.indoorShade ? 'true' : 'false';
+    stage.dataset.tacsprint = combat.tacSprint ? 'true' : 'false';
+    stage.dataset.ads = combat.adsActive ? 'true' : 'false';
+    stage.dataset.enemyArmor = String(Math.round(combat.enemy.armor));
+    stage.dataset.enemyHp = String(Math.round(combat.enemy.hp));
+    stage.dataset.hitmarker = combat.hitmarker.active ? combat.hitmarker.type : 'none';
+  }
+
+  function syncAttributesAndInspector() {
+    syncStageDataset();
 
     inspector.hidden = mode !== 'customizing';
     btnCustomize.setAttribute('aria-pressed', mode === 'customizing' ? 'true' : 'false');
@@ -150,6 +291,14 @@ export function initHudStudio() {
     if (btnToggleTempered) {
       btnToggleTempered.setAttribute('aria-pressed', combat.tempered ? 'true' : 'false');
       btnToggleTempered.textContent = combat.tempered ? 'Armor: Tempered (2 Orange)' : 'Armor: Standard (3 Cyan)';
+    }
+    if (btnToggleExposure) {
+      btnToggleExposure.setAttribute('aria-pressed', combat.indoorShade ? 'true' : 'false');
+      btnToggleExposure.textContent = combat.indoorShade ? 'Lighting: Shaded Interior' : 'Lighting: Coastal Sun';
+    }
+    if (btnToggleTacSprint) {
+      btnToggleTacSprint.setAttribute('aria-pressed', combat.tacSprint ? 'true' : 'false');
+      btnToggleTacSprint.textContent = combat.tacSprint ? 'Tac Sprint: ON' : 'Tac Sprint';
     }
 
     const w = config.widgets[selectedId];
@@ -222,150 +371,1081 @@ export function initHudStudio() {
     render();
   }
 
-  function isAnimating() {
-    return (
-      combat.muzzleFlash > 0.005 ||
-      combat.recoilKick > 0.005 ||
-      combat.inspectTimer > 0.005 ||
-      combat.uavTimer > 0.005 ||
-      combat.pingTimer > 0.005 ||
-      combat.jumpOffset > 0.005 ||
-      combat.toastTimer > 0.005
-    );
+  function tick(now) {
+    rafId = requestAnimationFrame(tick);
+    const dt = lastTime ? Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000)) : 0.016;
+    lastTime = now;
+    stepCoastalCombat(combat, dt);
+    syncStageDataset();
+    render();
   }
 
-  function scheduleAnim() {
+  function startLoop() {
     if (rafId) return;
     lastTime = performance.now();
     rafId = requestAnimationFrame(tick);
   }
 
-  function tick(now) {
-    rafId = 0;
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
-    lastTime = now;
+  // ---------------------------------------------------------------------------
+  // 1. Bright Coastal Battle Royale World (Warzone Mobile / Rebirth Island)
+  // ---------------------------------------------------------------------------
+  function drawCumulusCloud(cx, cy, scale, drift) {
+    const x = cx + drift;
+    ctx.save();
+    // Soft multi-layer radial feathered cumulus puffs (no hard cartoon ellipses!)
+    const basePuffs = [
+      [-58, 12, 54, 18],
+      [-22, 14, 62, 20],
+      [26, 13, 60, 19],
+      [62, 11, 46, 16],
+    ];
+    for (const [ox, oy, rx, ry] of basePuffs) {
+      const px = x + ox * scale;
+      const py = cy + oy * scale;
+      const g = ctx.createRadialGradient(px, py - ry * 0.25 * scale, 2, px, py, rx * scale);
+      g.addColorStop(0.0, 'rgba(130, 174, 218, 0.42)');
+      g.addColorStop(0.55, 'rgba(148, 188, 226, 0.22)');
+      g.addColorStop(1.0, 'rgba(165, 204, 238, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx * scale, ry * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
-    combat.muzzleFlash = Math.max(0, combat.muzzleFlash - dt * 9.0);
-    combat.recoilKick = Math.max(0, combat.recoilKick - dt * 5.5);
-    combat.inspectTimer = Math.max(0, combat.inspectTimer - dt);
-    combat.uavTimer = Math.max(0, combat.uavTimer - dt);
-    combat.pingTimer = Math.max(0, combat.pingTimer - dt);
-    combat.jumpOffset = Math.max(0, combat.jumpOffset - dt * 3.8);
-    combat.toastTimer = Math.max(0, combat.toastTimer - dt);
+    const sunlitPuffs = [
+      [-48, 2, 42, 26],
+      [-18, -11, 52, 34],
+      [18, -14, 56, 36],
+      [50, -2, 44, 26],
+      [4, 4, 64, 26],
+    ];
+    for (const [ox, oy, rx, ry] of sunlitPuffs) {
+      const px = x + ox * scale;
+      const py = cy + oy * scale;
+      const g = ctx.createRadialGradient(
+        px - rx * 0.16 * scale,
+        py - ry * 0.34 * scale,
+        3 * scale,
+        px,
+        py,
+        rx * scale
+      );
+      g.addColorStop(0.0, 'rgba(255, 254, 248, 0.90)');
+      g.addColorStop(0.45, 'rgba(244, 249, 255, 0.62)');
+      g.addColorStop(0.80, 'rgba(210, 230, 248, 0.20)');
+      g.addColorStop(1.0, 'rgba(195, 222, 246, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(px, py, rx * scale, ry * scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 
-    render();
-    if (isAnimating()) {
-      rafId = requestAnimationFrame(tick);
+  function drawCoastalOcean(w, h, horizon) {
+    const oceanTop = horizon - h * 0.004;
+    const oceanH = h * 0.16;
+
+    // Seamless coastal ocean spanning the entire horizon (masked naturally by left island structures)
+    const water = ctx.createLinearGradient(0, oceanTop, 0, oceanTop + oceanH);
+    water.addColorStop(0.0, '#b5ddf2'); // Soft atmospheric sea-mist horizon blend
+    water.addColorStop(0.14, '#5faad6');
+    water.addColorStop(0.42, '#287fb8');
+    water.addColorStop(0.78, '#196597');
+    water.addColorStop(1.0, '#165278');
+    ctx.fillStyle = water;
+    ctx.fillRect(0, oceanTop, w, oceanH);
+
+    // Animated coastal swells & shimmering midday sun glints
+    ctx.save();
+    for (let i = 0; i < 36; i++) {
+      const f = i / 36;
+      const wy = oceanTop + 4 + f * oceanH * 0.88;
+      const waveShift = Math.sin(combat.time * 1.7 + i * 0.85) * (5 + f * 12);
+      const wx = ((i * 0.23) % 0.92) * w + waveShift;
+      const wl = (12 + f * 40) * (0.65 + 0.35 * Math.sin(combat.time * 2.2 + i * 1.3));
+      ctx.fillStyle = i % 3 === 0 ? 'rgba(255, 252, 232, 0.50)' : 'rgba(165, 224, 248, 0.24)';
+      ctx.fillRect(wx, wy, wl, 1.2 + f * 1.5);
+    }
+
+    // Specular sun reflection shimmer path across coastal bay
+    const glitterX = w * 0.52;
+    const gl = ctx.createRadialGradient(glitterX, oceanTop + 12, 6, glitterX, oceanTop + 28, w * 0.28);
+    gl.addColorStop(0, 'rgba(255, 250, 226, 0.42)');
+    gl.addColorStop(0.45, 'rgba(168, 228, 252, 0.18)');
+    gl.addColorStop(1, 'rgba(168, 228, 252, 0)');
+    ctx.fillStyle = gl;
+    ctx.fillRect(0, oceanTop, w, oceanH);
+    ctx.restore();
+  }
+
+  function drawArmoredEnemyOperator(w, h, horizon) {
+    if (!combat.enemy.alive) return;
+    const ex = w * 0.501;
+    const ey = horizon + h * 0.088;
+    const sc = Math.min(w, h) / 760;
+
+    ctx.save();
+    ctx.translate(ex, ey);
+
+    // Directional ground/parapet contact shadow
+    ctx.fillStyle = 'rgba(24, 40, 62, 0.36)';
+    ctx.beginPath();
+    ctx.ellipse(8 * sc, 2 * sc, 24 * sc, 6 * sc, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tactical plate carrier torso (matte charcoal-olive with armored front plate)
+    ctx.fillStyle = '#2d353a';
+    roundRectPath(ctx, -18 * sc, -48 * sc, 36 * sc, 50 * sc, 7 * sc);
+    ctx.fill();
+
+    // Sunlit left shoulder highlight & cool shaded right flank
+    ctx.fillStyle = '#475257';
+    roundRectPath(ctx, -18 * sc, -48 * sc, 15 * sc, 46 * sc, 6 * sc);
+    ctx.fill();
+
+    // Armor chest plate rig + tactical mag pouches
+    ctx.fillStyle = '#3e473b';
+    roundRectPath(ctx, -12 * sc, -40 * sc, 24 * sc, 30 * sc, 3 * sc);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(218, 228, 236, 0.25)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#252c26';
+    for (let p = -1; p <= 1; p++) {
+      ctx.fillRect((p * 7.5 - 2.6) * sc, -24 * sc, 5.2 * sc, 11 * sc);
+    }
+
+    // Operator weapon silhouette across chest
+    ctx.fillStyle = '#181b1f';
+    ctx.fillRect(-24 * sc, -30 * sc, 44 * sc, 5.5 * sc);
+    ctx.fillStyle = '#3b4249';
+    ctx.fillRect(-16 * sc, -30 * sc, 18 * sc, 2 * sc);
+
+    // Ballistic helmet + tactical headset + dark amber goggles
+    ctx.fillStyle = '#4c5446';
+    ctx.beginPath();
+    ctx.arc(0, -60 * sc, 11.5 * sc, Math.PI, 0);
+    ctx.lineTo(11.5 * sc, -54 * sc);
+    ctx.lineTo(-11.5 * sc, -54 * sc);
+    ctx.closePath();
+    ctx.fill();
+    // Sunlit helmet rim
+    ctx.fillStyle = '#6f7965';
+    ctx.beginPath();
+    ctx.arc(-3 * sc, -62 * sc, 6.5 * sc, Math.PI * 1.05, Math.PI * 1.85);
+    ctx.fill();
+
+    // Face / balaclava + visor
+    ctx.fillStyle = '#23262a';
+    roundRectPath(ctx, -8 * sc, -55 * sc, 16 * sc, 11 * sc, 4 * sc);
+    ctx.fill();
+    ctx.fillStyle = '#a86f2c';
+    ctx.fillRect(-6 * sc, -54 * sc, 12 * sc, 3.6 * sc);
+
+    // Hit flash highlight when struck
+    if (combat.enemy.hitFlash > 0.05) {
+      ctx.fillStyle =
+        combat.enemy.armor > 0
+          ? `rgba(74, 206, 255, ${0.42 * combat.enemy.hitFlash})`
+          : `rgba(255, 240, 210, ${0.42 * combat.enemy.hitFlash})`;
+      roundRectPath(ctx, -19 * sc, -71 * sc, 38 * sc, 72 * sc, 8 * sc);
+      ctx.fill();
+    }
+
+    // Overhead compact Armor + HP bar when enemy is engaged/damaged
+    if (combat.enemy.armor < combat.enemy.maxArmor || combat.enemy.hp < combat.enemy.maxHp) {
+      const bw = 46 * sc;
+      const bx = -bw * 0.5;
+      const by = -86 * sc;
+      ctx.fillStyle = 'rgba(12, 16, 22, 0.72)';
+      roundRectPath(ctx, bx - 3, by - 3, bw + 6, 13 * sc, 3);
+      ctx.fill();
+      // Armor (cyan)
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fillRect(bx, by, bw, 3.2 * sc);
+      ctx.fillStyle = '#38c8ff';
+      ctx.fillRect(bx, by, bw * clamp(combat.enemy.armor / combat.enemy.maxArmor, 0, 1), 3.2 * sc);
+      // Flesh HP (red-white)
+      ctx.fillStyle = 'rgba(255,255,255,0.16)';
+      ctx.fillRect(bx, by + 4.8 * sc, bw, 3.2 * sc);
+      ctx.fillStyle = '#ff4b42';
+      ctx.fillRect(bx, by + 4.8 * sc, bw * clamp(combat.enemy.hp / combat.enemy.maxHp, 0, 1), 3.2 * sc);
+    }
+
+    ctx.restore();
+  }
+
+  function drawWorldImpactsAndTracers(w, h) {
+    // 1) Fast, thin incandescent bullet tracers with HDR bloom halo
+    ctx.save();
+    for (const tr of combat.tracers) {
+      const t = clamp(tr.life / tr.maxLife, 0, 1);
+      const x0 = tr.x0 * w;
+      const y0 = tr.y0 * h;
+      const x1 = tr.x1 * w;
+      const y1 = tr.y1 * h;
+      // Trail stretches quickly from barrel toward impact
+      const head = clamp(1 - t * 0.72, 0.28, 1);
+      const tail = clamp(head - 0.55, 0, 0.75);
+      const sx = x0 + (x1 - x0) * tail;
+      const sy = y0 + (y1 - y0) * tail;
+      const ex = x0 + (x1 - x0) * head;
+      const ey = y0 + (y1 - y0) * head;
+
+      // Outer golden-orange bloom
+      ctx.strokeStyle = `rgba(255, 178, 56, ${0.58 * t})`;
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      // Razor-thin incandescent white-yellow core
+      ctx.strokeStyle = `rgba(255, 252, 232, ${0.96 * t})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 2) Surface-specific impacts: concrete dust, metal sparks, wood chips, enemy mist/armor shards
+    ctx.save();
+    for (const imp of combat.impacts) {
+      const p = 1 - clamp(imp.life / imp.maxLife, 0, 1);
+      const alpha = clamp(imp.life / imp.maxLife, 0, 1);
+      const ix = imp.x * w;
+      const iy = imp.y * h;
+
+      if (imp.surface === 'metal') {
+        // Hot radial metal ricochet sparks
+        const flashR = (12 + p * 8) * alpha;
+        const sg = ctx.createRadialGradient(ix, iy, 1, ix, iy, Math.max(2, flashR));
+        sg.addColorStop(0, `rgba(255, 250, 215, ${0.95 * alpha})`);
+        sg.addColorStop(0.5, `rgba(255, 168, 42, ${0.65 * alpha})`);
+        sg.addColorStop(1, 'rgba(255, 120, 20, 0)');
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.arc(ix, iy, Math.max(2, flashR), 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = `rgba(255, 224, 130, ${0.92 * alpha})`;
+        ctx.lineWidth = 1.5;
+        for (let k = 0; k < 9; k++) {
+          const ang = imp.seed + k * 0.72;
+          const dist0 = 4 + p * 18;
+          const dist1 = 10 + p * 34;
+          ctx.beginPath();
+          ctx.moveTo(ix + Math.cos(ang) * dist0, iy + Math.sin(ang) * dist0 + p * 6);
+          ctx.lineTo(ix + Math.cos(ang) * dist1, iy + Math.sin(ang) * dist1 + p * 14);
+          ctx.stroke();
+        }
+      } else if (imp.surface === 'armor_break') {
+        // Electric cyan armor shards burst
+        ctx.fillStyle = `rgba(74, 208, 255, ${0.92 * alpha})`;
+        for (let k = 0; k < 8; k++) {
+          const ang = imp.seed + k * 0.82;
+          const r = 6 + p * 32;
+          ctx.save();
+          ctx.translate(ix + Math.cos(ang) * r, iy + Math.sin(ang) * r + p * 10);
+          ctx.rotate(ang + p * 4);
+          ctx.fillRect(-3.5, -1.8, 7, 3.6);
+          ctx.restore();
+        }
+      } else if (imp.surface === 'enemy') {
+        // Subtle crimson hit mist
+        const mg = ctx.createRadialGradient(ix, iy, 2, ix, iy, 12 + p * 18);
+        mg.addColorStop(0, `rgba(175, 28, 26, ${0.52 * alpha})`);
+        mg.addColorStop(1, 'rgba(130, 18, 18, 0)');
+        ctx.fillStyle = mg;
+        ctx.beginPath();
+        ctx.arc(ix, iy, 12 + p * 18, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (imp.surface === 'wood') {
+        // Warm wooden splinters + sawdust puff
+        const wg = ctx.createRadialGradient(ix, iy, 2, ix, iy, 10 + p * 18);
+        wg.addColorStop(0, `rgba(196, 158, 108, ${0.55 * alpha})`);
+        wg.addColorStop(1, 'rgba(165, 128, 86, 0)');
+        ctx.fillStyle = wg;
+        ctx.beginPath();
+        ctx.arc(ix, iy, 10 + p * 18, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = `rgba(145, 98, 52, ${0.9 * alpha})`;
+        for (let k = 0; k < 6; k++) {
+          const ang = imp.seed + k * 1.05;
+          const r = 4 + p * 22;
+          ctx.fillRect(ix + Math.cos(ang) * r, iy + Math.sin(ang) * r + p * 8, 4.5, 2);
+        }
+      } else {
+        // Concrete/dirt dust puff + flying concrete grit
+        const dg = ctx.createRadialGradient(ix, iy, 2, ix, iy, 12 + p * 26);
+        dg.addColorStop(0, `rgba(218, 212, 198, ${0.65 * alpha})`);
+        dg.addColorStop(0.55, `rgba(182, 178, 168, ${0.36 * alpha})`);
+        dg.addColorStop(1, 'rgba(170, 166, 156, 0)');
+        ctx.fillStyle = dg;
+        ctx.beginPath();
+        ctx.arc(ix, iy, 12 + p * 26, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawViewmodelAndMuzzleVfx(w, h) {
+    const activeWpn = combat.weapons[combat.activeSlot];
+    const ads = combat.adsBlend;
+    const tac = combat.tacSprintBlend;
+    const reloadT = combat.reloading ? clamp(combat.reloadTimer / Math.max(0.1, combat.reloadDuration), 0, 1) : 0;
+    const reloadDip = combat.reloading ? Math.sin(reloadT * Math.PI) * h * 0.14 : 0;
+
+    // Weapon bob + sway + punchy recoil kick (vertical pitch + horizontal jitter + backward kick into camera)
+    const bobX = Math.cos(combat.bobPhase) * (4.5 + tac * 7.0) * (1 - ads * 0.78);
+    const bobY = Math.abs(Math.sin(combat.bobPhase)) * (5.5 + tac * 8.5) * (1 - ads * 0.78);
+    const swayX = combat.swayX * (1 - ads * 0.72);
+    const swayY = combat.swayY * (1 - ads * 0.72);
+    const kickBackScale = 1 + combat.recoilBack * 0.048;
+    const kickY = combat.recoilPitch * 14 + combat.recoilBack * 12;
+    const kickX = combat.recoilYaw * 15;
+    const crouchY = combat.crouched ? 12 : 0;
+    const inspectRot = combat.inspectTimer > 0 ? Math.sin(combat.inspectTimer * 4.4) * 0.24 : 0;
+
+    // 1) Spinning brass shell casings (in front of world, behind close stock)
+    ctx.save();
+    for (const sh of combat.shells) {
+      const a = clamp(sh.life / sh.maxLife, 0, 1);
+      ctx.save();
+      ctx.translate(sh.x * w, sh.y * h);
+      ctx.rotate(sh.angle);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = '#d4a644';
+      roundRectPath(ctx, -6, -2.4, 12, 4.8, 1.4);
+      ctx.fill();
+      ctx.fillStyle = '#fff1b3';
+      ctx.fillRect(-4, -1.8, 8, 1.4);
+      ctx.restore();
+    }
+    ctx.restore();
+
+    // 2) Light dissipating barrel smoke drifting laterally (keeps sightline clear)
+    ctx.save();
+    for (const sm of combat.smoke) {
+      const a = clamp(sm.life / sm.maxLife, 0, 1);
+      const sx = sm.x * w;
+      const sy = sm.y * h;
+      const g = ctx.createRadialGradient(sx, sy, 2, sx, sy, sm.size);
+      g.addColorStop(0, `rgba(222, 232, 240, ${0.22 * a})`);
+      g.addColorStop(0.6, `rgba(188, 200, 212, ${0.10 * a})`);
+      g.addColorStop(1, 'rgba(170, 185, 200, 0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sm.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // 3) First-Person Weapon Viewmodel + Warm-Shaded Tactical Hands/Sleeves
+    ctx.save();
+    const baseX = w * (0.635 - ads * 0.135 - tac * 0.055) + bobX + swayX + kickX;
+    const baseY = h * (0.725 - ads * 0.085 + tac * 0.03) + bobY + swayY + kickY + crouchY + reloadDip;
+    ctx.translate(baseX, baseY);
+    ctx.scale(kickBackScale * (1 + ads * 0.14), kickBackScale * (1 + ads * 0.14));
+    ctx.rotate(-tac * 0.42 + inspectRot - combat.recoilPitch * 0.035 + combat.recoilYaw * 0.025);
+
+    const muzzleX = -w * 0.048;
+    const muzzleY = -h * 0.215;
+
+    // 1–2 frame intense orange-yellow radial/cone muzzle flash + dynamic barrel point light
+    if (combat.muzzleFlash > 0.06) {
+      const f = combat.muzzleFlash;
+      ctx.save();
+      ctx.translate(muzzleX, muzzleY);
+      // Radial outer orange-yellow flash glow
+      const mg = ctx.createRadialGradient(0, 0, 4, 0, 0, 118 * f);
+      mg.addColorStop(0.0, `rgba(255, 254, 230, ${0.98 * f})`);
+      mg.addColorStop(0.28, `rgba(255, 205, 84, ${0.86 * f})`);
+      mg.addColorStop(0.62, `rgba(255, 128, 28, ${0.42 * f})`);
+      mg.addColorStop(1.0, 'rgba(255, 90, 10, 0)');
+      ctx.fillStyle = mg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 118 * f, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sharp star/cone muzzle brake prongs (directional Warzone flash silhouette)
+      ctx.fillStyle = `rgba(255, 245, 198, ${0.94 * f})`;
+      const prongs = 6;
+      for (let i = 0; i < prongs; i++) {
+        const ang = (i / prongs) * Math.PI * 2 + 0.35;
+        const len = (i % 2 === 0 ? 78 : 54) * f;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(Math.cos(ang - 0.12) * 14 * f, Math.sin(ang - 0.12) * 14 * f);
+        ctx.lineTo(Math.cos(ang) * len, Math.sin(ang) * len);
+        ctx.lineTo(Math.cos(ang + 0.12) * 14 * f, Math.sin(ang + 0.12) * 14 * f);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // Left warm-shaded tactical sleeve + skin wrist + articulated matte tactical glove
+    const lightTint = combat.muzzleLight;
+    const sleeveGrad = ctx.createLinearGradient(-w * 0.17, -h * 0.08, -w * 0.04, h * 0.26);
+    sleeveGrad.addColorStop(0.0, '#786c54'); // Sunlit warm khaki-olive fabric
+    sleeveGrad.addColorStop(0.5, '#544c3d');
+    sleeveGrad.addColorStop(1.0, '#322f28');
+    ctx.fillStyle = sleeveGrad;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.165, h * 0.30);
+    ctx.quadraticCurveTo(-w * 0.145, h * 0.02, -w * 0.082, -h * 0.055);
+    ctx.lineTo(-w * 0.032, -h * 0.005);
+    ctx.quadraticCurveTo(-w * 0.052, h * 0.14, -w * 0.068, h * 0.30);
+    ctx.closePath();
+    ctx.fill();
+    // Subtle rolled-cuff fabric creases
+    ctx.strokeStyle = 'rgba(232, 212, 178, 0.36)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.135, h * 0.09);
+    ctx.quadraticCurveTo(-w * 0.10, h * 0.06, -w * 0.055, h * 0.085);
+    ctx.moveTo(-w * 0.125, h * 0.02);
+    ctx.quadraticCurveTo(-w * 0.09, -h * 0.01, -w * 0.045, h * 0.02);
+    ctx.stroke();
+
+    // Warm-shaded forearm skin cuff & tactical watch band
+    ctx.fillStyle = '#bc8a67';
+    ctx.beginPath();
+    ctx.ellipse(-w * 0.072, -h * 0.038, w * 0.024, h * 0.020, -0.45, 0, Math.PI * 2);
+    ctx.fill();
+    // Matte charcoal-tan tactical glove wrapping handguard with carbon knuckle ridge
+    ctx.fillStyle = '#2a2d31';
+    roundRectPath(ctx, -w * 0.084, -h * 0.102, w * 0.058, h * 0.072, 10);
+    ctx.fill();
+    ctx.fillStyle = '#484e55';
+    roundRectPath(ctx, -w * 0.080, -h * 0.095, w * 0.038, h * 0.019, 5);
+    ctx.fill();
+    ctx.fillStyle = '#202226';
+    roundRectPath(ctx, -w * 0.064, -h * 0.118, w * 0.018, h * 0.036, 4); // C-clamp thumb
+    ctx.fill();
+
+    // Weapon body tailored to active weapon archetype (Matte Polymer + Brushed Gunmetal + Metallic Bolt/Slide)
+    if (activeWpn.kind === 'pistol') {
+      // COR-45 Tactical Pistol with reciprocating brushed-steel top slide blowback
+      const slideBack = combat.slideBlowback * 26;
+      ctx.fillStyle = '#24282e';
+      roundRectPath(ctx, -w * 0.042, -h * 0.145, w * 0.084, h * 0.25, 8);
+      ctx.fill();
+      const slideGrad = ctx.createLinearGradient(-w * 0.044, -h * 0.19, w * 0.044, -h * 0.12);
+      slideGrad.addColorStop(0, '#6a7480');
+      slideGrad.addColorStop(0.5, '#3a4149');
+      slideGrad.addColorStop(1, '#1b1f25');
+      ctx.fillStyle = slideGrad;
+      roundRectPath(ctx, -w * 0.044, -h * 0.185 + slideBack * 0.45, w * 0.088, h * 0.105, 6);
+      ctx.fill();
+      if (slideBack > 2) {
+        ctx.fillStyle = '#cfd7df';
+        ctx.fillRect(-w * 0.022, -h * 0.178, w * 0.044, h * 0.032);
+      }
+      ctx.fillStyle = '#191d22';
+      roundRectPath(ctx, -w * 0.030, -h * 0.242 + slideBack * 0.45, w * 0.060, h * 0.064, 8);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(42, 74, 88, 0.34)';
+      roundRectPath(ctx, -w * 0.022, -h * 0.233 + slideBack * 0.45, w * 0.044, h * 0.044, 5);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 62, 52, 0.36)';
+      ctx.beginPath();
+      ctx.arc(0, -h * 0.212 + slideBack * 0.45, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ff3b30';
+      ctx.beginPath();
+      ctx.arc(0, -h * 0.212 + slideBack * 0.45, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Sculpted First-Person Tactical Rifle / SMG / Sniper
+      // 1) Tapered steel barrel + flash hider + slim M-LOK vented handguard extending forward
+      ctx.fillStyle = '#252a30';
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.056, -h * 0.220);
+      ctx.lineTo(-w * 0.034, -h * 0.220);
+      ctx.lineTo(-w * 0.022, -h * 0.145);
+      ctx.lineTo(-w * 0.062, -h * 0.145);
+      ctx.closePath();
+      ctx.fill();
+      // M-LOK handguard sunlit top bevel & cooling vents
+      ctx.fillStyle = '#4f5864';
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.054, -h * 0.205);
+      ctx.lineTo(-w * 0.038, -h * 0.205);
+      ctx.lineTo(-w * 0.030, -h * 0.142);
+      ctx.lineTo(-w * 0.058, -h * 0.142);
+      ctx.closePath();
+      ctx.fill();
+      // Side PEQ-15 tactical laser unit (tan-olive accent)
+      ctx.fillStyle = '#6c634f';
+      roundRectPath(ctx, -w * 0.068, -h * 0.172, w * 0.026, h * 0.034, 3);
+      ctx.fill();
+      ctx.fillStyle = '#2b2822';
+      ctx.fillRect(-w * 0.064, -h * 0.168, w * 0.008, h * 0.010);
+
+      // 2) Tapered upper & lower receiver + stock/cheek rest (sleek authentic angle, never chunky)
+      const upperGrad = ctx.createLinearGradient(-w * 0.06, -h * 0.16, w * 0.11, h * 0.24);
+      upperGrad.addColorStop(0.0, activeWpn.kind === 'sniper' ? '#5e4c3c' : '#434b56');
+      upperGrad.addColorStop(0.32, activeWpn.kind === 'sniper' ? '#42362c' : '#2a3038');
+      upperGrad.addColorStop(0.70, '#1a1e24');
+      upperGrad.addColorStop(1.0, '#101318');
+      ctx.fillStyle = upperGrad;
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.060, -h * 0.148);
+      ctx.lineTo(w * 0.032, -h * 0.132);
+      ctx.lineTo(w * 0.145, h * 0.285);
+      ctx.lineTo(w * 0.022, h * 0.285);
+      ctx.lineTo(-w * 0.056, h * 0.015);
+      ctx.closePath();
+      ctx.fill();
+
+      // Matte polymer lower receiver & pistol grip shadow contour
+      ctx.fillStyle = '#181c22';
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.056, -h * 0.045);
+      ctx.lineTo(w * 0.042, -h * 0.020);
+      ctx.lineTo(w * 0.092, h * 0.285);
+      ctx.lineTo(w * 0.010, h * 0.285);
+      ctx.closePath();
+      ctx.fill();
+
+      // Brushed gunmetal upper receiver chamfer & Picatinny rail ridge
+      ctx.fillStyle = '#6c7785';
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.056, -h * 0.146);
+      ctx.lineTo(w * 0.030, -h * 0.130);
+      ctx.lineTo(w * 0.024, -h * 0.118);
+      ctx.lineTo(-w * 0.058, -h * 0.134);
+      ctx.closePath();
+      ctx.fill();
+      // Crisp Picatinny rail notches along top ridge
+      ctx.fillStyle = '#20252c';
+      for (let i = 0; i < 6; i++) {
+        ctx.fillRect(-w * 0.048 + i * w * 0.012, -h * 0.142 + i * h * 0.0022, w * 0.005, h * 0.008);
+      }
+
+      // Recessed Ejection Port + Brushed Steel Reciprocating Bolt Carrier (or Sniper Bolt Action)
+      const boltShift = activeWpn.kind === 'sniper' ? Math.sin(combat.boltCycle * Math.PI) * 26 : combat.slideBlowback * 14;
+      ctx.save();
+      ctx.translate(w * 0.028, -h * 0.062);
+      ctx.rotate(0.42);
+      // Dark recessed ejection port cutout
+      ctx.fillStyle = '#0e1116';
+      roundRectPath(ctx, -w * 0.014, -h * 0.036, w * 0.028, h * 0.072, 3);
+      ctx.fill();
+      // Chamfered brushed metallic bolt carrier inside port
+      const boltGrad = ctx.createLinearGradient(-w * 0.012, 0, w * 0.012, 0);
+      boltGrad.addColorStop(0, '#d8e0e8');
+      boltGrad.addColorStop(0.55, '#9aa5b2');
+      boltGrad.addColorStop(1, '#58626e');
+      ctx.fillStyle = boltGrad;
+      roundRectPath(ctx, -w * 0.011, -h * 0.030 + boltShift * 0.45, w * 0.022, h * 0.050, 2);
+      ctx.fill();
+      ctx.restore();
+
+      if (activeWpn.kind === 'sniper') {
+        const boltLift = Math.sin(combat.boltCycle * Math.PI) * 22;
+        ctx.strokeStyle = '#d4dce6';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.038, -h * 0.055 + boltShift * 0.4);
+        ctx.lineTo(w * 0.082, -h * 0.040 - boltLift + boltShift * 0.4);
+        ctx.stroke();
+        ctx.fillStyle = '#e5ecf4';
+        ctx.beginPath();
+        ctx.arc(w * 0.084, -h * 0.040 - boltLift + boltShift * 0.4, 5.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Charging handle T-latch + receiver pins
+      ctx.fillStyle = '#48515c';
+      roundRectPath(ctx, -w * 0.006, -h * 0.078, w * 0.026, h * 0.014, 3);
+      ctx.fill();
+      ctx.fillStyle = '#75808e';
+      ctx.beginPath();
+      ctx.arc(w * 0.016, h * 0.015, 3, 0, Math.PI * 2);
+      ctx.arc(w * 0.044, h * 0.095, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      // EOTech / Reflex Optic housing with anti-reflective tinted glass & crisp red-dot bloom
+      const sightX = -w * 0.046;
+      const sightY = -h * 0.252;
+      const sightW = w * 0.084;
+      const sightH = h * 0.114;
+      // Riser mount base clamping onto rail
+      ctx.fillStyle = '#1b2026';
+      ctx.fillRect(sightX + sightW * 0.14, sightY + sightH - 4, sightW * 0.72, 16);
+      // Hood outer shell
+      const hoodGrad = ctx.createLinearGradient(sightX, sightY, sightX + sightW, sightY + sightH);
+      hoodGrad.addColorStop(0, '#444c56');
+      hoodGrad.addColorStop(0.45, '#20252c');
+      hoodGrad.addColorStop(1, '#12151a');
+      ctx.fillStyle = hoodGrad;
+      roundRectPath(ctx, sightX, sightY, sightW, sightH, 11);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(220, 232, 245, 0.30)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Anti-reflective optic glass lens with subtle sky reflection diagonal
+      const glassX = sightX + sightW * 0.15;
+      const glassY = sightY + sightH * 0.14;
+      const glassW = sightW * 0.70;
+      const glassH = sightH * 0.64;
+      const glassGrad = ctx.createLinearGradient(glassX, glassY, glassX + glassW, glassY + glassH);
+      glassGrad.addColorStop(0, 'rgba(110, 182, 230, 0.28)');
+      glassGrad.addColorStop(0.5, 'rgba(48, 86, 112, 0.18)');
+      glassGrad.addColorStop(1, 'rgba(18, 32, 46, 0.28)');
+      ctx.fillStyle = glassGrad;
+      roundRectPath(ctx, glassX, glassY, glassW, glassH, 5);
+      ctx.fill();
+
+      // Illuminated Crimson Red-Dot / Holo Reticle with subtle HDR bloom
+      const rcx = glassX + glassW * 0.50;
+      const rcy = glassY + glassH * 0.50;
+      const glow = ctx.createRadialGradient(rcx, rcy, 1, rcx, rcy, 16);
+      glow.addColorStop(0, 'rgba(255, 76, 62, 0.55)');
+      glow.addColorStop(1, 'rgba(255, 42, 36, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(rcx, rcy, 16, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 68, 56, 0.94)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(rcx, rcy, activeWpn.kind === 'sniper' ? 11 : 7.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ff4b40';
+      ctx.beginPath();
+      ctx.arc(rcx, rcy, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Dynamic 1–2 frame orange-yellow muzzle point light rim cast across receiver & glove
+    if (lightTint > 0.04) {
+      const pl = ctx.createRadialGradient(muzzleX, muzzleY + h * 0.06, 6, muzzleX + w * 0.03, muzzleY + h * 0.14, w * 0.24);
+      pl.addColorStop(0, `rgba(255, 198, 92, ${0.42 * lightTint})`);
+      pl.addColorStop(0.55, `rgba(255, 136, 42, ${0.18 * lightTint})`);
+      pl.addColorStop(1, 'rgba(255, 110, 20, 0)');
+      ctx.fillStyle = pl;
+      ctx.fillRect(-w * 0.20, -h * 0.28, w * 0.45, h * 0.56);
+    }
+
+    ctx.restore();
+  }
+
+  function drawReticleHitmarkerAndXp(w, h) {
+    const cx = w * combat.aimX;
+    const cy = h * combat.aimY;
+
+    // 1) Crisp tactical hip-fire crosshair (fades smoothly into red-dot during ADS)
+    const hipAlpha = clamp(1 - combat.adsBlend * 0.85, 0, 1);
+    if (hipAlpha > 0.05 && mode === 'playing') {
+      const gap = 8 + combat.recoilPitch * 7 + combat.tacSprintBlend * 12;
+      const len = 8;
+      ctx.save();
+      ctx.globalAlpha = hipAlpha * 0.86;
+      ctx.strokeStyle = 'rgba(12, 16, 22, 0.65)';
+      ctx.lineWidth = 3.2;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + dx * gap, cy + dy * gap);
+        ctx.lineTo(cx + dx * (gap + len), cy + dy * (gap + len));
+        ctx.stroke();
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + dx * gap, cy + dy * gap);
+        ctx.lineTo(cx + dx * (gap + len), cy + dy * (gap + len));
+        ctx.stroke();
+      }
+      // Subtle center dot
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 1.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2) Crisp X-Shaped Hitmarker (White Flesh | Blue + Shattered Shield Armor Break | Red Elimination)
+    if (combat.hitmarker.active && combat.hitmarker.timer > 0) {
+      const a = clamp(combat.hitmarker.timer / Math.max(0.05, combat.hitmarker.duration), 0, 1);
+      const isElim = combat.hitmarker.type === 'elimination';
+      const isBreak = combat.hitmarker.type === 'armor_break';
+      const hmColor = isElim ? '#ff3b34' : isBreak ? '#38c8ff' : '#ffffff';
+      const inner = 6;
+      const outer = isElim ? 19 : isBreak ? 17 : 14;
+
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.lineCap = 'round';
+      // Dark outline for high-contrast readability against bright coastal sky
+      ctx.strokeStyle = 'rgba(10, 14, 20, 0.72)';
+      ctx.lineWidth = isElim ? 5.2 : 4.2;
+      for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + sx * inner, cy + sy * inner);
+        ctx.lineTo(cx + sx * outer, cy + sy * outer);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = hmColor;
+      ctx.lineWidth = isElim ? 3.0 : 2.2;
+      for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+        ctx.beginPath();
+        ctx.moveTo(cx + sx * inner, cy + sy * inner);
+        ctx.lineTo(cx + sx * outer, cy + sy * outer);
+        ctx.stroke();
+      }
+      // Elimination outer double-tick marks
+      if (isElim) {
+        ctx.lineWidth = 2.0;
+        for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+          ctx.beginPath();
+          ctx.moveTo(cx + sx * (outer + 4), cy + sy * (outer + 4));
+          ctx.lineTo(cx + sx * (outer + 9), cy + sy * (outer + 9));
+          ctx.stroke();
+        }
+      }
+      // Shattered Blue Shield icon beside crosshair on Armor Break
+      if (isBreak) {
+        const sx = cx + 28;
+        const sy = cy - 2;
+        ctx.save();
+        ctx.translate(sx, sy);
+        ctx.fillStyle = 'rgba(56, 200, 255, 0.92)';
+        ctx.strokeStyle = '#091824';
+        ctx.lineWidth = 1.6;
+        // Left cracked half of shield
+        ctx.beginPath();
+        ctx.moveTo(-10, -10);
+        ctx.lineTo(-1, -12);
+        ctx.lineTo(-3, -2);
+        ctx.lineTo(0, 4);
+        ctx.lineTo(-3, 12);
+        ctx.lineTo(-10, 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Right cracked half of shield (slightly offset outward to read as shattered!)
+        ctx.beginPath();
+        ctx.moveTo(3, -12);
+        ctx.lineTo(12, -9);
+        ctx.lineTo(11, 5);
+        ctx.lineTo(3, 12);
+        ctx.lineTo(4, 3);
+        ctx.lineTo(1, -3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.restore();
+    }
+
+    // 3) Rising Floating Yellow XP Text (`+50 ARMOR BREAK`, `+100 ELIMINATION`, `+25 HEADSHOT`)
+    if (combat.xpPopups.length > 0) {
+      ctx.save();
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 14px system-ui, sans-serif';
+      combat.xpPopups.forEach((xp, idx) => {
+        const p = 1 - clamp(xp.timer / xp.duration, 0, 1);
+        const alpha = clamp(xp.timer / 0.35, 0, 1);
+        const px = cx + 34;
+        const py = cy + 16 + idx * 20 - p * 26;
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = 'rgba(10, 14, 18, 0.80)';
+        ctx.fillText(xp.text, px + 1.5, py + 1.5);
+        ctx.fillStyle = '#ffd53d';
+        ctx.fillText(xp.text, px, py);
+      });
+      ctx.restore();
     }
   }
 
-  // ---------------------------------------------------------------------------
-  // Scene backdrop: Snowy alpine mountain, dam, industrial silos, concrete roof
-  // + 1P dark tactical rifle with holo-sight (matching reference screenshot)
-  // ---------------------------------------------------------------------------
   function drawBackdrop(w, h) {
-    const horizon = h * 0.43 + combat.jumpOffset * 18 - combat.recoilKick * 8;
+    const shakeX = combat.cameraShake > 0.02 ? Math.sin(combat.time * 74) * combat.cameraShake * 4.5 : 0;
+    const shakeY = combat.cameraShake > 0.02 ? Math.cos(combat.time * 63) * combat.cameraShake * 3.8 : 0;
+    const fovScale = 1 + combat.adsBlend * 0.075 - combat.fovPunch * 0.008;
+    const horizon = h * 0.44 + combat.jumpOffset * 18 - combat.recoilPitch * 7;
 
-    // Crisp alpine winter sky
-    const sky = ctx.createLinearGradient(0, 0, 0, horizon + h * 0.15);
-    sky.addColorStop(0.0, '#778ea5');
-    sky.addColorStop(0.38, '#a8b9cb');
-    sky.addColorStop(0.72, '#d4dde8');
-    sky.addColorStop(1.0, '#9aa4ae');
+    ctx.save();
+    // Apply subtle ADS zoom + per-shot FOV punch + camera shake to the world layer
+    ctx.translate(w * 0.5 + shakeX, h * 0.5 + shakeY);
+    ctx.scale(fovScale, fovScale);
+    ctx.translate(-w * 0.5, -h * 0.5);
+
+    // 1) Vibrant Coastal Midday Azure Sky
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon + h * 0.08);
+    sky.addColorStop(0.0, '#1e6ec0');
+    sky.addColorStop(0.36, '#4ca3e6');
+    sky.addColorStop(0.76, '#9cd4f5');
+    sky.addColorStop(1.0, '#d8eefc');
     ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, w, horizon + h * 0.15);
+    ctx.fillRect(0, 0, w, horizon + h * 0.08);
 
-    // Distant snowy alpine mountain ridge
+    // Bright Midday Coastal Sun + Subtle Bloom Halo
+    const sunX = w * 0.23;
+    const sunY = h * 0.135;
+    const sunBloom = ctx.createRadialGradient(sunX, sunY, 6, sunX, sunY, w * 0.22);
+    sunBloom.addColorStop(0.0, 'rgba(255, 254, 240, 0.98)');
+    sunBloom.addColorStop(0.08, 'rgba(255, 244, 200, 0.72)');
+    sunBloom.addColorStop(0.32, 'rgba(255, 236, 180, 0.20)');
+    sunBloom.addColorStop(1.0, 'rgba(255, 236, 180, 0)');
+    ctx.fillStyle = sunBloom;
+    ctx.fillRect(0, 0, w, horizon + h * 0.1);
+
+    // Soft Sunlit Cumulus Clouds drifting across coastal sky
+    const drift = Math.sin(combat.time * 0.12) * 14;
+    drawCumulusCloud(w * 0.14, h * 0.20, 1.05, drift);
+    drawCumulusCloud(w * 0.39, h * 0.16, 1.25, -drift * 0.8);
+    drawCumulusCloud(w * 0.64, h * 0.22, 1.15, drift * 0.6);
+    drawCumulusCloud(w * 0.87, h * 0.17, 0.95, -drift * 0.5);
+
+    // Distant Rebirth Island coastal headland & lighthouse silhouette in coastal sea haze
+    ctx.fillStyle = '#89aec7';
     ctx.beginPath();
-    ctx.moveTo(0, horizon);
-    ctx.lineTo(w * 0.08, horizon - h * 0.07);
-    ctx.lineTo(w * 0.22, horizon - h * 0.09);
-    ctx.lineTo(w * 0.34, horizon - h * 0.14);
-    ctx.lineTo(w * 0.45, horizon - h * 0.19);
-    ctx.lineTo(w * 0.56, horizon - h * 0.12);
-    ctx.lineTo(w * 0.70, horizon - h * 0.08);
-    ctx.lineTo(w * 0.85, horizon - h * 0.13);
-    ctx.lineTo(w, horizon - h * 0.09);
-    ctx.lineTo(w, horizon + 8);
+    ctx.moveTo(0, horizon + 2);
+    ctx.lineTo(w * 0.10, horizon - h * 0.055);
+    ctx.lineTo(w * 0.24, horizon - h * 0.082);
+    ctx.lineTo(w * 0.38, horizon - h * 0.048);
+    ctx.lineTo(w * 0.52, horizon - h * 0.025);
+    ctx.lineTo(w * 0.62, horizon + 2);
     ctx.closePath();
-    const mtn = ctx.createLinearGradient(0, horizon - h * 0.2, 0, horizon);
-    mtn.addColorStop(0, '#eef3f8');
-    mtn.addColorStop(0.55, '#b6c2cf');
-    mtn.addColorStop(1, '#798591');
-    ctx.fillStyle = mtn;
     ctx.fill();
 
-    // Subtle rock ridge shadow strokes on mountain
-    ctx.fillStyle = 'rgba(54, 66, 80, 0.42)';
+    // Subtle coastal sea-mist haze band along far water/structures
+    const haze = ctx.createLinearGradient(0, horizon - h * 0.07, 0, horizon + h * 0.03);
+    haze.addColorStop(0, 'rgba(216, 238, 252, 0)');
+    haze.addColorStop(0.75, 'rgba(214, 236, 250, 0.52)');
+    haze.addColorStop(1, 'rgba(202, 228, 246, 0.18)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, horizon - h * 0.07, w, h * 0.10);
+
+    // 2) Reflective Sparkling Coastal Ocean (Right / Horizon)
+    drawCoastalOcean(w, h, horizon);
+
+    // 3) Painted Industrial Steel Watchtower & Coastal Container (Right-Center Midground)
+    const tx = w * 0.615;
+    const ty = horizon - h * 0.17;
+    const tw = w * 0.155;
+    const th = h * 0.29;
+    // Cool shaded right wall + warm sunlit weathered painted industrial steel
+    const steelGrad = ctx.createLinearGradient(tx, ty, tx + tw * 0.72, ty + th);
+    steelGrad.addColorStop(0, '#36758c');
+    steelGrad.addColorStop(0.65, '#2b6175');
+    steelGrad.addColorStop(1, '#224c5c');
+    ctx.fillStyle = steelGrad;
+    ctx.fillRect(tx, ty, tw * 0.72, th);
+    ctx.fillStyle = '#1b3f50'; // Cool azure shadow fill on right face
+    ctx.fillRect(tx + tw * 0.72, ty, tw * 0.28, th);
+    // Recessed coastal watchtower windows + weathered industrial yellow stripe
+    ctx.fillStyle = '#132833';
+    ctx.fillRect(tx + tw * 0.08, ty + th * 0.20, tw * 0.56, th * 0.13);
+    ctx.fillStyle = 'rgba(130, 198, 232, 0.35)'; // Sky reflection on glass
+    ctx.fillRect(tx + tw * 0.09, ty + th * 0.21, tw * 0.22, th * 0.06);
+    ctx.fillStyle = '#d89f38';
+    ctx.fillRect(tx, ty + th * 0.12, tw * 0.72, 6);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.09)';
+    for (let rx = tx + 8; rx < tx + tw * 0.70; rx += 11) {
+      ctx.fillRect(rx, ty + th * 0.36, 2, th * 0.60);
+    }
+    // Roof guardrail, safety railing posts & comms mast
+    ctx.fillStyle = '#475561';
+    ctx.fillRect(tx - 4, ty - 5, tw + 8, 6);
+    ctx.fillRect(tx + tw * 0.22, ty - 42, 3, 38);
+    ctx.strokeStyle = '#5f6f7c';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tx, ty - 18, tw * 0.72, 13);
+
+    // 4) Corrugated Galvanized Metal Shed (Left-Center Midground)
+    const cx = w * 0.175;
+    const cy = horizon - h * 0.05;
+    const cw = w * 0.17;
+    const ch = h * 0.16;
+    ctx.fillStyle = '#8b99a3';
+    ctx.fillRect(cx, cy, cw, ch);
+    for (let rx = cx; rx < cx + cw; rx += 7) {
+      ctx.fillStyle = 'rgba(255, 252, 245, 0.28)';
+      ctx.fillRect(rx, cy, 2, ch);
+      ctx.fillStyle = 'rgba(38, 60, 84, 0.28)';
+      ctx.fillRect(rx + 3, cy, 2.5, ch);
+    }
+    // Weathered base sea-salt grime + sloped corrugated roof lip with crisp overhang shadow
+    const rustBand = ctx.createLinearGradient(0, cy + ch - 18, 0, cy + ch);
+    rustBand.addColorStop(0, 'rgba(92, 68, 52, 0)');
+    rustBand.addColorStop(1, 'rgba(92, 68, 52, 0.42)');
+    ctx.fillStyle = rustBand;
+    ctx.fillRect(cx, cy + ch - 18, cw, 18);
+    ctx.fillStyle = '#606d77';
+    ctx.fillRect(cx - 5, cy - 6, cw + 10, 8);
+    ctx.fillStyle = 'rgba(32, 54, 82, 0.36)';
+    ctx.fillRect(cx, cy + 2, cw, 9);
+
+    // 5) Olive-Drab Military Canvas Tent with catenary roof & tension guy ropes (Far Left Midground)
+    ctx.fillStyle = '#5e6b45';
     ctx.beginPath();
-    ctx.moveTo(w * 0.45, horizon - h * 0.19);
-    ctx.lineTo(w * 0.49, horizon - h * 0.10);
-    ctx.lineTo(w * 0.42, horizon - h * 0.08);
+    ctx.moveTo(0, horizon + h * 0.11);
+    ctx.lineTo(w * 0.02, horizon - h * 0.045);
+    ctx.quadraticCurveTo(w * 0.08, horizon - h * 0.052, w * 0.135, horizon - h * 0.072);
+    ctx.lineTo(w * 0.18, horizon - h * 0.015);
+    ctx.lineTo(w * 0.18, horizon + h * 0.11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#3f4b34';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.135, horizon - h * 0.072);
+    ctx.lineTo(w * 0.18, horizon - h * 0.015);
+    ctx.lineTo(w * 0.18, horizon + h * 0.11);
+    ctx.lineTo(w * 0.125, horizon + h * 0.11);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1b262a';
+    ctx.fillRect(w * 0.058, horizon + h * 0.01, w * 0.055, h * 0.10);
+    // Tent ridge guy rope
+    ctx.strokeStyle = 'rgba(218, 208, 182, 0.55)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.18, horizon - h * 0.015);
+    ctx.lineTo(w * 0.215, horizon + h * 0.105);
+    ctx.stroke();
+
+    // 6) Weathered Concrete Courtyard Deck & Center Tactical Parapet
+    const deckY = horizon + h * 0.105;
+    const deckGrad = ctx.createLinearGradient(0, deckY, 0, h);
+    deckGrad.addColorStop(0.0, '#c2beb2');
+    deckGrad.addColorStop(0.45, '#a8a59b');
+    deckGrad.addColorStop(1.0, '#85847d');
+    ctx.fillStyle = deckGrad;
+    ctx.fillRect(0, deckY, w, h - deckY);
+
+    // Crisp angled midday sun cast shadows on concrete deck (cool azure shadow fill)
+    ctx.fillStyle = 'rgba(46, 78, 114, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(w * 0.615, deckY);
+    ctx.lineTo(w * 0.85, deckY);
+    ctx.lineTo(w * 0.96, deckY + h * 0.12);
+    ctx.lineTo(w * 0.68, deckY + h * 0.12);
     ctx.closePath();
     ctx.fill();
 
-    // Concrete dam wall & hangars on midground
-    ctx.fillStyle = '#6c747e';
-    ctx.fillRect(w * 0.55, horizon - h * 0.04, w * 0.20, h * 0.09);
-    ctx.fillStyle = '#535b64';
-    for (let i = 0; i < 6; i++) {
-      ctx.fillRect(w * (0.565 + i * 0.028), horizon - h * 0.032, w * 0.011, h * 0.075);
-    }
-
-    // Quonset hangar dome + industrial silos on left-center
-    ctx.fillStyle = '#adb5be';
-    ctx.beginPath();
-    ctx.ellipse(w * 0.44, horizon + h * 0.04, w * 0.085, h * 0.075, 0, Math.PI, 0);
-    ctx.fill();
-    ctx.fillStyle = '#8d969f';
-    ctx.fillRect(w * 0.23, horizon - h * 0.01, w * 0.075, h * 0.10);
-    ctx.fillRect(w * 0.315, horizon + h * 0.015, w * 0.06, h * 0.075);
-
-    // Left perimeter concrete compound wall
-    ctx.fillStyle = '#8b8d8a';
-    ctx.fillRect(0, horizon + h * 0.02, w * 0.33, h * 0.13);
-    ctx.strokeStyle = 'rgba(40,44,48,0.35)';
-    ctx.lineWidth = 1.5;
-    for (let x = 0; x < w * 0.33; x += w * 0.04) {
-      ctx.beginPath();
-      ctx.moveTo(x, horizon + h * 0.02);
-      ctx.lineTo(x, horizon + h * 0.15);
-      ctx.stroke();
-    }
-
-    // Center dark parapet ledge
-    ctx.fillStyle = '#24272b';
-    ctx.fillRect(w * 0.33, horizon + h * 0.085, w * 0.37, h * 0.055);
-    ctx.fillStyle = '#383d44';
-    ctx.fillRect(w * 0.33, horizon + h * 0.085, w * 0.37, 4);
-
-    // Concrete rooftop slab foreground
-    const floor = ctx.createLinearGradient(0, horizon + h * 0.12, 0, h);
-    floor.addColorStop(0, '#899096');
-    floor.addColorStop(0.55, '#686f75');
-    floor.addColorStop(1, '#4b5055');
-    ctx.fillStyle = floor;
-    ctx.fillRect(0, horizon + h * 0.12, w, h - (horizon + h * 0.12));
-
-    // Rooftop expansion joint perspective lines
-    ctx.strokeStyle = 'rgba(35, 38, 43, 0.35)';
-    ctx.lineWidth = 1.5;
+    // Concrete slab expansion joints & subtle surface weathering patches
+    ctx.strokeStyle = 'rgba(58, 62, 66, 0.28)';
+    ctx.lineWidth = 1.4;
     for (let i = -2; i <= 5; i++) {
       ctx.beginPath();
-      ctx.moveTo(w * (0.15 + i * 0.14), horizon + h * 0.12);
-      ctx.lineTo(w * (-0.05 + i * 0.24), h);
+      ctx.moveTo(w * (0.14 + i * 0.15), deckY);
+      ctx.lineTo(w * (-0.08 + i * 0.25), h);
       ctx.stroke();
     }
+    ctx.fillStyle = 'rgba(72, 76, 80, 0.10)';
+    ctx.beginPath();
+    ctx.ellipse(w * 0.26, deckY + h * 0.18, w * 0.09, h * 0.026, 0.08, 0, Math.PI * 2);
+    ctx.ellipse(w * 0.44, deckY + h * 0.28, w * 0.11, h * 0.032, -0.05, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Right foreground brick pillar (like right side of screenshot)
-    ctx.fillStyle = '#4e413b';
-    ctx.fillRect(w * 0.88, horizon + h * 0.02, w * 0.075, h * 0.31);
-    ctx.fillStyle = 'rgba(20, 16, 14, 0.35)';
-    for (let y = horizon + h * 0.03; y < horizon + h * 0.32; y += 9) {
-      ctx.fillRect(w * 0.88, y, w * 0.075, 2);
+    // 7) Red-Brick Coastal Promenade Walkway (Running-bond brick courses + curb)
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(w * 0.66, deckY + h * 0.02);
+    ctx.lineTo(w, deckY + h * 0.02);
+    ctx.lineTo(w, h);
+    ctx.lineTo(w * 0.56, h);
+    ctx.closePath();
+    ctx.clip();
+    const brickGrad = ctx.createLinearGradient(w * 0.6, deckY, w, h);
+    brickGrad.addColorStop(0, '#aa6852');
+    brickGrad.addColorStop(0.55, '#915442');
+    brickGrad.addColorStop(1, '#714032');
+    ctx.fillStyle = brickGrad;
+    ctx.fillRect(w * 0.55, deckY, w * 0.45, h - deckY);
+    // Staggered running-bond brick mortar lines
+    ctx.strokeStyle = 'rgba(226, 212, 194, 0.30)';
+    ctx.lineWidth = 1.2;
+    for (let row = 0; row < 18; row++) {
+      const by = deckY + h * 0.02 + row * 22;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.55, by);
+      ctx.lineTo(w, by);
+      ctx.stroke();
+      const offset = (row % 2) * 26;
+      for (let bx = w * 0.55 + offset; bx < w; bx += 52) {
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx, by + 22);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    // Sunlit concrete promenade curb stone along brick edge
+    ctx.strokeStyle = '#d4cfc2';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(w * 0.66, deckY + h * 0.02);
+    ctx.lineTo(w * 0.56, h);
+    ctx.stroke();
+
+    // 8) Stacked Wooden Supply Crates (Mid-Left Courtyard)
+    const wx = w * 0.348;
+    const wy = horizon + h * 0.055;
+    const ww = w * 0.095;
+    const wh = h * 0.11;
+    ctx.fillStyle = 'rgba(42, 70, 102, 0.34)';
+    ctx.fillRect(wx + 12, wy + wh - 4, ww + 18, 12);
+    ctx.fillStyle = '#a2784c';
+    ctx.fillRect(wx, wy, ww, wh);
+    ctx.fillStyle = '#785432';
+    ctx.fillRect(wx + ww * 0.72, wy, ww * 0.28, wh);
+    // Horizontal plank seams & stenciled supply stripe
+    ctx.strokeStyle = 'rgba(66, 44, 22, 0.45)';
+    ctx.lineWidth = 1;
+    for (let py = wy + 16; py < wy + wh - 6; py += 16) {
+      ctx.beginPath();
+      ctx.moveTo(wx, py);
+      ctx.lineTo(wx + ww, py);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#573b20';
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(wx, wy, ww, wh);
+    ctx.beginPath();
+    ctx.moveTo(wx, wy);
+    ctx.lineTo(wx + ww * 0.72, wy + wh);
+    ctx.moveTo(wx + ww * 0.72, wy);
+    ctx.lineTo(wx, wy + wh);
+    ctx.stroke();
+
+    // 9) Armored Hostile Operator standing behind center coastal cover
+    drawArmoredEnemyOperator(w, h, horizon);
+
+    // 10) Center Weathered Concrete Cover Parapet (in front of enemy waist)
+    ctx.fillStyle = '#9f9d94';
+    ctx.fillRect(w * 0.43, horizon + h * 0.088, w * 0.18, h * 0.052);
+    ctx.fillStyle = '#d3cdc0';
+    ctx.fillRect(w * 0.43, horizon + h * 0.086, w * 0.18, 4);
+    ctx.fillStyle = 'rgba(42, 68, 98, 0.30)';
+    ctx.fillRect(w * 0.43, horizon + h * 0.125, w * 0.18, h * 0.015);
+
+    // Right foreground weathered red-brick coastal seawall pillar
+    ctx.fillStyle = '#8b513f';
+    ctx.fillRect(w * 0.895, horizon + h * 0.015, w * 0.068, h * 0.30);
+    ctx.fillStyle = '#65382c';
+    ctx.fillRect(w * 0.895, horizon + h * 0.015, w * 0.014, h * 0.30);
+    ctx.fillStyle = 'rgba(232, 218, 200, 0.28)';
+    for (let y = horizon + h * 0.025; y < horizon + h * 0.31; y += 10) {
+      ctx.fillRect(w * 0.895, y, w * 0.068, 1.5);
     }
 
-    // Subtle teammate world tags on left midground (`1` green, `3` cyan)
+    // Teammate world tags (`1` green, `3` cyan)
     ctx.font = '700 11px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -383,90 +1463,95 @@ export function initHudStudio() {
     ctx.fillStyle = '#091318';
     ctx.fillText('3', w * 0.072, horizon + h * 0.086);
 
-    // 1P Tactical Rifle + Holo-Sight viewmodel silhouette (bottom right-center)
-    ctx.save();
-    const adsShiftX = combat.adsActive ? -w * 0.105 : 0;
-    const adsShiftY = combat.adsActive ? -h * 0.075 : 0;
-    const inspectTilt = combat.inspectTimer > 0 ? Math.sin(combat.inspectTimer * 4.2) * 0.22 : 0;
-    const recoilY = combat.recoilKick * 16;
-    const crouchY = combat.crouched ? 14 : 0;
+    // World impacts & incandescent bullet tracers
+    drawWorldImpactsAndTracers(w, h);
 
-    ctx.translate(w * 0.64 + adsShiftX, h * 0.72 + adsShiftY + recoilY + crouchY);
-    ctx.rotate(inspectTilt);
-
-    // Muzzle flash bloom
-    if (combat.muzzleFlash > 0.05) {
-      const fg = ctx.createRadialGradient(-w * 0.05, -h * 0.22, 4, -w * 0.05, -h * 0.22, 85 * combat.muzzleFlash);
-      fg.addColorStop(0, `rgba(255, 240, 180, ${0.95 * combat.muzzleFlash})`);
-      fg.addColorStop(0.45, `rgba(255, 155, 45, ${0.55 * combat.muzzleFlash})`);
-      fg.addColorStop(1, 'rgba(255, 110, 20, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.arc(-w * 0.05, -h * 0.22, 85 * combat.muzzleFlash, 0, Math.PI * 2);
-      ctx.fill();
+    // Light horizontal rotational motion blur streaks during fast aim sweeps (world-only!)
+    if (Math.abs(combat.rotBlurX) > 0.05) {
+      const mbAlpha = clamp(Math.abs(combat.rotBlurX) * 0.24, 0, 0.22);
+      const streakLen = combat.rotBlurX * 52;
+      ctx.save();
+      ctx.strokeStyle = `rgba(225, 240, 255, ${mbAlpha})`;
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 16; i++) {
+        const sy = h * (0.08 + i * 0.055);
+        const sx = ((i * 197 + combat.time * 240) % (w * 0.9)) + w * 0.05;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + streakLen, sy);
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
-    // Left gloved support sleeve & hand under handguard
-    ctx.fillStyle = '#20242a';
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.16, h * 0.28);
-    ctx.quadraticCurveTo(-w * 0.15, -h * 0.06, -w * 0.06, -h * 0.11);
-    ctx.lineTo(w * 0.02, -h * 0.05);
-    ctx.lineTo(-w * 0.05, h * 0.28);
-    ctx.closePath();
-    ctx.fill();
+    ctx.restore(); // End world camera transform
 
-    // Receiver + upper handguard + stock
-    const gunGrad = ctx.createLinearGradient(-w * 0.08, -h * 0.22, w * 0.16, h * 0.26);
-    gunGrad.addColorStop(0, '#272c33');
-    gunGrad.addColorStop(0.45, '#191c21');
-    gunGrad.addColorStop(1, '#0e1014');
-    ctx.fillStyle = gunGrad;
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.06, -h * 0.16);
-    ctx.lineTo(w * 0.05, -h * 0.14);
-    ctx.lineTo(w * 0.22, h * 0.29);
-    ctx.lineTo(w * 0.02, h * 0.29);
-    ctx.lineTo(-w * 0.08, -h * 0.02);
-    ctx.closePath();
-    ctx.fill();
+    // Smooth Indoor/Outdoor Auto-Exposure Adaptation & Perspective Concrete Bunker Overhang
+    const indoorAlpha = clamp((combat.autoExposure - 1.0) / 0.34, 0, 1);
+    if (indoorAlpha > 0.01) {
+      // Bright exterior exposure bloom lift as eyes adapt inside shaded coastal bunker
+      ctx.fillStyle = `rgba(255, 250, 228, ${0.15 * indoorAlpha})`;
+      ctx.fillRect(0, 0, w, h);
 
-    // EOTech Holographic Sight housing
-    const sightX = -w * 0.048;
-    const sightY = -h * 0.255;
-    const sightW = w * 0.088;
-    const sightH = h * 0.125;
-    ctx.fillStyle = '#17191d';
-    roundRectPath(ctx, sightX, sightY, sightW, sightH, 12);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+      // Perspective overhead reinforced concrete roof slab & angled side piers
+      ctx.save();
+      ctx.globalAlpha = indoorAlpha;
+      const ceilGrad = ctx.createLinearGradient(0, 0, 0, h * 0.13);
+      ceilGrad.addColorStop(0, '#1a2533');
+      ceilGrad.addColorStop(1, '#2b3c4f');
+      ctx.fillStyle = ceilGrad;
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(w, 0);
+      ctx.lineTo(w * 0.92, h * 0.115);
+      ctx.lineTo(w * 0.08, h * 0.115);
+      ctx.closePath();
+      ctx.fill();
+      // Left & right angled concrete bunker pillars
+      ctx.fillStyle = '#202e3e';
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(w * 0.08, h * 0.115);
+      ctx.lineTo(w * 0.05, h);
+      ctx.lineTo(0, h);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(w, 0);
+      ctx.lineTo(w * 0.92, h * 0.115);
+      ctx.lineTo(w * 0.95, h);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+      // Cool interior ambient shadow fill
+      const coolGrad = ctx.createRadialGradient(w * 0.5, h * 0.45, w * 0.24, w * 0.5, h * 0.5, w * 0.68);
+      coolGrad.addColorStop(0, 'rgba(36, 78, 128, 0)');
+      coolGrad.addColorStop(1, 'rgba(20, 44, 74, 0.44)');
+      ctx.fillStyle = coolGrad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
 
-    // Holo-sight inner glass window + crisp red holographic reticle
-    ctx.fillStyle = 'rgba(26, 38, 42, 0.42)';
-    roundRectPath(ctx, sightX + sightW * 0.18, sightY + sightH * 0.14, sightW * 0.64, sightH * 0.62, 6);
-    ctx.fill();
-    const rcx = sightX + sightW * 0.5;
-    const rcy = sightY + sightH * 0.45;
-    ctx.strokeStyle = 'rgba(255, 62, 52, 0.85)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(rcx, rcy, 8, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.fillStyle = '#ff4b40';
-    ctx.beginPath();
-    ctx.arc(rcx, rcy, 2, 0, Math.PI * 2);
-    ctx.fill();
+    // 4) First-Person Weapon Viewmodel, Hands, Muzzle Flash, Brass Casings & Barrel Smoke
+    drawViewmodelAndMuzzleVfx(w, h);
 
-    ctx.restore();
+    // 5) Snappy ADS Subtle Edge Vignette + Bottom HUD Legibility Shadow
+    if (combat.adsBlend > 0.02) {
+      const adsVig = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.26, w * 0.5, h * 0.5, w * 0.66);
+      adsVig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      adsVig.addColorStop(1, `rgba(6, 12, 20, ${0.46 * combat.adsBlend})`);
+      ctx.fillStyle = adsVig;
+      ctx.fillRect(0, 0, w, h);
+    }
 
-    // Subtle dark bottom vignette so HUD bars stay razor legible
-    const vig = ctx.createLinearGradient(0, h * 0.82, 0, h);
-    vig.addColorStop(0, 'rgba(0,0,0,0)');
-    vig.addColorStop(1, 'rgba(0,0,0,0.34)');
-    ctx.fillStyle = vig;
-    ctx.fillRect(0, h * 0.82, w, h * 0.18);
+    const bottomVig = ctx.createLinearGradient(0, h * 0.80, 0, h);
+    bottomVig.addColorStop(0, 'rgba(0,0,0,0)');
+    bottomVig.addColorStop(1, 'rgba(8,14,22,0.36)');
+    ctx.fillStyle = bottomVig;
+    ctx.fillRect(0, h * 0.80, w, h * 0.20);
+
+    // 6) Crisp Crosshair, X-Shaped Hitmarkers (White / Blue + Shattered Shield / Red) & Floating Yellow XP
+    drawReticleHitmarkerAndXp(w, h);
   }
 
   // ---------------------------------------------------------------------------
@@ -491,12 +1576,10 @@ export function initHudStudio() {
     ctx.arc(r.cx, r.cy, r.r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp outer glass ring
     ctx.strokeStyle = active ? 'rgba(255, 214, 102, 0.92)' : 'rgba(255, 255, 255, 0.34)';
     ctx.lineWidth = Math.max(1.4, r.r * 0.045);
     ctx.stroke();
 
-    // Subtle inner specular rim
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -506,7 +1589,7 @@ export function initHudStudio() {
   }
 
   // ---------------------------------------------------------------------------
-  // Vector Icons Matching Screenshot 100%
+  // Vector Icons Matching Warzone Mobile HUD 100%
   // ---------------------------------------------------------------------------
   function drawBulletIcon(cx, cy, s, alpha) {
     ctx.save();
@@ -514,17 +1597,14 @@ export function initHudStudio() {
     ctx.rotate(Math.PI * 0.21);
     ctx.globalAlpha = alpha;
     ctx.fillStyle = '#f8fafc';
-    // Casing
     roundRectPath(ctx, -s * 0.52, -s * 0.15, s * 0.66, s * 0.30, s * 0.06);
     ctx.fill();
-    // Pointed tip
     ctx.beginPath();
     ctx.moveTo(s * 0.14, -s * 0.15);
     ctx.quadraticCurveTo(s * 0.46, -s * 0.12, s * 0.64, 0);
     ctx.quadraticCurveTo(s * 0.46, s * 0.12, s * 0.14, s * 0.15);
     ctx.closePath();
     ctx.fill();
-    // Rim groove
     ctx.fillStyle = 'rgba(20, 24, 30, 0.72)';
     ctx.fillRect(-s * 0.38, -s * 0.16, s * 0.07, s * 0.32);
     ctx.restore();
@@ -546,17 +1626,14 @@ export function initHudStudio() {
       ctx.arc(0, 0, r, a0, a1);
       ctx.stroke();
     }
-    // 4 inward ticks
     const tIn = s * 0.24;
     const tOut = s * 0.72;
-    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-    for (const [dx, dy] of dirs) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       ctx.beginPath();
       ctx.moveTo(dx * tIn, dy * tIn);
       ctx.lineTo(dx * tOut, dy * tOut);
       ctx.stroke();
     }
-    // Center dot
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.arc(0, 0, s * 0.08, 0, Math.PI * 2);
@@ -570,14 +1647,12 @@ export function initHudStudio() {
     ctx.rotate(-Math.PI * 0.16);
     ctx.globalAlpha = alpha;
     ctx.fillStyle = '#f4f7fb';
-    // Fuselage
     ctx.beginPath();
     ctx.moveTo(-s * 0.52, 0);
     ctx.lineTo(s * 0.54, -s * 0.06);
     ctx.lineTo(s * 0.54, s * 0.06);
     ctx.closePath();
     ctx.fill();
-    // Swept wings
     ctx.beginPath();
     ctx.moveTo(-s * 0.04, 0);
     ctx.lineTo(s * 0.18, -s * 0.56);
@@ -587,7 +1662,6 @@ export function initHudStudio() {
     ctx.lineTo(s * 0.18, s * 0.56);
     ctx.closePath();
     ctx.fill();
-    // V-Tail
     ctx.beginPath();
     ctx.moveTo(-s * 0.34, 0);
     ctx.lineTo(-s * 0.52, -s * 0.22);
@@ -607,11 +1681,9 @@ export function initHudStudio() {
     ctx.lineWidth = Math.max(2.2, s * 0.11);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Head
     ctx.beginPath();
     ctx.arc(s * 0.04, -s * 0.38, s * 0.13, 0, Math.PI * 2);
     ctx.fill();
-    // Torso & legs (mid-air vault silhouette)
     ctx.beginPath();
     ctx.moveTo(s * 0.02, -s * 0.24);
     ctx.lineTo(-s * 0.06, s * 0.12);
@@ -620,7 +1692,6 @@ export function initHudStudio() {
     ctx.moveTo(-s * 0.06, s * 0.12);
     ctx.lineTo(-s * 0.30, s * 0.36);
     ctx.stroke();
-    // Arms holding rifle forward
     ctx.beginPath();
     ctx.moveTo(-s * 0.02, -s * 0.12);
     ctx.lineTo(-s * 0.32, -s * 0.08);
@@ -639,11 +1710,9 @@ export function initHudStudio() {
     ctx.lineWidth = Math.max(2.2, s * 0.11);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    // Head
     ctx.beginPath();
     ctx.arc(s * 0.08, -s * 0.30, s * 0.13, 0, Math.PI * 2);
     ctx.fill();
-    // Kneeling torso + bent knee
     ctx.beginPath();
     ctx.moveTo(s * 0.06, -s * 0.16);
     ctx.lineTo(s * 0.06, s * 0.18);
@@ -653,7 +1722,6 @@ export function initHudStudio() {
     ctx.lineTo(s * 0.24, s * 0.46);
     ctx.lineTo(s * 0.40, s * 0.46);
     ctx.stroke();
-    // Aimed rifle
     ctx.beginPath();
     ctx.moveTo(-s * 0.46, -s * 0.06);
     ctx.lineTo(s * 0.14, -s * 0.06);
@@ -668,10 +1736,8 @@ export function initHudStudio() {
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = Math.max(1.8, s * 0.085);
-    // Small rifle top
     ctx.fillRect(-s * 0.36, -s * 0.32, s * 0.68, s * 0.14);
     ctx.fillRect(s * 0.12, -s * 0.18, s * 0.10, s * 0.16);
-    // Eye underneath
     ctx.beginPath();
     ctx.moveTo(-s * 0.44, s * 0.18);
     ctx.quadraticCurveTo(0, -s * 0.08, s * 0.44, s * 0.18);
@@ -690,14 +1756,11 @@ export function initHudStudio() {
     ctx.strokeStyle = '#ffffff';
     ctx.fillStyle = '#ffffff';
     ctx.lineWidth = Math.max(1.8, s * 0.085);
-    // Top handle
     ctx.beginPath();
     ctx.arc(0, -s * 0.36, s * 0.16, Math.PI, 0);
     ctx.stroke();
-    // Main pack body
     roundRectPath(ctx, -s * 0.36, -s * 0.32, s * 0.72, s * 0.76, s * 0.14);
     ctx.stroke();
-    // Front pocket + buckle straps
     ctx.strokeRect(-s * 0.24, s * 0.02, s * 0.48, s * 0.32);
     ctx.fillRect(-s * 0.18, -s * 0.20, s * 0.08, s * 0.24);
     ctx.fillRect(s * 0.10, -s * 0.20, s * 0.08, s * 0.24);
@@ -728,11 +1791,9 @@ export function initHudStudio() {
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = Math.max(2.0, s * 0.085);
     ctx.lineCap = 'round';
-    // Circular reload arrow arc
     ctx.beginPath();
     ctx.arc(0, 0, s * 0.64, -Math.PI * 0.72, Math.PI * 0.62);
     ctx.stroke();
-    // Arrowhead
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(s * 0.30, s * 0.56);
@@ -740,7 +1801,6 @@ export function initHudStudio() {
     ctx.lineTo(s * 0.24, s * 0.72);
     ctx.closePath();
     ctx.fill();
-    // Crisp double angled rounds inside
     drawBulletIcon(-s * 0.10, -s * 0.10, s * 0.54, alpha);
     drawBulletIcon(s * 0.12, s * 0.14, s * 0.54, alpha);
     ctx.restore();
@@ -764,7 +1824,6 @@ export function initHudStudio() {
     ctx.lineTo(-s * 0.40, -s * 0.14);
     ctx.closePath();
     ctx.stroke();
-    // Plate rectangle inside
     ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
     ctx.fillRect(-s * 0.20, -s * 0.06, s * 0.40, s * 0.36);
     ctx.restore();
@@ -792,16 +1851,17 @@ export function initHudStudio() {
     ctx.translate(cx, cy);
     ctx.fillStyle = bright ? '#ffffff' : 'rgba(218, 224, 232, 0.68)';
     if (kind === 'sniper') {
-      // Long barrel + scope + stock
       ctx.fillRect(-w * 0.46, -h * 0.08, w * 0.92, h * 0.13);
-      ctx.fillRect(-w * 0.16, -h * 0.28, w * 0.34, h * 0.14); // Scope
-      ctx.fillRect(-w * 0.48, -h * 0.08, w * 0.22, h * 0.28); // Stock
-      ctx.fillRect(-w * 0.06, h * 0.05, w * 0.08, h * 0.24);  // Mag
+      ctx.fillRect(-w * 0.16, -h * 0.28, w * 0.34, h * 0.14);
+      ctx.fillRect(-w * 0.48, -h * 0.08, w * 0.22, h * 0.28);
+      ctx.fillRect(-w * 0.06, h * 0.05, w * 0.08, h * 0.24);
+    } else if (kind === 'pistol') {
+      ctx.fillRect(-w * 0.24, -h * 0.14, w * 0.48, h * 0.18);
+      ctx.fillRect(-w * 0.20, h * 0.04, w * 0.14, h * 0.30);
     } else {
-      // Compact SMG / AR with optic + angled mag + stock
       ctx.fillRect(-w * 0.38, -h * 0.12, w * 0.72, h * 0.20);
-      ctx.fillRect(w * 0.30, -h * 0.06, w * 0.16, h * 0.09);  // Barrel/muzzle
-      ctx.fillRect(-w * 0.08, -h * 0.27, w * 0.18, h * 0.13); // Holo sight
+      ctx.fillRect(w * 0.30, -h * 0.06, w * 0.16, h * 0.09);
+      ctx.fillRect(-w * 0.08, -h * 0.27, w * 0.18, h * 0.13);
       ctx.beginPath();
       ctx.moveTo(w * 0.04, h * 0.08);
       ctx.lineTo(w * 0.16, h * 0.08);
@@ -809,7 +1869,6 @@ export function initHudStudio() {
       ctx.lineTo(w * 0.10, h * 0.44);
       ctx.closePath();
       ctx.fill();
-      // Grip & Stock
       ctx.fillRect(-w * 0.14, h * 0.08, w * 0.09, h * 0.30);
       ctx.fillRect(-w * 0.46, -h * 0.12, w * 0.14, h * 0.32);
     }
@@ -826,10 +1885,8 @@ export function initHudStudio() {
     const x0 = r.x;
     const y0 = r.y;
 
-    // Row 1: Match Stats Pill Row (Red parachute badge + Alive 9 · Teams 8 · Kills 2 · Spec 1)
     const rowH = 26 * sc;
-    // Red parachute badge
-    ctx.fillStyle = 'rgba(28, 32, 38, 0.72)';
+    ctx.fillStyle = 'rgba(22, 28, 36, 0.74)';
     ctx.beginPath();
     ctx.arc(x0 + 14 * sc, y0 + rowH * 0.5, 13 * sc, 0, Math.PI * 2);
     ctx.fill();
@@ -843,32 +1900,29 @@ export function initHudStudio() {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(x0 + 12.5 * sc, y0 + rowH * 0.54, 3 * sc, 6 * sc);
 
-    // Compact frosted stat counters
     const stats = [
-      { icon: 'PAR', val: '9', x: 34 * sc },
-      { icon: 'GRP', val: '8', x: 80 * sc },
-      { icon: 'KIL', val: '2', x: 126 * sc },
-      { icon: 'EYE', val: '1', x: 170 * sc },
+      { val: '9', x: 34 * sc },
+      { val: '8', x: 80 * sc },
+      { val: String(combat.kills), x: 126 * sc },
+      { val: '1', x: 170 * sc },
     ];
     ctx.font = `700 ${Math.round(13 * sc)}px system-ui, sans-serif`;
     ctx.textBaseline = 'middle';
     for (const st of stats) {
-      ctx.fillStyle = 'rgba(235, 242, 250, 0.22)';
+      ctx.fillStyle = 'rgba(18, 26, 36, 0.42)';
       roundRectPath(ctx, x0 + st.x, y0 + 2 * sc, 38 * sc, 22 * sc, 10 * sc);
       ctx.fill();
-      ctx.fillStyle = '#20262e';
+      ctx.fillStyle = '#141920';
       ctx.textAlign = 'right';
       ctx.fillText(st.val, x0 + st.x + 31 * sc, y0 + 13 * sc);
       ctx.fillStyle = '#ffffff';
       ctx.fillText(st.val, x0 + st.x + 30 * sc, y0 + 12 * sc);
-      // Tiny white glyph on left of pill
       ctx.fillStyle = 'rgba(255,255,255,0.88)';
       ctx.beginPath();
       ctx.arc(x0 + st.x + 11 * sc, y0 + 12 * sc, 3.8 * sc, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 3 Squad Member Rows (exact match to uploaded screenshot)
     const squad = [
       { num: '2', color: '#e8d742', name: 'Antechx',    cash: `$${combat.cash}`, hp: combat.health / 100 },
       { num: '1', color: '#53d85d', name: 'Jassreet05', cash: '$14040',          hp: 0.94 },
@@ -876,12 +1930,10 @@ export function initHudStudio() {
     ];
     let ry = y0 + 36 * sc;
     for (const m of squad) {
-      // Soft frosted backdrop behind name + bar
-      ctx.fillStyle = 'rgba(240, 246, 255, 0.24)';
+      ctx.fillStyle = 'rgba(18, 28, 40, 0.40)';
       roundRectPath(ctx, x0 + 2 * sc, ry - 4 * sc, 198 * sc, 30 * sc, 8 * sc);
       ctx.fill();
 
-      // Colored squad number circle
       ctx.fillStyle = m.color;
       ctx.beginPath();
       ctx.arc(x0 + 12 * sc, ry + 7 * sc, 8.5 * sc, 0, Math.PI * 2);
@@ -891,7 +1943,6 @@ export function initHudStudio() {
       ctx.textAlign = 'center';
       ctx.fillText(m.num, x0 + 12 * sc, ry + 7.5 * sc);
 
-      // Player name
       ctx.font = `700 ${Math.round(13 * sc)}px system-ui, sans-serif`;
       ctx.textAlign = 'left';
       ctx.fillStyle = 'rgba(10,14,18,0.65)';
@@ -899,7 +1950,6 @@ export function initHudStudio() {
       ctx.fillStyle = '#ffffff';
       ctx.fillText(m.name, x0 + 26 * sc, ry + 7.5 * sc);
 
-      // Self-revive (+) icon under badge
       ctx.fillStyle = 'rgba(20,24,28,0.75)';
       ctx.beginPath();
       ctx.arc(x0 + 12 * sc, ry + 20 * sc, 5 * sc, 0, Math.PI * 2);
@@ -908,14 +1958,12 @@ export function initHudStudio() {
       ctx.fillRect(x0 + 9.5 * sc, ry + 19 * sc, 5 * sc, 1.8 * sc);
       ctx.fillRect(x0 + 11.1 * sc, ry + 17.5 * sc, 1.8 * sc, 5 * sc);
 
-      // Sleek white health bar
       const barW = 82 * sc;
       ctx.fillStyle = 'rgba(25, 30, 36, 0.55)';
       ctx.fillRect(x0 + 26 * sc, ry + 18 * sc, barW, 4.5 * sc);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(x0 + 26 * sc, ry + 18 * sc, barW * m.hp, 4.5 * sc);
 
-      // Cash amount on right
       ctx.font = `700 ${Math.round(13 * sc)}px system-ui, sans-serif`;
       ctx.textAlign = 'right';
       ctx.fillStyle = 'rgba(12,16,20,0.65)';
@@ -933,18 +1981,16 @@ export function initHudStudio() {
     ctx.globalAlpha = r.opacity;
     const sc = r.scale;
 
-    // Borderless subtle gradient haze (no heavy box border, matching screenshot)
     const cg = ctx.createLinearGradient(r.x, r.cy, r.x + r.w, r.cy);
-    cg.addColorStop(0, 'rgba(15, 20, 26, 0)');
-    cg.addColorStop(0.25, 'rgba(15, 20, 26, 0.16)');
-    cg.addColorStop(0.5, 'rgba(15, 20, 26, 0.22)');
-    cg.addColorStop(0.75, 'rgba(15, 20, 26, 0.16)');
-    cg.addColorStop(1, 'rgba(15, 20, 26, 0)');
+    cg.addColorStop(0, 'rgba(12, 20, 30, 0)');
+    cg.addColorStop(0.25, 'rgba(12, 20, 30, 0.24)');
+    cg.addColorStop(0.5, 'rgba(12, 20, 30, 0.30)');
+    cg.addColorStop(0.75, 'rgba(12, 20, 30, 0.24)');
+    cg.addColorStop(1, 'rgba(12, 20, 30, 0)');
     ctx.fillStyle = cg;
     ctx.fillRect(r.x, r.y, r.w, r.h);
 
-    // Top gold caret
-    ctx.fillStyle = '#e5bd36';
+    ctx.fillStyle = '#f0c840';
     ctx.beginPath();
     ctx.moveTo(r.cx, r.y + 8 * sc);
     ctx.lineTo(r.cx - 5 * sc, r.y + 1 * sc);
@@ -952,7 +1998,6 @@ export function initHudStudio() {
     ctx.closePath();
     ctx.fill();
 
-    // Scrolling bearings (`W · 295 · NW [gold] · 335 · N · 20`) — evenly spaced with zero overlap
     const pxPerDeg = r.w / 116;
     const markers = [
       { deg: 225, label: 'SW', cardinal: true },
@@ -970,7 +2015,7 @@ export function initHudStudio() {
     ctx.textBaseline = 'middle';
 
     for (const m of markers) {
-      let diff = ((m.deg - combat.yawDeg + 540) % 360) - 180;
+      const diff = ((m.deg - combat.yawDeg + 540) % 360) - 180;
       if (Math.abs(diff) > 56) continue;
       const mx = r.cx + diff * pxPerDeg;
       const isCenter = Math.abs(diff) < 8;
@@ -980,19 +2025,19 @@ export function initHudStudio() {
       ctx.globalAlpha = r.opacity * edgeFade;
       if (isCenter) {
         ctx.font = `900 ${Math.round(24 * sc)}px system-ui, sans-serif`;
-        ctx.fillStyle = 'rgba(20, 15, 5, 0.65)';
+        ctx.fillStyle = 'rgba(20, 15, 5, 0.72)';
         ctx.fillText(m.label, mx + 1, r.cy + 4 * sc + 1);
-        ctx.fillStyle = '#e2bb34';
+        ctx.fillStyle = '#f2c842';
         ctx.fillText(m.label, mx, r.cy + 4 * sc);
       } else if (m.cardinal) {
         ctx.font = `800 ${Math.round(16 * sc)}px system-ui, sans-serif`;
-        ctx.fillStyle = 'rgba(15, 20, 26, 0.55)';
+        ctx.fillStyle = 'rgba(15, 20, 26, 0.65)';
         ctx.fillText(m.label, mx + 1, r.cy + 4 * sc + 1);
-        ctx.fillStyle = '#f1f5f9';
+        ctx.fillStyle = '#f8fbff';
         ctx.fillText(m.label, mx, r.cy + 4 * sc);
       } else {
         ctx.font = `600 ${Math.round(12 * sc)}px system-ui, sans-serif`;
-        ctx.fillStyle = 'rgba(240, 245, 250, 0.85)';
+        ctx.fillStyle = 'rgba(240, 248, 255, 0.90)';
         ctx.fillText(m.label, mx, r.cy + 4 * sc);
       }
       ctx.restore();
@@ -1008,37 +2053,38 @@ export function initHudStudio() {
     const mx = r.x;
     const my = r.y;
 
-    // Square tactical map base
     ctx.save();
     ctx.beginPath();
     ctx.rect(mx, my, mapSide, mapSide);
     ctx.clip();
 
-    ctx.fillStyle = '#737673';
+    // Coastal Rebirth Island minimap (ocean right, concrete compound left)
+    ctx.fillStyle = '#2a6b8c';
     ctx.fillRect(mx, my, mapSide, mapSide);
+    ctx.fillStyle = '#787e76';
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.lineTo(mx + mapSide * 0.76, my);
+    ctx.quadraticCurveTo(mx + mapSide * 0.88, my + mapSide * 0.52, mx + mapSide * 0.68, my + mapSide);
+    ctx.lineTo(mx, my + mapSide);
+    ctx.closePath();
+    ctx.fill();
 
-    // Tactical roads & paved streets
-    ctx.strokeStyle = '#9b9e99';
-    ctx.lineWidth = mapSide * 0.085;
+    ctx.strokeStyle = '#9fa39a';
+    ctx.lineWidth = mapSide * 0.08;
     ctx.beginPath();
     ctx.moveTo(mx + mapSide * 0.12, my + mapSide);
-    ctx.lineTo(mx + mapSide * 0.55, my + mapSide * 0.42);
-    ctx.lineTo(mx + mapSide * 0.92, my + mapSide * 0.02);
+    ctx.lineTo(mx + mapSide * 0.50, my + mapSide * 0.42);
+    ctx.lineTo(mx + mapSide * 0.76, my + mapSide * 0.06);
     ctx.stroke();
 
-    ctx.beginPath();
-    ctx.moveTo(mx, my + mapSide * 0.30);
-    ctx.lineTo(mx + mapSide * 0.72, my + mapSide * 0.76);
-    ctx.stroke();
-
-    // Compound building footprints
-    ctx.fillStyle = '#505350';
+    ctx.fillStyle = '#4e5552';
     ctx.fillRect(mx + mapSide * 0.14, my + mapSide * 0.10, mapSide * 0.24, mapSide * 0.16);
     ctx.fillRect(mx + mapSide * 0.10, my + mapSide * 0.52, mapSide * 0.26, mapSide * 0.22);
-    ctx.fillRect(mx + mapSide * 0.45, my + mapSide * 0.62, mapSide * 0.20, mapSide * 0.18);
-    ctx.fillRect(mx + mapSide * 0.62, my + mapSide * 0.22, mapSide * 0.18, mapSide * 0.14);
+    ctx.fillRect(mx + mapSide * 0.42, my + mapSide * 0.62, mapSide * 0.20, mapSide * 0.18);
+    ctx.fillRect(mx + mapSide * 0.58, my + mapSide * 0.22, mapSide * 0.16, mapSide * 0.14);
 
-    // Translucent orange-red Gas Zone along outer right/bottom-right edge (exact screenshot look!)
+    // Translucent orange-red Gas Zone along outer right edge
     ctx.fillStyle = 'rgba(222, 74, 42, 0.62)';
     ctx.beginPath();
     ctx.moveTo(mx + mapSide * 0.96, my);
@@ -1049,14 +2095,12 @@ export function initHudStudio() {
     ctx.closePath();
     ctx.fill();
 
-    // White safe-zone boundary arc
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(mx + mapSide * 0.18, my + mapSide * 0.44, mapSide * 0.54, -Math.PI * 0.42, Math.PI * 0.46);
     ctx.stroke();
 
-    // UAV sweep line if active
     if (combat.uavTimer > 0) {
       const p = 1 - ((combat.uavTimer % 1.4) / 1.4);
       const sy = my + mapSide * p;
@@ -1068,18 +2112,19 @@ export function initHudStudio() {
       ctx.stroke();
     }
 
-    // Enemy red UAV blips
-    ctx.fillStyle = '#e83e32';
-    ctx.beginPath();
-    ctx.arc(mx + mapSide * 0.28, my + mapSide * 0.34, 4.2 * sc, 0, Math.PI * 2);
-    ctx.fill();
-    if (combat.uavTimer > 0) {
+    if (combat.enemy.alive) {
+      ctx.fillStyle = '#e83e32';
       ctx.beginPath();
-      ctx.arc(mx + mapSide * 0.72, my + mapSide * 0.30, 4.5 * sc, 0, Math.PI * 2);
+      ctx.arc(mx + mapSide * 0.54, my + mapSide * 0.28, 4.2 * sc, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (combat.uavTimer > 0) {
+      ctx.fillStyle = '#e83e32';
+      ctx.beginPath();
+      ctx.arc(mx + mapSide * 0.28, my + mapSide * 0.34, 4.5 * sc, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Teammate green `1` marker
     ctx.fillStyle = '#53d85d';
     ctx.beginPath();
     ctx.arc(mx + mapSide * 0.34, my + mapSide * 0.58, 7.5 * sc, 0, Math.PI * 2);
@@ -1090,7 +2135,6 @@ export function initHudStudio() {
     ctx.textBaseline = 'middle';
     ctx.fillText('1', mx + mapSide * 0.34, my + mapSide * 0.585);
 
-    // Player yellow `2` arrow + FOV cone
     const px = mx + mapSide * 0.54;
     const py = my + mapSide * 0.50;
     ctx.fillStyle = 'rgba(232, 215, 66, 0.25)';
@@ -1111,12 +2155,10 @@ export function initHudStudio() {
 
     ctx.restore();
 
-    // Crisp subtle border around square map
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
     ctx.lineWidth = 1.2;
     ctx.strokeRect(mx, my, mapSide, mapSide);
 
-    // Gas Zone Phase Badge (`2`) + Countdown (`0:33`) centered underneath map
     const ty = my + mapSide + 17 * sc;
     const tcx = mx + mapSide * 0.5;
     ctx.fillStyle = '#8b2429';
@@ -1153,10 +2195,9 @@ export function initHudStudio() {
     const w = r.w;
     const h = r.h;
 
-    // 1) Left micro-stack: Armor/Self-Revive + Cash pill (`$16550`) above Ping area
     const cashX = x0 - 66 * sc;
     const cashY = y0 + 24 * sc;
-    ctx.fillStyle = 'rgba(20, 24, 30, 0.58)';
+    ctx.fillStyle = 'rgba(20, 24, 30, 0.62)';
     roundRectPath(ctx, cashX, cashY, 60 * sc, 21 * sc, 10 * sc);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
@@ -1165,8 +2206,7 @@ export function initHudStudio() {
     ctx.textBaseline = 'middle';
     ctx.fillText(`$${combat.cash}`, cashX + 30 * sc, cashY + 11 * sc);
 
-    // Self-revive (+) mini icon above cash pill
-    ctx.fillStyle = 'rgba(20,24,30,0.62)';
+    ctx.fillStyle = 'rgba(20,24,30,0.65)';
     ctx.beginPath();
     ctx.arc(cashX + 44 * sc, cashY - 12 * sc, 8 * sc, 0, Math.PI * 2);
     ctx.fill();
@@ -1174,7 +2214,6 @@ export function initHudStudio() {
     ctx.fillRect(cashX + 40 * sc, cashY - 13 * sc, 8 * sc, 2 * sc);
     ctx.fillRect(cashX + 43 * sc, cashY - 16 * sc, 2 * sc, 8 * sc);
 
-    // 2) Tactical (`1`) & Lethal (`2`) dark frosted square tiles
     const tileY = y0 + 18 * sc;
     const tileW = 46 * sc;
     const tileH = 52 * sc;
@@ -1192,15 +2231,12 @@ export function initHudStudio() {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // Grenade silhouette
       ctx.fillStyle = 'rgba(235, 240, 246, 0.88)';
       if (tile.kind === 'tac') {
-        // Smoke / flash cylinder canister
         roundRectPath(ctx, tile.x + tileW * 0.34, tileY + tileH * 0.24, tileW * 0.28, tileH * 0.50, 3 * sc);
         ctx.fill();
         ctx.fillRect(tile.x + tileW * 0.40, tileY + tileH * 0.14, tileW * 0.16, tileH * 0.12);
       } else {
-        // Frag / Semtex bulb
         ctx.beginPath();
         ctx.ellipse(tile.x + tileW * 0.46, tileY + tileH * 0.56, tileW * 0.17, tileH * 0.22, 0, 0, Math.PI * 2);
         ctx.fill();
@@ -1212,7 +2248,6 @@ export function initHudStudio() {
       ctx.fillText(String(tile.count), tile.x + tileW - 5 * sc, tileY + tileH - 8 * sc);
     }
 
-    // 3) Dual Weapon Slot Cards (Slot 0 dark w/ orange ticks | Slot 1 active olive-emerald w/ AUTO badge)
     const slotW = Math.max(76 * sc, (w - 172 * sc) * 0.5);
     const slotH = 44 * sc;
     const slotY = tileY + 8 * sc;
@@ -1225,39 +2260,42 @@ export function initHudStudio() {
 
       if (isAct) {
         const g = ctx.createLinearGradient(sx, slotY, sx, slotY + slotH);
-        g.addColorStop(0, 'rgba(84, 114, 72, 0.78)');
-        g.addColorStop(1, 'rgba(54, 78, 48, 0.82)');
+        g.addColorStop(0, 'rgba(84, 114, 72, 0.82)');
+        g.addColorStop(1, 'rgba(54, 78, 48, 0.86)');
         ctx.fillStyle = g;
       } else {
         ctx.fillStyle = 'rgba(24, 28, 34, 0.74)';
       }
       roundRectPath(ctx, sx, slotY, slotW, slotH, 3 * sc);
       ctx.fill();
-      ctx.strokeStyle = isAct ? 'rgba(218, 240, 198, 0.75)' : 'rgba(255, 255, 255, 0.22)';
+      ctx.strokeStyle = isAct ? 'rgba(218, 240, 198, 0.78)' : 'rgba(255, 255, 255, 0.22)';
       ctx.lineWidth = isAct ? 1.5 : 1;
       ctx.stroke();
 
-      // Attachment rarity ticks on left edge of weapon card
       for (let t = 0; t < 5; t++) {
         ctx.fillStyle = isAct ? '#9ae67e' : '#e29832';
         ctx.fillRect(sx + 4 * sc, slotY + (6 + t * 7) * sc, 3.5 * sc, 4 * sc);
       }
 
-      drawWeaponSilhouette(sx + slotW * 0.54, slotY + slotH * 0.50, slotW * 0.68, slotH * 0.72, wpn.kind, isAct);
+      drawWeaponSilhouette(sx + slotW * 0.54, slotY + slotH * 0.44, slotW * 0.66, slotH * 0.68, wpn.kind, isAct);
 
-      // AUTO / SEMI fire mode badge directly above active slot
+      // Compact weapon label on card bottom
+      ctx.fillStyle = isAct ? 'rgba(240, 252, 236, 0.92)' : 'rgba(210, 218, 228, 0.70)';
+      ctx.font = `700 ${Math.round(8.5 * sc)}px system-ui, sans-serif`;
+      ctx.textAlign = 'right';
+      ctx.fillText(wpn.name, sx + slotW - 5 * sc, slotY + slotH - 6 * sc);
+
       if (isAct) {
-        ctx.fillStyle = 'rgba(22, 26, 32, 0.74)';
-        roundRectPath(ctx, sx + 12 * sc, slotY - 19 * sc, 64 * sc, 16 * sc, 3 * sc);
+        ctx.fillStyle = 'rgba(22, 26, 32, 0.78)';
+        roundRectPath(ctx, sx + 10 * sc, slotY - 19 * sc, 68 * sc, 16 * sc, 3 * sc);
         ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.font = `800 ${Math.round(10 * sc)}px system-ui, sans-serif`;
         ctx.textAlign = 'center';
-        ctx.fillText(wpn.mode, sx + 44 * sc, slotY - 10.5 * sc);
+        ctx.fillText(combat.reloading ? 'RELOAD' : wpn.mode, sx + 44 * sc, slotY - 10.5 * sc);
       }
     });
 
-    // 4) Stacked Ammo Counter (`30` bold over `/150`) cleanly inside right edge of weaponDock
     const activeWpn = combat.weapons[combat.activeSlot];
     const ammoX = x0 + w - 26 * sc;
     ctx.textAlign = 'center';
@@ -1271,20 +2309,17 @@ export function initHudStudio() {
     ctx.fillStyle = 'rgba(235, 240, 246, 0.85)';
     ctx.fillText(`/${activeWpn.reserve}`, ammoX, slotY + 34 * sc);
 
-    // 5) Unified Bottom Health (White) & Armor Plates (3 Cyan or 2 Orange Tempered) Strip
     const barY = y0 + h - 10 * sc;
     const barH = 6.5 * sc;
     const hpW = w * 0.48;
     const armX = x0 + hpW + 8 * sc;
     const armTotalW = w * 0.49;
 
-    // White Health Bar
     ctx.fillStyle = 'rgba(15, 18, 24, 0.58)';
     ctx.fillRect(x0 + 2 * sc, barY, hpW, barH);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(x0 + 2 * sc, barY, hpW * clamp(combat.health / 100, 0, 1), barH);
 
-    // Segmented Armor Bar (3 Cyan Plates OR 2 Orange Tempered Plates)
     const segCount = combat.tempered ? 2 : 3;
     const segGap = 4 * sc;
     const segW = (armTotalW - segGap * (segCount - 1)) / segCount;
@@ -1307,7 +2342,6 @@ export function initHudStudio() {
   // Customize HUD Overlay (Grid, Outlines, Golden Selection Handles)
   // ---------------------------------------------------------------------------
   function drawCustomizationOverlay(w, h) {
-    // Subtle dark veil to separate editable controls
     ctx.fillStyle = 'rgba(8, 12, 18, 0.28)';
     ctx.fillRect(0, 0, w, h);
 
@@ -1332,7 +2366,6 @@ export function initHudStudio() {
       ctx.restore();
     }
 
-    // Draw selection frames for all 17 widgets
     for (const def of HUD_WIDGETS) {
       const r = rects[def.id];
       if (!r) continue;
@@ -1362,7 +2395,6 @@ export function initHudStudio() {
         for (const [cx, cy] of corners) {
           ctx.fillRect(cx, cy, hs, hs);
         }
-        // Floating gold label badge above selected widget
         const label = `${def.label}${r.visible ? '' : ' (HIDDEN)'}`;
         ctx.font = '700 11px ui-monospace, SFMono-Regular, monospace';
         const tw = ctx.measureText(label).width + 14;
@@ -1402,7 +2434,6 @@ export function initHudStudio() {
     const showHidden = mode === 'customizing';
     const effOpacity = (r) => (r.visible ? r.opacity : 0.25);
 
-    // Top HUD clusters
     if (rects.squadPanel.visible || showHidden) {
       drawSquadPanel({ ...rects.squadPanel, opacity: effOpacity(rects.squadPanel) });
     }
@@ -1418,7 +2449,6 @@ export function initHudStudio() {
       drawMenuHamburgerIcon(r.cx, r.cy, r.r * 0.9, effOpacity(r));
     }
 
-    // Left controls
     if (rects.leftFire.visible || showHidden) {
       const r = rects.leftFire;
       drawFrostedButton(r, effOpacity(r), activePressId === 'leftFire', false);
@@ -1441,7 +2471,6 @@ export function initHudStudio() {
       ctx.lineWidth = 1.2;
       ctx.stroke();
 
-      // Inner thumb knob
       const kx = r.cx + combat.joyX * r.r * 0.45;
       const ky = r.cy + combat.joyY * r.r * 0.45;
       ctx.fillStyle = 'rgba(255, 255, 255, 0.46)';
@@ -1461,7 +2490,6 @@ export function initHudStudio() {
       drawBackpackIcon(r.cx, r.cy, r.r * 0.95, effOpacity(r));
     }
 
-    // Bottom-center unified Warzone Mobile dock + Ping, Reload, Armor Plate
     if (rects.ping.visible || showHidden) {
       const r = rects.ping;
       drawFrostedButton(r, effOpacity(r), combat.pingTimer > 0, false);
@@ -1472,14 +2500,13 @@ export function initHudStudio() {
     }
     if (rects.reload.visible || showHidden) {
       const r = rects.reload;
-      drawFrostedButton(r, effOpacity(r), activePressId === 'reload', false);
+      drawFrostedButton(r, effOpacity(r), combat.reloading || activePressId === 'reload', false);
       drawReloadIcon(r.cx, r.cy, r.r * 0.95, effOpacity(r));
     }
     if (rects.armorPlate.visible || showHidden) {
       const r = rects.armorPlate;
       drawFrostedButton(r, effOpacity(r), activePressId === 'armorPlate', false);
       drawArmorVestIcon(r.cx, r.cy, r.r * 0.95, effOpacity(r));
-      // Reserve plate count pill
       ctx.save();
       ctx.globalAlpha = effOpacity(r);
       ctx.fillStyle = '#ffffff';
@@ -1489,7 +2516,6 @@ export function initHudStudio() {
       ctx.restore();
     }
 
-    // Right controls (ADS, Right Fire, UAV, Jump, Crouch)
     if (rects.adsScope.visible || showHidden) {
       const r = rects.adsScope;
       drawFrostedButton(r, effOpacity(r), combat.adsActive, false);
@@ -1516,7 +2542,6 @@ export function initHudStudio() {
       drawCrouchIcon(r.cx, r.cy, r.r * 0.95, effOpacity(r));
     }
 
-    // Live combat action toast (center upper-mid, subtle)
     if (combat.toastTimer > 0 && combat.toastText && mode === 'playing') {
       const alpha = clamp(combat.toastTimer * 1.4, 0, 1);
       ctx.save();
@@ -1525,10 +2550,10 @@ export function initHudStudio() {
       const tw = ctx.measureText(combat.toastText).width + 24;
       const tx = w * 0.5 - tw * 0.5;
       const ty = h * 0.125;
-      ctx.fillStyle = 'rgba(16, 20, 26, 0.78)';
+      ctx.fillStyle = 'rgba(16, 20, 26, 0.80)';
       roundRectPath(ctx, tx, ty, tw, 26, 4);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(242, 193, 68, 0.75)';
+      ctx.strokeStyle = 'rgba(242, 193, 68, 0.78)';
       ctx.lineWidth = 1;
       ctx.stroke();
       ctx.fillStyle = '#f8fafc';
@@ -1546,8 +2571,25 @@ export function initHudStudio() {
   }
 
   // ---------------------------------------------------------------------------
-  // Play-Mode Interactive Actions when Clicking HUD Controls
+  // Play-Mode Interactive Gunplay & HUD Controls
   // ---------------------------------------------------------------------------
+  function executeShot(aimNormX, aimNormY) {
+    const res = fireCoastalWeapon(combat, aimNormX, aimNormY);
+    if (!res.fired) {
+      if (res.reason === 'empty') {
+        beginReloadWeapon(combat);
+        audio.playMechanicalClick();
+        showToast('Reloading...');
+      }
+      return;
+    }
+    audio.playShot(res.weapon.kind);
+    if (res.hitmarkerType) {
+      audio.playHitmarker(res.hitmarkerType);
+    }
+    syncAttributesAndInspector();
+  }
+
   function triggerPlayAction(widgetId, px) {
     const activeWpn = combat.weapons[combat.activeSlot];
     switch (widgetId) {
@@ -1556,26 +2598,19 @@ export function initHudStudio() {
         break;
       case 'leftFire':
       case 'rightFire':
-        if (activeWpn.ammo > 0) {
-          activeWpn.ammo -= 1;
-          combat.muzzleFlash = 1.0;
-          combat.recoilKick = 1.0;
-          combat.yawDeg = (combat.yawDeg + (Math.random() - 0.5) * 2.2 + 360) % 360;
-          showToast(`${activeWpn.name} Fired (${activeWpn.ammo}/${activeWpn.reserve})`);
-        } else {
-          showToast('Magazine Empty — Tap Reload');
-        }
+        executeShot(combat.aimX, combat.aimY);
         break;
       case 'adsScope':
         combat.adsActive = !combat.adsActive;
-        showToast(combat.adsActive ? 'ADS Scope Engaged' : 'Hip-Fire Stance');
+        if (combat.adsActive) combat.tacSprint = false;
+        audio.playMechanicalClick();
+        syncAttributesAndInspector();
+        showToast(combat.adsActive ? 'ADS Reflex Zoom Engaged' : 'Hip-Fire Stance');
         break;
       case 'reload':
-        if (activeWpn.ammo < activeWpn.mag && activeWpn.reserve > 0) {
-          const need = Math.min(activeWpn.mag - activeWpn.ammo, activeWpn.reserve);
-          activeWpn.ammo += need;
-          activeWpn.reserve -= need;
-          showToast(`Reloaded ${activeWpn.name} (${activeWpn.ammo}/${activeWpn.reserve})`);
+        if (beginReloadWeapon(combat)) {
+          audio.playMechanicalClick();
+          showToast(`Reloading ${activeWpn.name}...`);
         } else {
           showToast('Magazine Full');
         }
@@ -1593,18 +2628,23 @@ export function initHudStudio() {
       }
       case 'weaponDock': {
         const r = rects.weaponDock;
-        if (px < r.cx) {
-          combat.activeSlot = combat.activeSlot === 0 ? 1 : 0;
-          showToast(`Switched to ${combat.weapons[combat.activeSlot].name}`);
+        const clickedSlot = px < r.cx ? 0 : 1;
+        if (combat.activeSlot === clickedSlot) {
+          const next = cycleLoadoutWeapon(combat, clickedSlot);
+          audio.playMechanicalClick();
+          showToast(`Equipped ${next.name} (${next.mode})`);
         } else {
-          combat.activeSlot = combat.activeSlot === 0 ? 1 : 0;
+          combat.activeSlot = clickedSlot;
+          combat.reloading = false;
+          audio.playMechanicalClick();
           showToast(`Switched to ${combat.weapons[combat.activeSlot].name}`);
         }
+        syncAttributesAndInspector();
         break;
       }
       case 'scorestreak':
         combat.uavTimer = 5.0;
-        showToast('UAV Online — Sweeping Tactical Minimap');
+        showToast('UAV Online — Sweeping Coastal Sector');
         break;
       case 'jump':
         combat.jumpOffset = 1.0;
@@ -1612,6 +2652,8 @@ export function initHudStudio() {
         break;
       case 'crouch':
         combat.crouched = !combat.crouched;
+        if (combat.crouched) combat.tacSprint = false;
+        syncAttributesAndInspector();
         showToast(combat.crouched ? 'Crouch / Tactical Slide' : 'Standing Stance');
         break;
       case 'inspect':
@@ -1632,7 +2674,7 @@ export function initHudStudio() {
   }
 
   // ---------------------------------------------------------------------------
-  // Pointer Handling on Canvas (Drag-to-Move in Customizer | Interactive Play)
+  // Pointer Handling on Canvas (Drag in Customizer | Aim & Shoot in Play Mode)
   // ---------------------------------------------------------------------------
   function getCanvasCoords(e) {
     const br = canvas.getBoundingClientRect();
@@ -1668,7 +2710,16 @@ export function initHudStudio() {
       } else {
         triggerPlayAction(hit, x);
       }
+      return;
     }
+
+    // Clicked open coastal viewport: aim & fire directly at the clicked world point!
+    const nx = clamp(x / Math.max(1, w), 0.05, 0.95);
+    const ny = clamp(y / Math.max(1, h), 0.08, 0.92);
+    combat.aimX = nx;
+    combat.aimY = ny;
+    executeShot(nx, ny);
+    render();
   });
 
   canvas.addEventListener('pointermove', (e) => {
@@ -1681,12 +2732,18 @@ export function initHudStudio() {
       render();
       return;
     }
-    if (mode === 'playing' && activePressId === 'moveJoystick' && rects.moveJoystick) {
-      const r = rects.moveJoystick;
-      combat.joyX = clamp((x - r.cx) / r.r, -1, 1);
-      combat.joyY = clamp((y - r.cy) / r.r, -1, 1);
-      combat.yawDeg = (combat.yawDeg + combat.joyX * 1.4 + 360) % 360;
-      render();
+    if (mode === 'playing') {
+      if (activePressId === 'moveJoystick' && rects.moveJoystick) {
+        const r = rects.moveJoystick;
+        combat.joyX = clamp((x - r.cx) / r.r, -1, 1);
+        combat.joyY = clamp((y - r.cy) / r.r, -1, 1);
+        combat.yawDeg = (combat.yawDeg + combat.joyX * 1.4 + 360) % 360;
+        render();
+      } else {
+        // Subtle aim tracking for weapon sway + rotational motion blur on fast sweeps
+        combat.aimX = clamp(x / Math.max(1, w), 0.06, 0.94);
+        combat.aimY = clamp(y / Math.max(1, h), 0.10, 0.88);
+      }
     }
   });
 
@@ -1712,6 +2769,32 @@ export function initHudStudio() {
       enterCustomizer();
     }
   });
+
+  if (btnToggleExposure) {
+    btnToggleExposure.addEventListener('click', () => {
+      combat.indoorShade = !combat.indoorShade;
+      syncAttributesAndInspector();
+      showToast(
+        combat.indoorShade
+          ? 'Shaded Interior — Auto-Exposure Adapting'
+          : 'Bright Coastal Midday Sun'
+      );
+      render();
+    });
+  }
+
+  if (btnToggleTacSprint) {
+    btnToggleTacSprint.addEventListener('click', () => {
+      combat.tacSprint = !combat.tacSprint;
+      if (combat.tacSprint) {
+        combat.adsActive = false;
+        combat.crouched = false;
+      }
+      syncAttributesAndInspector();
+      showToast(combat.tacSprint ? 'Tactical Sprint Engaged' : 'Combat Ready Stance');
+      render();
+    });
+  }
 
   if (btnToggleTempered) {
     btnToggleTempered.addEventListener('click', () => {
@@ -1789,7 +2872,7 @@ export function initHudStudio() {
   btnCancel.addEventListener('click', cancelCustomizer);
   btnSave.addEventListener('click', saveAndExitCustomizer);
 
-  // Keyboard shortcuts matching desktop C++ engine (H = Customizer, Esc = Cancel)
+  // Keyboard shortcuts matching desktop C++ engine (H = Customizer, R = Reload, Shift = Tac Sprint, Esc = Cancel)
   window.addEventListener('keydown', (e) => {
     if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
     if (e.key === 'h' || e.key === 'H') {
@@ -1797,6 +2880,12 @@ export function initHudStudio() {
       else enterCustomizer();
     } else if (e.key === 'Escape' && mode === 'customizing') {
       cancelCustomizer();
+    } else if ((e.key === 'r' || e.key === 'R') && mode === 'playing') {
+      triggerPlayAction('reload', 0);
+    } else if (e.key === 'Shift' && mode === 'playing') {
+      combat.tacSprint = !combat.tacSprint;
+      if (combat.tacSprint) combat.adsActive = false;
+      syncAttributesAndInspector();
     }
   });
 
@@ -1805,4 +2894,5 @@ export function initHudStudio() {
 
   syncAttributesAndInspector();
   resizeCanvas();
+  startLoop();
 }

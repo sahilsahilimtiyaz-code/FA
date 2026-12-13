@@ -18,14 +18,18 @@ public:
         m_camBoneEuler = eulerRad;
         m_camBoneOffset = posOffset;
     }
-    void notifyWeaponFired() noexcept { m_fireShakeTimer = 0.09f; }
+    void notifyWeaponFired(f32 kickScale = 1.0f) noexcept {
+        m_fireShakeTimer = 0.095f;
+        m_fovPunch = std::min(3.4f, m_fovPunch + 1.15f * std::clamp(kickScale, 0.4f, 2.2f));
+    }
     void setAdsFovTarget(f32 fovDeg) noexcept { m_adsFovTarget = std::clamp(fovDeg, 35.0f, 70.0f); }
 
     glm::vec3 eyePosition() const noexcept;
     glm::vec3 forwardDir() const noexcept;
     glm::vec3 rightDir() const noexcept;
     glm::mat4 viewMatrix() const noexcept;
-    f32 currentFovDegrees() const noexcept { return m_currentFovDeg; }
+    f32 currentFovDegrees() const noexcept { return m_currentFovDeg + m_fovPunch; }
+    f32 angularTurnVelocity() const noexcept { return m_angularTurnVel; }
     f32 speedNormalized() const noexcept;
     bool isSliding() const noexcept { return m_slideTimer > 0.0f; }
     bool isSprinting() const noexcept { return m_sprinting; }
@@ -94,6 +98,8 @@ private:
     f32 m_landingDip = 0.0f;
     f32 m_landingVel = 0.0f;
     f32 m_fireShakeTimer = 0.0f;
+    f32 m_fovPunch = 0.0f;
+    f32 m_angularTurnVel = 0.0f;
     f32 m_totalTime = 0.0f;
 };
 

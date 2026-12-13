@@ -131,6 +131,13 @@ struct HudLayout {
     HudRect rangeResetBtn{};
 };
 
+struct FloatingXpPopup {
+    char text[32] = {};
+    f32 timer = 0.0f;
+    f32 duration = 1.25f;
+    bool active = false;
+};
+
 struct TelemetrySnapshot {
     AppScreen screen = AppScreen::Playing;
     f32 loadProgress = 1.0f;
@@ -210,7 +217,9 @@ struct TelemetrySnapshot {
     f32 hitMarkerAlpha = 0.0f;
     bool hitMarkerCritical = false; // Headshot or lethal kill -> double-tick
     bool hitMarkerLethal = false;
-    bool hitMarkerArmorBreak = false; // Blue ceramic plate shatter flash
+    bool hitMarkerArmorBreak = false; // Blue X + shattered shield icon
+    const FloatingXpPopup* xpPopups = nullptr;
+    u32 xpPopupCount = 0;
     const KillFeedEntry* killFeed = nullptr;
     u32 killFeedCount = 0;
     f32 timeSec = 0.0f;

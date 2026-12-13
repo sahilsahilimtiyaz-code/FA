@@ -2529,8 +2529,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     const glm::mat4 invViewProj = glm::inverse(viewProj);
     const glm::mat4 unjitteredInvVP = glm::inverse(unjitteredVP);
 
-    // Warm gritty afternoon (~28 deg elevation) 2-cascade texel-snapped directional sun CSM
-    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.68f, 0.47f, 0.56f));
+    // Bright coastal midday sun (~55 deg elevation, Rebirth Island style) 2-cascade texel-snapped directional CSM
+    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.42f, 0.82f, 0.39f));
     auto computeShadowCascade = [&](f32 halfExtent, f32 forwardOffset) -> glm::mat4 {
         const glm::vec3 rawFocus = eyePos + camForward * forwardOffset;
         const f32 shadowTexelWorld = (halfExtent * 2.0f) / static_cast<f32>(std::max(1u, m_quality.shadowMapResolution));
@@ -2805,9 +2805,10 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     };
 
     const f32 flash = (combat.screen == AppScreen::Playing) ? viewmodel.muzzleFlashIntensity() : 0.0f;
-    const glm::vec3 muzzlePos = viewmodel.muzzleWorldPos(fps) + fps.forwardDir() * 0.12f;
+    const glm::vec3 muzzlePos = viewmodel.muzzleWorldPos(fps) + fps.forwardDir() * 0.14f;
     if (drawWorld3D && flash > 0.02f) {
-        pushLight(muzzlePos, 8.5f, {1.0f, 0.70f, 0.30f}, flash * 12.0f);
+        // High-intensity 1-2 frame orange-yellow dynamic point light illuminating weapon barrel & nearby geometry
+        pushLight(muzzlePos, 9.5f, {1.00f, 0.78f, 0.30f}, flash * 18.0f);
     }
     if (drawWorld3D) {
         const u32 dynCnt = physics.dynamicLightCount();
@@ -2816,6 +2817,21 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             const DynamicLightDesc& dl = dynLights[li];
             pushLight(dl.pos, dl.radius, dl.color, dl.intensity, dl.spotDir, dl.cosOuterCone);
         }
+    }
+
+    // Smooth indoor/outdoor eye-adaptation auto-exposure (zero allocations, 2 cheap sky/sun probes)
+    const f32 frameDt = (m_prevTimeSec > 0.0f) ? std::clamp(timeSec - m_prevTimeSec, 0.001f, 0.10f) : 0.016f;
+    m_prevTimeSec = timeSec;
+    f32 indoorFactor = 0.0f;
+    if (drawWorld3D && combat.screen == AppScreen::Playing) {
+        const bool skyOpen = physics.castLineOfSight(eyePos, eyePos + glm::vec3(0.0f, 14.0f, 0.0f));
+        const bool sunVisible = physics.castLineOfSight(eyePos, eyePos + sunDir * 24.0f);
+        indoorFactor = (!skyOpen && !sunVisible) ? 1.0f : ((!skyOpen || !sunVisible) ? 0.45f : 0.0f);
+        const f32 targetExposure = glm::mix(1.16f, 1.54f, indoorFactor);
+        const f32 adaptRate = (targetExposure > m_autoExposure) ? 2.1f : 3.4f;
+        m_autoExposure = glm::mix(m_autoExposure, targetExposure, 1.0f - std::exp(-adaptRate * frameDt));
+    } else {
+        m_autoExposure = 1.18f;
     }
 
     GPUFrameUBO ubo{};
@@ -2828,23 +2844,24 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     std::memcpy(ubo.lightViewProjFar, &lightViewProjFar[0][0], sizeof(f32) * 16);
 
     ubo.cameraPos[0] = eyePos.x; ubo.cameraPos[1] = eyePos.y; ubo.cameraPos[2] = eyePos.z; ubo.cameraPos[3] = timeSec;
-    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 4.65f;
+    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 5.15f;
 
     ubo.sunColor[0] = 1.00f;
-    ubo.sunColor[1] = 0.94f;
-    ubo.sunColor[2] = 0.85f;
-    ubo.sunColor[3] = 0.86f;
+    ubo.sunColor[1] = 0.96f;
+    ubo.sunColor[2] = 0.89f;
+    ubo.sunColor[3] = glm::mix(0.92f, 1.10f, indoorFactor); // Cool interior ambient lift when under cover
 
-    ubo.shCoeffs[0][0] = 0.30f; ubo.shCoeffs[0][1] = 0.48f; ubo.shCoeffs[0][2] = 0.78f; ubo.shCoeffs[0][3] = 1.0f;
-    ubo.shCoeffs[1][0] = 0.20f; ubo.shCoeffs[1][1] = 0.18f; ubo.shCoeffs[1][2] = 0.15f; ubo.shCoeffs[1][3] = 1.0f;
-    ubo.shCoeffs[2][0] = 0.44f; ubo.shCoeffs[2][1] = 0.48f; ubo.shCoeffs[2][2] = 0.54f; ubo.shCoeffs[2][3] = 1.0f;
-    ubo.shCoeffs[3][0] = 0.50f; ubo.shCoeffs[3][1] = 0.58f; ubo.shCoeffs[3][2] = 0.68f; ubo.shCoeffs[3][3] = 1.0f;
+    // Coastal midday SH sky/ground/horizon/haze palette (azure sky + sunlit concrete bounce + coastal sea mist)
+    ubo.shCoeffs[0][0] = 0.22f; ubo.shCoeffs[0][1] = 0.56f; ubo.shCoeffs[0][2] = 0.96f; ubo.shCoeffs[0][3] = 1.0f;
+    ubo.shCoeffs[1][0] = 0.24f; ubo.shCoeffs[1][1] = 0.23f; ubo.shCoeffs[1][2] = 0.20f; ubo.shCoeffs[1][3] = 1.0f;
+    ubo.shCoeffs[2][0] = 0.52f; ubo.shCoeffs[2][1] = 0.72f; ubo.shCoeffs[2][2] = 0.90f; ubo.shCoeffs[2][3] = 1.0f;
+    ubo.shCoeffs[3][0] = 0.58f; ubo.shCoeffs[3][1] = 0.76f; ubo.shCoeffs[3][2] = 0.92f; ubo.shCoeffs[3][3] = 1.0f;
 
     const glm::vec3 zh3Axis = glm::normalize(sunDir * 0.65f + glm::vec3(0.0f, 0.75f, 0.0f));
     ubo.shZH3[0] = zh3Axis.x;
     ubo.shZH3[1] = zh3Axis.y;
     ubo.shZH3[2] = zh3Axis.z;
-    ubo.shZH3[3] = 0.55f;
+    ubo.shZH3[3] = 0.58f;
 
     std::memcpy(ubo.prevViewProj, &m_prevUnjitteredVP[0][0], sizeof(f32) * 16);
     std::memcpy(ubo.unjitteredInvViewProj, &unjitteredInvVP[0][0], sizeof(f32) * 16);
@@ -2856,19 +2873,19 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     ubo.temporalParams[3] = swayPy;
 
     ubo.shadowParams[0] = 1.0f / static_cast<f32>(m_quality.shadowMapResolution);
-    ubo.shadowParams[1] = 0.0011f;
-    ubo.shadowParams[2] = 0.018f;
+    ubo.shadowParams[1] = 0.0010f;
+    ubo.shadowParams[2] = 0.016f;
     ubo.shadowParams[3] = kCascadeSplitDist;
 
     ubo.muzzleLightPosRadius[0] = muzzlePos.x;
     ubo.muzzleLightPosRadius[1] = muzzlePos.y;
     ubo.muzzleLightPosRadius[2] = muzzlePos.z;
-    ubo.muzzleLightPosRadius[3] = 7.5f;
+    ubo.muzzleLightPosRadius[3] = 9.5f;
     if (flash > 0.02f) {
-        ubo.muzzleLightColorInt[0] = 1.0f;
-        ubo.muzzleLightColorInt[1] = 0.70f;
+        ubo.muzzleLightColorInt[0] = 1.00f;
+        ubo.muzzleLightColorInt[1] = 0.78f;
         ubo.muzzleLightColorInt[2] = 0.30f;
-        ubo.muzzleLightColorInt[3] = flash * 12.0f;
+        ubo.muzzleLightColorInt[3] = flash * 18.0f;
     } else {
         ubo.muzzleLightColorInt[0] = 0.0f;
         ubo.muzzleLightColorInt[1] = 0.0f;
@@ -2974,6 +2991,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.hitMarkerCritical = hc.active && (hc.zone == HitZone::Head || hc.lethal);
     snap.hitMarkerLethal = hc.active && hc.lethal;
     snap.hitMarkerArmorBreak = combat.hitMarkerArmorBreak;
+    snap.xpPopups = combat.xpPopups;
+    snap.xpPopupCount = combat.xpPopupCount;
     snap.killFeed = bots.killFeed();
     snap.killFeedCount = bots.killFeedCapacity();
     snap.timeSec = timeSec;
@@ -3390,6 +3409,9 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, m_resolvePipeLayout, 0, 1, &activeResolveSet, 0, nullptr);
         const f32 resolveFlags = ((drawWorld3D && m_quality.fxaaEnabled) ? 1.0f : 0.0f) +
                                  ((drawWorld3D && m_quality.colorGradeEnabled) ? 2.0f : 0.0f);
+        const f32 scopeBlend = (combat.screen == AppScreen::Playing) ? viewmodel.sniperScopeBlend() : 0.0f;
+        const f32 rotBlurX = (combat.screen == AppScreen::Playing) ? std::clamp(fps.angularTurnVelocity() * 0.85f, -1.0f, 1.0f) : 0.0f;
+        const f32 adsBlend = (combat.screen == AppScreen::Playing) ? viewmodel.adsBlend() : 0.0f;
         struct {
             glm::mat4 preTransform;
             glm::vec4 params;
@@ -3406,25 +3428,26 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             },
             {
                 resolveFlags,
-                (drawWorld3D && m_quality.bloomEnabled) ? 0.28f : 0.0f,
-                (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored) ? 0.72f : 0.0f,
-                swayPx
+                (drawWorld3D && m_quality.bloomEnabled) ? 0.30f : 0.0f,
+                (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored) ? 0.70f : 0.0f,
+                (scopeBlend > 0.01f) ? swayPx : rotBlurX
             },
             {
                 1.0f / static_cast<f32>(sceneSrcExt.width),
                 1.0f / static_cast<f32>(sceneSrcExt.height),
-                1.22f,
-                swayPy
+                m_autoExposure,
+                (scopeBlend > 0.01f) ? swayPy : adsBlend
             },
             {
                 (combat.screen == AppScreen::Playing) ? viewmodel.inspectDofIntensity() : 0.0f,
-                (combat.screen == AppScreen::Playing) ? viewmodel.sniperScopeBlend() : 0.0f,
+                scopeBlend,
                 (combat.screen == AppScreen::Playing)
                     ? std::clamp(viewmodel.shootBlurIntensity() * 0.45f + combat.damageVignetteIntensity * 0.65f, 0.0f, 1.0f)
                     : 0.0f,
                 (combat.screen == AppScreen::Playing) ? combat.flashbangBlind : 0.0f
             }
         };
+        static_assert(sizeof(resPc) == 128, "ResolvePush must remain <= 128 bytes for Vulkan 1.1 TBDR GPUs");
         vkCmdPushConstants(cmd, m_resolvePipeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                            0, sizeof(resPc), &resPc);
         vkCmdDraw(cmd, 3, 1, 0, 0);

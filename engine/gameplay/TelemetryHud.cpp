@@ -1758,17 +1758,21 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
     }
 
     // -------------------------------------------------------------------------
-    // 3. Crisp 45-Degree Diagonal Hitmarkers (white 140ms body, crimson double-tick 220ms headshot/kill)
+    // 3. Crisp X-Shaped Hitmarkers (White = Flesh, Blue + Shattered Shield = Armor Break, Red = Elimination)
+    //    + Floating Yellow XP Text Popups (+50 ARMOR BREAK, +100 ELIMINATION, +25 HEADSHOT)
     // -------------------------------------------------------------------------
-    if (stats.hitMarkerAlpha > 0.01f) {
-        const f32 hmA = std::clamp(stats.hitMarkerAlpha, 0.0f, 1.0f);
+    if (stats.hitMarkerAlpha > 0.01f || stats.hitMarkerArmorBreak) {
+        const f32 hmA = std::clamp(std::max(stats.hitMarkerAlpha, stats.hitMarkerArmorBreak ? 0.92f : 0.0f), 0.0f, 1.0f);
         const f32 punch = (1.0f - hmA) * 5.0f * uiScale;
         const f32 dist = (11.0f + punch) * uiScale;
-        const f32 len = (stats.hitMarkerCritical ? 11.5f : 9.0f) * uiScale;
-        const f32 thick = (stats.hitMarkerCritical ? 2.6f : 2.1f) * uiScale;
-        const glm::vec4 hmCol = stats.hitMarkerCritical
-            ? glm::vec4(1.0f, 0.16f, 0.14f, hmA)
-            : glm::vec4(0.98f, 0.99f, 1.0f, hmA);
+        const bool isElim = stats.hitMarkerLethal || stats.hitMarkerCritical;
+        const f32 len = (isElim ? 11.8f : (stats.hitMarkerArmorBreak ? 10.4f : 9.0f)) * uiScale;
+        const f32 thick = (isElim ? 2.6f : 2.2f) * uiScale;
+        const glm::vec4 hmCol = isElim
+            ? glm::vec4(1.00f, 0.16f, 0.14f, hmA)
+            : (stats.hitMarkerArmorBreak
+                ? glm::vec4(0.20f, 0.78f, 1.00f, hmA)
+                : glm::vec4(0.98f, 0.99f, 1.00f, hmA));
 
         constexpr f32 kDiag = 0.70710678f;
         constexpr f32 kAng1 = 0.78539816f;  // +45 deg
@@ -1780,24 +1784,50 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         pushRotatedRect(cx - dist * kDiag, cy + dist * kDiag, len, thick, kAng2, hmCol);
 
         // Outer double-tick echo for headshots and lethal eliminations
-        if (stats.hitMarkerCritical) {
+        if (isElim) {
             const f32 outerDist = dist + 7.5f * uiScale;
-            const f32 outerLen = 6.5f * uiScale;
-            const glm::vec4 outerCol(1.0f, 0.28f, 0.18f, hmA * 0.90f);
+            const f32 outerLen = 6.8f * uiScale;
+            const glm::vec4 outerCol(1.00f, 0.28f, 0.18f, hmA * 0.92f);
             pushRotatedRect(cx - outerDist * kDiag, cy - outerDist * kDiag, outerLen, thick * 0.85f, kAng1, outerCol);
             pushRotatedRect(cx + outerDist * kDiag, cy + outerDist * kDiag, outerLen, thick * 0.85f, kAng1, outerCol);
             pushRotatedRect(cx + outerDist * kDiag, cy - outerDist * kDiag, outerLen, thick * 0.85f, kAng2, outerCol);
             pushRotatedRect(cx - outerDist * kDiag, cy + outerDist * kDiag, outerLen, thick * 0.85f, kAng2, outerCol);
         }
 
-        // Authentic Warzone Blue Shattered-Plate indicator beside crosshair when enemy armor breaks
+        // Crisp Blue Shattered Shield icon beside crosshair on armor break
         if (stats.hitMarkerArmorBreak) {
-            const f32 px = cx + 22.0f * uiScale;
-            const f32 py = cy - 9.0f * uiScale;
-            const glm::vec4 plateCol(0.18f, 0.78f, 1.00f, hmA);
-            pushSolidRect(px, py, 7.0f * uiScale, 15.0f * uiScale, plateCol);
-            pushSolidRect(px + 9.0f * uiScale, py + 2.0f * uiScale, 7.0f * uiScale, 15.0f * uiScale, plateCol);
-            pushRotatedRect(px + 8.0f * uiScale, py + 8.0f * uiScale, 16.0f * uiScale, 1.8f * uiScale, 0.55f, {0.96f, 0.99f, 1.0f, hmA});
+            const f32 sx = cx + 25.0f * uiScale;
+            const f32 sy = cy - 11.0f * uiScale;
+            const glm::vec4 shieldCol(0.18f, 0.80f, 1.00f, hmA);
+            const glm::vec4 shieldRim(0.86f, 0.97f, 1.00f, hmA);
+            // Left shattered shield half
+            pushSolidRect(sx, sy, 7.5f * uiScale, 12.0f * uiScale, shieldCol);
+            pushSolidRect(sx + 1.8f * uiScale, sy + 12.0f * uiScale, 5.7f * uiScale, 4.5f * uiScale, shieldCol);
+            // Right shattered shield half (offset slightly outward as it cracks)
+            pushSolidRect(sx + 10.0f * uiScale, sy + 1.5f * uiScale, 7.5f * uiScale, 12.0f * uiScale, shieldCol);
+            pushSolidRect(sx + 10.0f * uiScale, sy + 13.5f * uiScale, 5.7f * uiScale, 4.5f * uiScale, shieldCol);
+            // Jagged white-cyan crack lightning bolt down center
+            pushRotatedRect(sx + 8.8f * uiScale, sy + 9.0f * uiScale, 18.0f * uiScale, 2.0f * uiScale, 0.58f, shieldRim);
+        }
+    }
+
+    // Floating Yellow XP Text Popups (+100 ELIMINATION, +50 ARMOR BREAK, +25 HEADSHOT)
+    if (stats.xpPopups != nullptr && stats.xpPopupCount > 0u) {
+        u32 slotIdx = 0u;
+        for (u32 i = 0u; i < stats.xpPopupCount; ++i) {
+            const FloatingXpPopup& xp = stats.xpPopups[i];
+            if (!xp.active || xp.timer <= 0.0f || xp.text[0] == '\0') {
+                continue;
+            }
+            const f32 lifeFrac = std::clamp(xp.timer / std::max(xp.duration, 0.1f), 0.0f, 1.0f);
+            const f32 risePx = (1.0f - lifeFrac) * 34.0f * uiScale;
+            const f32 fadeA = std::clamp(lifeFrac * 2.2f, 0.0f, 1.0f);
+            const f32 xPos = cx + 38.0f * uiScale;
+            const f32 yPos = cy + (18.0f + static_cast<f32>(slotIdx) * 18.0f) * uiScale - risePx;
+            const f32 xpScale = textScale * 0.88f;
+            pushText(xPos + 1.5f * uiScale, yPos + 1.5f * uiScale, xpScale, {0.06f, 0.05f, 0.02f, 0.75f * fadeA}, xp.text);
+            pushText(xPos, yPos, xpScale, {1.00f, 0.88f, 0.24f, fadeA}, xp.text);
+            ++slotIdx;
         }
     }
 

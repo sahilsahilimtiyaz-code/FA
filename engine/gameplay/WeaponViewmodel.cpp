@@ -303,9 +303,9 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_plateInsertTriggered = false;
 
     m_shootBlur = std::max(0.0f, m_shootBlur - dt * 11.0f);
-    m_muzzleFlash = std::max(0.0f, m_muzzleFlash - dt * 24.0f);
+    m_muzzleFlash = std::max(0.0f, m_muzzleFlash - dt * 34.0f); // Crisp 1-2 frame peak flash at 60Hz
     m_recoilBloom = std::max(0.0f, m_recoilBloom - dt * 2.6f);
-    m_boltCycle = std::max(0.0f, m_boltCycle - dt * 16.0f);
+    m_boltCycle = std::max(0.0f, m_boltCycle - dt * 15.0f);
     m_triggerPull = std::max(0.0f, m_triggerPull - dt * 12.0f);
     m_barrelHeat = std::max(0.0f, m_barrelHeat - dt * 0.24f);
     m_postShotSmokeTimer = std::max(0.0f, m_postShotSmokeTimer - dt);
@@ -583,13 +583,13 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
                 const f32 rYaw = nextSignedRand(m_rngState);
                 const f32 rRoll = nextSignedRand(m_rngState);
 
-                m_posSpring.impulse(glm::vec3(rSide * 0.10f, 0.14f, 0.96f) * (adsMult * spec.recoilPosScale));
-                m_rotSpring.impulse(glm::vec3(0.92f, rYaw * 0.45f, rRoll * 0.65f) * (adsMult * spec.recoilRotScale));
+                m_posSpring.impulse(glm::vec3(rSide * 0.14f, 0.18f, 1.12f) * (adsMult * spec.recoilPosScale));
+                m_rotSpring.impulse(glm::vec3(1.06f, rYaw * 0.52f, rRoll * 0.72f) * (adsMult * spec.recoilRotScale));
 
-                fps.addCameraKick(0.11f * adsMult * spec.cameraKickScale,
-                                  rYaw * 0.045f * adsMult * spec.cameraKickScale,
-                                  rRoll * 0.12f * adsMult * spec.cameraKickScale);
-                fps.notifyWeaponFired();
+                fps.addCameraKick(0.125f * adsMult * spec.cameraKickScale,
+                                  rYaw * 0.052f * adsMult * spec.cameraKickScale,
+                                  rRoll * 0.13f * adsMult * spec.cameraKickScale);
+                fps.notifyWeaponFired(adsMult * spec.cameraKickScale);
             } else if (input.fireJustPressed) {
                 m_dryFireTriggered = true;
                 m_fireCooldown = 0.25f;
