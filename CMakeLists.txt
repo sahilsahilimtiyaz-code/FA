@@ -134,6 +134,7 @@ add_library(engine_core STATIC
     engine/gameplay/BotSystem.cpp
     engine/gameplay/BattleRoyaleSystem.cpp
     engine/gameplay/FiringRangeSystem.cpp
+    engine/gameplay/HudCustomization.cpp
     engine/gameplay/TelemetryHud.cpp
     engine/renderer/VulkanContext.cpp
     engine/renderer/VulkanSwapchain.cpp

@@ -19,8 +19,11 @@ struct InputState {
     bool pronePressed = false;
     bool divePressed = false;
     bool jumpPressed = false;
+    bool jumpHeld = false;
     bool adsHeld = false;
     bool fireHeld = false;
+    bool leftFireHeld = false;
+    bool rightFireHeld = false;
     bool fireJustPressed = false;
     bool reloadPressed = false;
     bool reloadHeld = false;
@@ -34,19 +37,26 @@ struct InputState {
     bool throwFragPressed = false;
     bool throwSmokePressed = false;
     bool throwFlashPressed = false;
+    bool pingPressed = false;
+    bool scorestreakPressed = false;
     i32 selectWeaponSlot = -1; // -1 = none, 0 = primary, 1 = secondary
     bool toggleTelemetryPressed = false;
     bool telemetryPillHeld = false;
 
-    // Cycle quality profile debug trigger, Graphics Settings & Warzone Armory modals
+    // Cycle quality profile debug trigger, Graphics Settings, Warzone Armory & HUD Customizer modals
     bool cycleQualityPressed = false;
     bool toggleSettingsPressed = false;
     bool settingsBtnHeld = false;
     bool toggleArmoryPressed = false;
     bool armoryBtnHeld = false;
+    bool toggleHudEditorPressed = false;
     bool uiTapJustPressed = false;
     f32 uiTapX = 0.0f;
     f32 uiTapY = 0.0f;
+    bool uiPointerDown = false;
+    bool uiPointerJustReleased = false;
+    f32 uiPointerX = 0.0f;
+    f32 uiPointerY = 0.0f;
     bool uiConfirmPressed = false;
     bool uiBackPressed = false;
 

@@ -2999,6 +2999,14 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     snap.armoryClassFilter = combat.armoryClassFilter;
     snap.armoryFlashWeapon = combat.armoryFlashWeapon;
     snap.armoryFlashTimer = combat.armoryFlashTimer;
+    snap.pingFlash = combat.pingFlash;
+    snap.uavFlash = combat.uavFlash;
+    snap.uavSweepActive = combat.uavSweepActive;
+    snap.playerCash = combat.playerCash;
+    snap.hudConfig = combat.hudConfig;
+    snap.hudEditorOpen = combat.hudEditorOpen;
+    snap.hudEditorSelected = combat.hudEditorSelected;
+    snap.hudEditorDragging = combat.hudEditorDragging;
     const f32 playerYawRad = std::atan2(-fwdDir.x, -fwdDir.z);
     br.fillHudState(physics.characterPosition(), playerYawRad, combat.playerArmor, combat.playerMaxArmor, snap.br);
     snap.firingRangeActive = range.isEnabled();

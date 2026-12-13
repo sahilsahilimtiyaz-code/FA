@@ -38,10 +38,13 @@ void applyFrameRateHint(ANativeWindow* window, g68::u32 targetFps) {
 }
 
 struct TouchState {
+    int32_t uiPointerId = -1;
     int32_t movePointerId = -1;
     int32_t lookPointerId = -1;
+    int32_t leftFirePointerId = -1;
     int32_t firePointerId = -1;
     int32_t adsPointerId = -1;
+    int32_t jumpPointerId = -1;
     int32_t slidePointerId = -1;
     int32_t reloadPointerId = -1;
     int32_t swapPointerId = -1;
@@ -87,8 +90,12 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
     const g68::f32 scaleX = (viewW > 1.0f) ? (W / viewW) : 1.0f;
     const g68::f32 scaleY = (viewH > 1.0f) ? (H / viewH) : 1.0f;
 
-    // Single source of truth shared with TelemetryHud rendering
-    const g68::HudLayout layout = g68::TelemetryHud::computeLayout(W, H);
+    // Single source of truth shared with TelemetryHud rendering (tracks live custom positions/scales)
+    const g68::HudCustomizationConfig& hcfg = rt.engine->hudConfig();
+    const g68::HudLayout layout = g68::TelemetryHud::computeLayout(W, H, &hcfg);
+    auto isVis = [&](g68::HudWidgetId id) -> bool {
+        return hcfg.widgets[static_cast<size_t>(id)].visible;
+    };
 
     const int32_t action = ev.action & AMOTION_EVENT_ACTION_MASK;
     const int32_t actionIndex = (ev.action & AMOTION_EVENT_ACTION_POINTER_INDEX_MASK) >>
@@ -100,24 +107,30 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             const g68::f32 x = GameActivityPointerAxes_getX(&ptr) * scaleX;
             const g68::f32 y = GameActivityPointerAxes_getY(&ptr) * scaleY;
 
-            // When frontend menus (Loading/Lobby/MapSelect) or Settings modal are open, route taps to UI hit-testing
+            // When menus, Settings, Armory, or HUD Customizer are open, route taps & drags to UI hit-testing
             if (rt.engine->isUiInteractive()) {
+                if (rt.touch.uiPointerId == -1) {
+                    rt.touch.uiPointerId = ptr.id;
+                }
                 rt.input.uiTapJustPressed = true;
                 rt.input.uiTapX = x;
                 rt.input.uiTapY = y;
-            } else if (layout.telemetryPill.contains(x, y)) {
-                rt.touch.telemetryPointerId = ptr.id;
-                rt.input.telemetryPillHeld = true;
-                rt.input.toggleTelemetryPressed = true;
-            } else if (layout.hudArmoryBtn.contains(x, y)) {
-                rt.touch.armoryPointerId = ptr.id;
-                rt.input.armoryBtnHeld = true;
-                rt.input.toggleArmoryPressed = true;
+                rt.input.uiPointerDown = true;
+                rt.input.uiPointerX = x;
+                rt.input.uiPointerY = y;
             } else if (layout.qualityBtn.contains(x, y)) {
                 rt.touch.qualityPointerId = ptr.id;
                 rt.input.qualityHeld = true;
                 rt.input.settingsBtnHeld = true;
                 rt.input.toggleSettingsPressed = true;
+            } else if (isVis(g68::HudWidgetId::SquadPanel) && layout.telemetryPill.contains(x, y)) {
+                rt.touch.telemetryPointerId = ptr.id;
+                rt.input.telemetryPillHeld = true;
+                rt.input.toggleTelemetryPressed = true;
+            } else if (isVis(g68::HudWidgetId::Backpack) && layout.hudArmoryBtn.contains(x, y)) {
+                rt.touch.armoryPointerId = ptr.id;
+                rt.input.armoryBtnHeld = true;
+                rt.input.toggleArmoryPressed = true;
             } else if (layout.hudSlot0Btn.contains(x, y)) {
                 rt.input.selectWeaponSlot = 0;
             } else if (layout.hudSlot1Btn.contains(x, y)) {
@@ -130,41 +143,47 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
                 rt.input.rangeToggleDrillPressed = true;
             } else if (rt.engine->isFiringRangeActive() && layout.rangeResetBtn.contains(x, y)) {
                 rt.input.rangeResetPressed = true;
-            } else if (layout.fireBtn.contains(x, y)) {
-                rt.touch.firePointerId = ptr.id;
+            } else if (isVis(g68::HudWidgetId::LeftFire) && layout.leftFireBtn.contains(x, y)) {
+                rt.touch.leftFirePointerId = ptr.id;
+                rt.input.leftFireHeld = true;
                 rt.input.fireHeld = true;
                 rt.input.fireJustPressed = true;
-            } else if (layout.adsBtn.contains(x, y)) {
+            } else if (isVis(g68::HudWidgetId::RightFire) && layout.fireBtn.contains(x, y)) {
+                rt.touch.firePointerId = ptr.id;
+                rt.input.rightFireHeld = true;
+                rt.input.fireHeld = true;
+                rt.input.fireJustPressed = true;
+            } else if (isVis(g68::HudWidgetId::AdsScope) && layout.adsBtn.contains(x, y)) {
                 rt.touch.adsPointerId = ptr.id;
                 rt.input.adsHeld = true;
-            } else if (layout.slideBtn.contains(x, y)) {
+            } else if (isVis(g68::HudWidgetId::Jump) && layout.jumpBtn.contains(x, y)) {
+                rt.touch.jumpPointerId = ptr.id;
+                rt.input.jumpHeld = true;
+                rt.input.jumpPressed = true;
+            } else if (isVis(g68::HudWidgetId::Crouch) && layout.slideBtn.contains(x, y)) {
                 rt.touch.slidePointerId = ptr.id;
                 rt.input.crouchOrSlide = true;
-            } else if (layout.reloadBtn.contains(x, y)) {
+            } else if (isVis(g68::HudWidgetId::Reload) && layout.reloadBtn.contains(x, y)) {
                 rt.touch.reloadPointerId = ptr.id;
                 rt.input.reloadHeld = true;
                 rt.input.reloadPressed = true;
-            } else if (layout.swapBtn.contains(x, y)) {
-                rt.touch.swapPointerId = ptr.id;
-                rt.input.swapWeaponHeld = true;
-                rt.input.swapWeaponPressed = true;
-            } else if (layout.inspectBtn.contains(x, y)) {
+            } else if (isVis(g68::HudWidgetId::Inspect) && layout.inspectBtn.contains(x, y)) {
                 rt.touch.inspectPointerId = ptr.id;
                 rt.input.inspectHeld = true;
                 rt.input.inspectPressed = true;
-            } else if (layout.plateBtn.contains(x, y)) {
+            } else if (isVis(g68::HudWidgetId::ArmorPlate) && layout.plateBtn.contains(x, y)) {
                 rt.touch.platePointerId = ptr.id;
                 rt.input.plateArmorHeld = true;
                 rt.input.plateArmorPressed = true;
+            } else if (isVis(g68::HudWidgetId::Ping) && layout.pingBtn.contains(x, y)) {
+                rt.input.pingPressed = true;
+            } else if (isVis(g68::HudWidgetId::Scorestreak) && layout.scorestreakBtn.contains(x, y)) {
+                rt.input.scorestreakPressed = true;
             } else if (layout.fragBtn.contains(x, y)) {
                 rt.input.throwFragPressed = true;
             } else if (layout.smokeBtn.contains(x, y)) {
                 rt.input.throwSmokePressed = true;
-            } else if (layout.flashBtn.contains(x, y)) {
-                rt.input.throwFlashPressed = true;
-            } else if (layout.proneBtn.contains(x, y)) {
-                rt.input.pronePressed = true;
-            } else if (x < W * 0.45f && rt.touch.movePointerId == -1) {
+            } else if ((layout.moveStickRect.contains(x, y) || x < W * 0.45f) && rt.touch.movePointerId == -1) {
                 rt.touch.movePointerId = ptr.id;
                 rt.touch.moveOriginX = x;
                 rt.touch.moveOriginY = y;
@@ -185,8 +204,12 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             const g68::f32 x = GameActivityPointerAxes_getX(&ptr) * scaleX;
             const g68::f32 y = GameActivityPointerAxes_getY(&ptr) * scaleY;
 
-            if (ptr.id == rt.touch.movePointerId) {
-                const g68::f32 maxRadius = 72.0f * layout.uiScale;
+            if (ptr.id == rt.touch.uiPointerId && rt.engine->isUiInteractive()) {
+                rt.input.uiPointerDown = true;
+                rt.input.uiPointerX = x;
+                rt.input.uiPointerY = y;
+            } else if (ptr.id == rt.touch.movePointerId) {
+                const g68::f32 maxRadius = std::max(44.0f, layout.moveStickRect.w * 0.48f);
                 const g68::f32 dx = x - rt.touch.moveOriginX;
                 const g68::f32 dy = y - rt.touch.moveOriginY;
                 const g68::f32 dist = std::sqrt(dx * dx + dy * dy);
@@ -214,6 +237,11 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             if (id < 0) {
                 return;
             }
+            if (id == rt.touch.uiPointerId) {
+                rt.touch.uiPointerId = -1;
+                rt.input.uiPointerDown = false;
+                rt.input.uiPointerJustReleased = true;
+            }
             if (id == rt.touch.movePointerId) {
                 rt.touch.movePointerId = -1;
                 rt.input.moveX = 0.0f;
@@ -225,13 +253,23 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
             if (id == rt.touch.lookPointerId) {
                 rt.touch.lookPointerId = -1;
             }
+            if (id == rt.touch.leftFirePointerId) {
+                rt.touch.leftFirePointerId = -1;
+                rt.input.leftFireHeld = false;
+                rt.input.fireHeld = rt.input.rightFireHeld;
+            }
             if (id == rt.touch.firePointerId) {
                 rt.touch.firePointerId = -1;
-                rt.input.fireHeld = false;
+                rt.input.rightFireHeld = false;
+                rt.input.fireHeld = rt.input.leftFireHeld;
             }
             if (id == rt.touch.adsPointerId) {
                 rt.touch.adsPointerId = -1;
                 rt.input.adsHeld = false;
+            }
+            if (id == rt.touch.jumpPointerId) {
+                rt.touch.jumpPointerId = -1;
+                rt.input.jumpHeld = false;
             }
             if (id == rt.touch.slidePointerId) {
                 rt.touch.slidePointerId = -1;
@@ -269,10 +307,13 @@ void processMotionEvent(AndroidRuntime& rt, const GameActivityMotionEvent& ev,
         };
 
         if (action == AMOTION_EVENT_ACTION_CANCEL || action == AMOTION_EVENT_ACTION_UP) {
+            releaseId(rt.touch.uiPointerId);
             releaseId(rt.touch.movePointerId);
             releaseId(rt.touch.lookPointerId);
+            releaseId(rt.touch.leftFirePointerId);
             releaseId(rt.touch.firePointerId);
             releaseId(rt.touch.adsPointerId);
+            releaseId(rt.touch.jumpPointerId);
             releaseId(rt.touch.slidePointerId);
             releaseId(rt.touch.reloadPointerId);
             releaseId(rt.touch.swapPointerId);

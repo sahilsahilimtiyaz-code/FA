@@ -100,6 +100,14 @@ struct CombatRenderState {
     u32 flashCount = 1;
     f32 fragFlash = 0.0f;
     f32 plateFlash = 0.0f;
+    f32 pingFlash = 0.0f;
+    f32 uavFlash = 0.0f;
+    bool uavSweepActive = false;
+    u32 playerCash = 16550;
+    const HudCustomizationConfig* hudConfig = nullptr;
+    bool hudEditorOpen = false;
+    HudWidgetId hudEditorSelected = HudWidgetId::RightFire;
+    bool hudEditorDragging = false;
 };
 
 class ForwardRenderer {

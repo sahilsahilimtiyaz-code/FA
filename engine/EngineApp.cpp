@@ -46,6 +46,24 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     m_hitMarkerArmorBreakTimer = 0.0f;
     m_frontendFlashBtn = -1;
     m_frontendFlashTimer = 0.0f;
+    m_hudEditorOpen = false;
+    m_hudEditorSelected = HudWidgetId::RightFire;
+    m_hudEditorDragging = false;
+    m_hudEditorDragSlider = -1;
+    m_playerCash = 16550u;
+    m_pingFlash = 0.0f;
+    m_uavFlash = 0.0f;
+    m_uavSweepTimer = 0.0f;
+
+    // Restore persisted customizable Warzone Mobile HUD layout (or default 1:1 WZM layout)
+    m_hudConfig = HudCustomizationConfig::makePreset(HudPresetId::WarzoneMobileDefault);
+    {
+        std::vector<u8> savedHud;
+        if (platform.readCacheFile("hud_custom_layout.cfg", savedHud) && !savedHud.empty()) {
+            m_hudConfig.deserialize(savedHud.data(), savedHud.size());
+        }
+    }
+    m_hudEditBackup = m_hudConfig;
 
     m_selectedMapId = GameMapId::ArborValeBr;
     m_loadedMapId = GameMapId::ArborValeBr;
@@ -135,6 +153,9 @@ void EngineApp::beginAsyncLoad(GameMapId mapId, AppScreen targetScreen) {
     m_screen = AppScreen::Loading;
     m_settingsOpen = false;
     m_armoryOpen = false;
+    m_hudEditorOpen = false;
+    m_hudEditorDragging = false;
+    m_hudEditorDragSlider = -1;
     m_loadStage = 0;
     m_pendingLightmapIdx = -1;
     m_loadTargetProgress = 0.12f;
@@ -377,7 +398,7 @@ void EngineApp::stepLoadingStage(f32 dt) {
 }
 
 void EngineApp::handleArmoryTap(f32 tx, f32 ty, f32 screenW, f32 screenH) {
-    const HudLayout L = TelemetryHud::computeLayout(screenW, screenH);
+    const HudLayout L = TelemetryHud::computeLayout(screenW, screenH, &m_hudConfig);
     if (L.armoryCloseBtn.contains(tx, ty) || L.hudArmoryBtn.contains(tx, ty) || !L.armoryModal.contains(tx, ty)) {
         m_armoryOpen = false;
         m_audio.play(SoundId::AdsClick, 0.42f, 0.90f);
@@ -411,6 +432,151 @@ void EngineApp::handleArmoryTap(f32 tx, f32 ty, f32 screenW, f32 screenH) {
                           def.displayName, m_armoryTargetSlot == 0u ? "PRIMARY" : "SECONDARY");
             m_hudToastTimer = 1.8f;
             return;
+        }
+    }
+}
+
+void EngineApp::openHudEditor() {
+    m_hudEditBackup = m_hudConfig;
+    m_hudEditorOpen = true;
+    m_hudEditorDragging = false;
+    m_hudEditorDragSlider = -1;
+    m_settingsOpen = false;
+    m_armoryOpen = false;
+    if (m_screen != AppScreen::Playing) {
+        m_screen = AppScreen::Playing;
+    }
+    m_audio.play(SoundId::AdsClick, 0.46f, 1.12f);
+}
+
+void EngineApp::saveHudConfig() const {
+    if (!m_platform) {
+        return;
+    }
+    const std::vector<u8> bytes = m_hudConfig.serialize();
+    if (!bytes.empty()) {
+        m_platform->writeCacheFile("hud_custom_layout.cfg", bytes.data(), bytes.size());
+    }
+}
+
+void EngineApp::handleHudEditorInput(const InputState& input) {
+    const f32 W = std::max(1.0f, input.screenWidth);
+    const f32 H = std::max(1.0f, input.screenHeight);
+    const HudLayout L = TelemetryHud::computeLayout(W, H, &m_hudConfig);
+
+    if (input.uiPointerJustReleased) {
+        m_hudEditorDragging = false;
+        m_hudEditorDragSlider = -1;
+    }
+
+    if (input.uiTapJustPressed) {
+        const f32 tx = input.uiTapX;
+        const f32 ty = input.uiTapY;
+
+        if (L.hudEditorPanel.contains(tx, ty)) {
+            if (L.hudEditorScaleMinus.contains(tx, ty)) {
+                m_hudConfig.adjustWidgetScale(m_hudEditorSelected, -0.05f);
+                m_audio.play(SoundId::AdsClick, 0.40f, 0.94f);
+            } else if (L.hudEditorScalePlus.contains(tx, ty)) {
+                m_hudConfig.adjustWidgetScale(m_hudEditorSelected, +0.05f);
+                m_audio.play(SoundId::AdsClick, 0.40f, 1.08f);
+            } else if (L.hudEditorScaleTrack.contains(tx, ty)) {
+                m_hudEditorDragSlider = 0;
+                const f32 t = std::clamp((tx - L.hudEditorScaleTrack.x) / std::max(1.0f, L.hudEditorScaleTrack.w), 0.0f, 1.0f);
+                m_hudConfig.setWidgetScale(m_hudEditorSelected, 0.55f + t * (1.65f - 0.55f));
+                m_audio.play(SoundId::AdsClick, 0.38f, 1.04f);
+            } else if (L.hudEditorAlphaMinus.contains(tx, ty)) {
+                m_hudConfig.adjustWidgetOpacity(m_hudEditorSelected, -0.05f);
+                m_audio.play(SoundId::AdsClick, 0.40f, 0.94f);
+            } else if (L.hudEditorAlphaPlus.contains(tx, ty)) {
+                m_hudConfig.adjustWidgetOpacity(m_hudEditorSelected, +0.05f);
+                m_audio.play(SoundId::AdsClick, 0.40f, 1.08f);
+            } else if (L.hudEditorAlphaTrack.contains(tx, ty)) {
+                m_hudEditorDragSlider = 1;
+                const f32 t = std::clamp((tx - L.hudEditorAlphaTrack.x) / std::max(1.0f, L.hudEditorAlphaTrack.w), 0.0f, 1.0f);
+                m_hudConfig.setWidgetOpacity(m_hudEditorSelected, 0.20f + t * (1.00f - 0.20f));
+                m_audio.play(SoundId::AdsClick, 0.38f, 1.04f);
+            } else if (L.hudEditorVisBtn.contains(tx, ty)) {
+                m_hudConfig.toggleWidgetVisible(m_hudEditorSelected);
+                m_audio.play(SoundId::AdsClick, 0.42f, 1.02f);
+            } else if (L.hudEditorGridBtn.contains(tx, ty)) {
+                m_hudConfig.snapToGrid = !m_hudConfig.snapToGrid;
+                m_audio.play(SoundId::AdsClick, 0.42f, m_hudConfig.snapToGrid ? 1.10f : 0.92f);
+            } else if (L.hudEditorResetBtn.contains(tx, ty)) {
+                m_hudConfig.applyPreset(HudPresetId::WarzoneMobileDefault);
+                m_audio.play(SoundId::ReloadBolt, 0.50f, 1.04f);
+                std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "%s", "HUD RESET TO WZM DEFAULT");
+                m_hudToastTimer = 1.4f;
+            } else if (L.hudEditorCancelBtn.contains(tx, ty)) {
+                m_hudConfig = m_hudEditBackup;
+                m_hudEditorOpen = false;
+                m_hudEditorDragging = false;
+                m_hudEditorDragSlider = -1;
+                m_audio.play(SoundId::AdsClick, 0.42f, 0.88f);
+                std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "%s", "HUD CHANGES DISCARDED");
+                m_hudToastTimer = 1.4f;
+            } else if (L.hudEditorSaveBtn.contains(tx, ty)) {
+                m_hudConfig.clampAll();
+                saveHudConfig();
+                m_hudEditorOpen = false;
+                m_hudEditorDragging = false;
+                m_hudEditorDragSlider = -1;
+                m_audio.play(SoundId::KillConfirm, 0.54f, 1.08f);
+                std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "%s", "CUSTOM HUD LAYOUT SAVED");
+                m_hudToastTimer = 1.8f;
+            } else {
+                for (u32 p = 0; p < static_cast<u32>(HudPresetId::Count); ++p) {
+                    if (L.hudEditorPresetBtns[p].contains(tx, ty)) {
+                        const auto pid = static_cast<HudPresetId>(p);
+                        m_hudConfig.applyPreset(pid);
+                        m_audio.play(SoundId::WeaponSwap, 0.54f, 1.06f);
+                        std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "PRESET: %s",
+                                      HudCustomizationConfig::presetLabel(pid));
+                        m_hudToastTimer = 1.4f;
+                        break;
+                    }
+                }
+            }
+            return;
+        }
+
+        // Hit-test all 17 HUD widgets (prioritize smaller buttons if overlapping larger dock)
+        i32 bestIdx = -1;
+        f32 bestArea = 1e12f;
+        for (u32 i = 0; i < kHudWidgetCount; ++i) {
+            const HudRect& wr = L.widgetRects[i];
+            if (wr.contains(tx, ty)) {
+                const f32 area = wr.w * wr.h;
+                if (area < bestArea) {
+                    bestArea = area;
+                    bestIdx = static_cast<i32>(i);
+                }
+            }
+        }
+        if (bestIdx >= 0) {
+            m_hudEditorSelected = static_cast<HudWidgetId>(bestIdx);
+            const HudRect& wr = L.widgetRects[bestIdx];
+            m_hudDragOffsetPx = {wr.centerX() - tx, wr.centerY() - ty};
+            m_hudEditorDragging = true;
+            m_hudEditorDragSlider = -1;
+            m_audio.play(SoundId::AdsClick, 0.36f, 1.10f);
+        }
+    }
+
+    // Continuous drag update for sliders or selected HUD widget
+    if (input.uiPointerDown) {
+        if (m_hudEditorDragSlider == 0) {
+            const f32 t = std::clamp((input.uiPointerX - L.hudEditorScaleTrack.x) /
+                                     std::max(1.0f, L.hudEditorScaleTrack.w), 0.0f, 1.0f);
+            m_hudConfig.setWidgetScale(m_hudEditorSelected, 0.55f + t * (1.65f - 0.55f));
+        } else if (m_hudEditorDragSlider == 1) {
+            const f32 t = std::clamp((input.uiPointerX - L.hudEditorAlphaTrack.x) /
+                                     std::max(1.0f, L.hudEditorAlphaTrack.w), 0.0f, 1.0f);
+            m_hudConfig.setWidgetOpacity(m_hudEditorSelected, 0.20f + t * (1.00f - 0.20f));
+        } else if (m_hudEditorDragging) {
+            const f32 nx = (input.uiPointerX + m_hudDragOffsetPx.x) / W;
+            const f32 ny = (input.uiPointerY + m_hudDragOffsetPx.y) / H;
+            m_hudConfig.setWidgetPosition(m_hudEditorSelected, nx, ny);
         }
     }
 }
@@ -462,7 +628,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
         input.toggleTelemetryPressed = false;
         input.toggleSettingsPressed = false;
         input.toggleArmoryPressed = false;
+        input.toggleHudEditorPressed = false;
+        input.pingPressed = false;
+        input.scorestreakPressed = false;
         input.uiTapJustPressed = false;
+        input.uiPointerJustReleased = false;
         input.uiConfirmPressed = false;
         input.uiBackPressed = false;
         input.rangeCycleArmorPressed = false;
@@ -487,10 +657,24 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_telemetryExpanded = !m_telemetryExpanded;
         input.toggleTelemetryPressed = false;
     }
+    if (input.toggleHudEditorPressed) {
+        if (m_hudEditorOpen) {
+            m_hudConfig.clampAll();
+            saveHudConfig();
+            m_hudEditorOpen = false;
+            m_hudEditorDragging = false;
+            m_hudEditorDragSlider = -1;
+            m_audio.play(SoundId::AdsClick, 0.42f, 0.92f);
+        } else {
+            openHudEditor();
+        }
+        input.toggleHudEditorPressed = false;
+    }
     if (input.toggleArmoryPressed) {
         m_armoryOpen = !m_armoryOpen;
         if (m_armoryOpen) {
             m_settingsOpen = false;
+            m_hudEditorOpen = false;
             m_armoryTargetSlot = m_viewmodel.activeLoadoutSlot();
         }
         input.toggleArmoryPressed = false;
@@ -500,6 +684,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_settingsOpen = !m_settingsOpen;
         if (m_settingsOpen) {
             m_armoryOpen = false;
+            m_hudEditorOpen = false;
         }
         input.toggleSettingsPressed = false;
         m_qualityFlash = 1.0f;
@@ -519,14 +704,19 @@ void EngineApp::tick(f32 dt, InputState& input) {
         m_frontendFlashBtn = -1;
     }
 
+    // Handle live drag/scale/opacity/preset interactions when HUD Customizer is open
+    if (m_hudEditorOpen) {
+        handleHudEditorInput(input);
+    }
+
     // Handle live taps/clicks on the interactive 12-gun Warzone Mobile Armory modal
     if (m_armoryOpen && input.uiTapJustPressed) {
         handleArmoryTap(input.uiTapX, input.uiTapY, input.screenWidth, input.screenHeight);
     }
 
-    // Handle live taps/clicks on the interactive Graphics Settings modal
+    // Handle live taps/clicks on the interactive Graphics & HUD Settings modal
     if (m_settingsOpen && input.uiTapJustPressed) {
-        const HudLayout L = TelemetryHud::computeLayout(input.screenWidth, input.screenHeight);
+        const HudLayout L = TelemetryHud::computeLayout(input.screenWidth, input.screenHeight, &m_hudConfig);
         const f32 tx = input.uiTapX;
         const f32 ty = input.uiTapY;
 
@@ -600,6 +790,13 @@ void EngineApp::tick(f32 dt, InputState& input) {
                         case 9u:
                             m_damageIndicatorMode = nextDamageIndicatorMode(m_damageIndicatorMode);
                             break;
+                        case 10u:
+                            m_hudConfig.showTouchOnDesktop = !m_hudConfig.showTouchOnDesktop;
+                            saveHudConfig();
+                            break;
+                        case 11u:
+                            openHudEditor();
+                            break;
                         default:
                             break;
                     }
@@ -608,9 +805,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
                         m_thermalThrottleLevel = 0;
                         m_renderer.setGraphicsProfile(p);
                     }
-                    m_settingsFlashRow = static_cast<i32>(row);
-                    m_settingsFlashTimer = 0.28f;
-                    m_audio.play(SoundId::AdsClick, 0.45f, 1.06f);
+                    if (row != 11u) {
+                        m_settingsFlashRow = static_cast<i32>(row);
+                        m_settingsFlashTimer = 0.28f;
+                        m_audio.play(SoundId::AdsClick, 0.45f, 1.06f);
+                    }
                     break;
                 }
             }
@@ -632,7 +831,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
             }
 
             if (input.uiTapJustPressed) {
-                const HudLayout L = TelemetryHud::computeLayout(input.screenWidth, input.screenHeight);
+                const HudLayout L = TelemetryHud::computeLayout(input.screenWidth, input.screenHeight, &m_hudConfig);
                 const f32 tx = input.uiTapX;
                 const f32 ty = input.uiTapY;
 
@@ -759,6 +958,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
         combat.armoryClassFilter = m_armoryClassFilter;
         combat.armoryFlashWeapon = m_armoryFlashWeapon;
         combat.armoryFlashTimer = m_armoryFlashTimer;
+        combat.playerCash = m_playerCash;
+        combat.hudConfig = &m_hudConfig;
+        combat.hudEditorOpen = m_hudEditorOpen;
+        combat.hudEditorSelected = m_hudEditorSelected;
+        combat.hudEditorDragging = m_hudEditorDragging;
 
         input.lookDeltaX = 0.0f;
         input.lookDeltaY = 0.0f;
@@ -771,7 +975,11 @@ void EngineApp::tick(f32 dt, InputState& input) {
         input.toggleTelemetryPressed = false;
         input.toggleSettingsPressed = false;
         input.toggleArmoryPressed = false;
+        input.toggleHudEditorPressed = false;
+        input.pingPressed = false;
+        input.scorestreakPressed = false;
         input.uiTapJustPressed = false;
+        input.uiPointerJustReleased = false;
         input.uiConfirmPressed = false;
         input.uiBackPressed = false;
         input.rangeCycleArmorPressed = false;
@@ -807,9 +1015,9 @@ void EngineApp::tick(f32 dt, InputState& input) {
         }
     }
 
-    // Freeze combat inputs during respawn transition or while Settings / Armory modal is open
+    // Freeze combat inputs during respawn transition or while Settings / Armory / HUD Customizer is open
     InputState effectiveInput = input;
-    if (!playerAlive || m_settingsOpen || m_armoryOpen) {
+    if (!playerAlive || m_settingsOpen || m_armoryOpen || m_hudEditorOpen) {
         effectiveInput.moveX = 0.0f;
         effectiveInput.moveY = 0.0f;
         effectiveInput.lookDeltaX = 0.0f;
@@ -820,7 +1028,10 @@ void EngineApp::tick(f32 dt, InputState& input) {
         effectiveInput.pronePressed = false;
         effectiveInput.divePressed = false;
         effectiveInput.jumpPressed = false;
+        effectiveInput.jumpHeld = false;
         effectiveInput.fireHeld = false;
+        effectiveInput.leftFireHeld = false;
+        effectiveInput.rightFireHeld = false;
         effectiveInput.fireJustPressed = false;
         effectiveInput.adsHeld = false;
         effectiveInput.reloadPressed = false;
@@ -832,6 +1043,8 @@ void EngineApp::tick(f32 dt, InputState& input) {
         effectiveInput.throwFragPressed = false;
         effectiveInput.throwSmokePressed = false;
         effectiveInput.throwFlashPressed = false;
+        effectiveInput.pingPressed = false;
+        effectiveInput.scorestreakPressed = false;
         effectiveInput.selectWeaponSlot = -1;
         effectiveInput.rangeCycleArmorPressed = false;
         effectiveInput.rangeCycleMovePressed = false;
@@ -846,6 +1059,23 @@ void EngineApp::tick(f32 dt, InputState& input) {
     m_flashbangBlind = std::max(0.0f, m_flashbangBlind - dt * 0.42f);
     m_fragFlash = std::max(0.0f, m_fragFlash - dt * 5.0f);
     m_plateFlash = std::max(0.0f, m_plateFlash - dt * 5.0f);
+    m_pingFlash = std::max(0.0f, m_pingFlash - dt * 4.0f);
+    m_uavFlash = std::max(0.0f, m_uavFlash - dt * 4.0f);
+    m_uavSweepTimer = std::max(0.0f, m_uavSweepTimer - dt);
+
+    if (effectiveInput.pingPressed) {
+        m_pingFlash = 1.0f;
+        m_audio.play(SoundId::AdsClick, 0.56f, 1.24f);
+        std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "%s", "TACTICAL PING MARKED");
+        m_hudToastTimer = 1.3f;
+    }
+    if (effectiveInput.scorestreakPressed) {
+        m_uavFlash = 1.0f;
+        m_uavSweepTimer = 12.0f;
+        m_audio.play(SoundId::KillConfirm, 0.65f, 1.14f);
+        std::snprintf(m_hudToastBuf, sizeof(m_hudToastBuf), "%s", "UAV ONLINE // RADAR SWEEP ACTIVE");
+        m_hudToastTimer = 1.8f;
+    }
 
     if (m_range.isEnabled()) {
         if (effectiveInput.rangeCycleArmorPressed) {
@@ -1365,6 +1595,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         ++m_armorPlatesReserve;
     }
     if (brPick.pickedUp) {
+        m_playerCash += brPick.contractCompleted ? 1500u : 500u;
         m_audio.play(brPick.contractCompleted ? SoundId::KillConfirm : SoundId::ReloadMagIn,
                      0.82f, brPick.contractCompleted ? 1.04f : 1.12f);
     }
@@ -1436,6 +1667,14 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.flashCount = m_flashCount;
     combat.fragFlash = m_fragFlash;
     combat.plateFlash = m_plateFlash;
+    combat.pingFlash = m_pingFlash;
+    combat.uavFlash = m_uavFlash;
+    combat.uavSweepActive = (m_uavSweepTimer > 0.0f);
+    combat.playerCash = m_playerCash;
+    combat.hudConfig = &m_hudConfig;
+    combat.hudEditorOpen = m_hudEditorOpen;
+    combat.hudEditorSelected = m_hudEditorSelected;
+    combat.hudEditorDragging = m_hudEditorDragging;
 
     input.lookDeltaX = 0.0f;
     input.lookDeltaY = 0.0f;
@@ -1450,11 +1689,15 @@ void EngineApp::tick(f32 dt, InputState& input) {
     input.throwFragPressed = false;
     input.throwSmokePressed = false;
     input.throwFlashPressed = false;
+    input.pingPressed = false;
+    input.scorestreakPressed = false;
     input.selectWeaponSlot = -1;
     input.toggleTelemetryPressed = false;
     input.toggleSettingsPressed = false;
     input.toggleArmoryPressed = false;
+    input.toggleHudEditorPressed = false;
     input.uiTapJustPressed = false;
+    input.uiPointerJustReleased = false;
     input.uiConfirmPressed = false;
     input.uiBackPressed = false;
     input.rangeCycleArmorPressed = false;

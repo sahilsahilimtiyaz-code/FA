@@ -38,6 +38,9 @@ struct DesktopInputContext {
     bool prevF = false;
     bool prevZ = false;
     bool prevX = false;
+    bool prevH = false;
+    bool prevV = false;
+    bool prevU = false;
     bool prevUiInteractive = true;
 };
 
@@ -136,7 +139,9 @@ int main(int argc, char** argv) {
         glfwPollEvents();
         const bool escNow = glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS;
         if (escNow && !ctx.prevEsc) {
-            if (app.isArmoryOpen()) {
+            if (app.isHudEditorOpen()) {
+                input.toggleHudEditorPressed = true;
+            } else if (app.isArmoryOpen()) {
                 input.toggleArmoryPressed = true;
             } else if (app.isSettingsOpen()) {
                 input.toggleSettingsPressed = true;
@@ -171,6 +176,24 @@ int main(int argc, char** argv) {
         }
         ctx.prevB = bNow;
 
+        const bool hNow = glfwGetKey(window, GLFW_KEY_H) == GLFW_PRESS;
+        if (hNow && !ctx.prevH) {
+            input.toggleHudEditorPressed = true;
+        }
+        ctx.prevH = hNow;
+
+        const bool vNow = glfwGetKey(window, GLFW_KEY_V) == GLFW_PRESS;
+        if (vNow && !ctx.prevV) {
+            input.pingPressed = true;
+        }
+        ctx.prevV = vNow;
+
+        const bool uNow = glfwGetKey(window, GLFW_KEY_U) == GLFW_PRESS;
+        if (uNow && !ctx.prevU) {
+            input.scorestreakPressed = true;
+        }
+        ctx.prevU = uNow;
+
         const bool w = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS;
         const bool s = glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS;
         const bool a = glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS;
@@ -182,6 +205,7 @@ int main(int argc, char** argv) {
                               glfwGetKey(window, GLFW_KEY_C) == GLFW_PRESS;
 
         const bool spaceNow = glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS;
+        input.jumpHeld = spaceNow;
         input.jumpPressed = spaceNow && !ctx.prevSpace;
         ctx.prevSpace = spaceNow;
 
@@ -271,27 +295,37 @@ int main(int argc, char** argv) {
 
         const bool lmbNow = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
         const bool lmbJustPressed = lmbNow && !ctx.prevLmb;
+        const bool lmbJustReleased = !lmbNow && ctx.prevLmb;
         ctx.prevLmb = lmbNow;
 
         if (app.isUiInteractive()) {
             input.adsHeld = false;
             input.fireHeld = false;
+            input.rightFireHeld = false;
             input.fireJustPressed = false;
+            double mx = 0.0, my = 0.0;
+            int winW = 1, winH = 1;
+            glfwGetCursorPos(window, &mx, &my);
+            glfwGetWindowSize(window, &winW, &winH);
+            const auto logExt = app.logicalExtent();
+            const g68::f32 sx = (winW > 0) ? (static_cast<g68::f32>(logExt.width) / static_cast<g68::f32>(winW)) : 1.0f;
+            const g68::f32 sy = (winH > 0) ? (static_cast<g68::f32>(logExt.height) / static_cast<g68::f32>(winH)) : 1.0f;
+            const g68::f32 lx = static_cast<g68::f32>(mx) * sx;
+            const g68::f32 ly = static_cast<g68::f32>(my) * sy;
+            input.uiPointerDown = lmbNow;
+            input.uiPointerJustReleased = lmbJustReleased;
+            input.uiPointerX = lx;
+            input.uiPointerY = ly;
             if (lmbJustPressed) {
-                double mx = 0.0, my = 0.0;
-                int winW = 1, winH = 1;
-                glfwGetCursorPos(window, &mx, &my);
-                glfwGetWindowSize(window, &winW, &winH);
-                const auto logExt = app.logicalExtent();
-                const g68::f32 sx = (winW > 0) ? (static_cast<g68::f32>(logExt.width) / static_cast<g68::f32>(winW)) : 1.0f;
-                const g68::f32 sy = (winH > 0) ? (static_cast<g68::f32>(logExt.height) / static_cast<g68::f32>(winH)) : 1.0f;
                 input.uiTapJustPressed = true;
-                input.uiTapX = static_cast<g68::f32>(mx) * sx;
-                input.uiTapY = static_cast<g68::f32>(my) * sy;
+                input.uiTapX = lx;
+                input.uiTapY = ly;
             }
         } else {
+            input.uiPointerDown = false;
             input.adsHeld = glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
             input.fireHeld = lmbNow;
+            input.rightFireHeld = lmbNow;
             input.fireJustPressed = lmbJustPressed;
         }
 

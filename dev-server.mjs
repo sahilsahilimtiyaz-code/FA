@@ -186,6 +186,130 @@ const HTML = `<!doctype html>
       background: var(--accent);
       box-shadow: 0 0 10px rgba(224, 62, 45, 0.85);
     }
+    .nav-tabs {
+      display: flex; align-items: center; gap: 6px;
+    }
+    .nav-tab, .tool-btn {
+      background: var(--panel-2); color: var(--muted);
+      border: 1px solid var(--border); border-radius: 3px;
+      padding: 6px 11px; font-family: var(--mono); font-size: 11px;
+      cursor: pointer; white-space: nowrap;
+      transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+    }
+    .nav-tab:hover, .tool-btn:hover { color: var(--text); border-color: #3d4654; }
+    .nav-tab.active {
+      background: #202733; color: #fff; border-color: var(--amber);
+    }
+    .tool-btn.primary {
+      background: #2b2416; color: #f7d877; border-color: var(--amber);
+      font-weight: 700;
+    }
+    .tool-btn.primary[aria-pressed="true"] {
+      background: var(--amber); color: #12151a;
+    }
+    .header-actions {
+      display: flex; align-items: center; gap: 8px;
+    }
+    .studio-view {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+      background: #0b0e12;
+    }
+    .studio-view[hidden], .workspace[hidden] { display: none !important; }
+    .hud-stage {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      overflow: hidden;
+      user-select: none;
+      touch-action: none;
+    }
+    #hudCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: pointer;
+    }
+    .hud-stage[data-mode="customizing"] #hudCanvas {
+      cursor: move;
+    }
+    .hud-inspector {
+      position: absolute;
+      top: 72px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(650px, calc(100% - 28px));
+      background: rgba(15, 19, 25, 0.92);
+      border: 1px solid rgba(226, 164, 59, 0.72);
+      border-radius: 6px;
+      padding: 12px 14px;
+      backdrop-filter: blur(8px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .hud-inspector[hidden] { display: none !important; }
+    .insp-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      border-bottom: 1px solid var(--border); padding-bottom: 8px;
+    }
+    .insp-title {
+      font-family: var(--mono); font-size: 11px; font-weight: 700;
+      letter-spacing: 0.08em; color: #f7d877; text-transform: uppercase;
+    }
+    .insp-coords {
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+    }
+    .insp-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px;
+      align-items: center;
+    }
+    .insp-field {
+      display: flex; flex-direction: column; gap: 4px;
+      font-family: var(--mono); font-size: 11px; color: var(--muted);
+    }
+    .insp-field-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .insp-field strong { color: var(--text); }
+    .insp-select {
+      width: 100%; background: var(--bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 3px;
+      padding: 5px 8px; font-family: var(--mono); font-size: 11px;
+    }
+    .insp-range {
+      width: 100%; accent-color: var(--amber); cursor: pointer;
+    }
+    .insp-presets, .insp-actions {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    }
+    .insp-actions {
+      justify-content: space-between;
+      border-top: 1px solid var(--border);
+      padding-top: 8px;
+    }
+    .insp-btn {
+      background: var(--panel-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 3px;
+      padding: 5px 10px; font-family: var(--mono); font-size: 11px;
+      cursor: pointer;
+    }
+    .insp-btn:hover:not(:disabled) { border-color: var(--amber); }
+    .insp-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .insp-btn.active { background: #2d2515; border-color: var(--amber); color: #f7d877; font-weight: 700; }
+    .insp-btn.save { background: #1e4730; border-color: var(--ok); color: #e8fff1; font-weight: 700; }
+    .insp-btn.danger { background: #361918; border-color: var(--accent); color: #ffd9d6; }
+    .sr-only {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
     .meta-strip {
       display: flex; gap: 18px; font-family: var(--mono);
       font-size: 11px; color: var(--muted);
@@ -311,16 +435,71 @@ const HTML = `<!doctype html>
     <header>
       <div class="brand">
         <span class="reticle"></span>
-        <span>G68 // VULKAN 1.1 MOBILE FPS ENGINE</span>
+        <span>G68 // WARZONE MOBILE HUD STUDIO</span>
       </div>
-      <div class="meta-strip">
-        <span>ARSENAL <strong>12 Warzone Mobile Guns</strong></span>
-        <span>PIPELINE <strong>IW9 TBDR Forward + AgX + Vogel PCF</strong></span>
-        <span>TARGET <strong>Android arm64-v8a (API 28–36)</strong></span>
+      <nav class="nav-tabs" aria-label="Workspace views">
+        <button id="tabHudStudio" class="nav-tab active" type="button" aria-pressed="true">WZM HUD Studio</button>
+        <button id="tabCodeInspector" class="nav-tab" type="button" aria-pressed="false">Engine Code &amp; Assets</button>
+      </nav>
+      <div class="header-actions" id="studioToolbar">
+        <button id="btnCustomizeHud" class="tool-btn primary" type="button" aria-pressed="false">Customize HUD</button>
+        <button id="btnToggleTempered" class="tool-btn" type="button" aria-pressed="false">Armor: Standard (3 Cyan)</button>
+        <button id="btnExportCfg" class="tool-btn" type="button">Export .cfg</button>
       </div>
     </header>
 
-    <div class="workspace">
+    <section id="hudStudioView" class="studio-view" aria-label="Warzone Mobile Customizable HUD">
+      <div id="hudStudioStage" class="hud-stage" data-mode="playing" data-preset="wzm_default" data-selected-widget="rightFire">
+        <canvas id="hudCanvas" data-testid="wzm-hud-canvas" aria-label="Interactive Warzone Mobile HUD Canvas"></canvas>
+        <div id="hudLiveStatus" class="sr-only" aria-live="polite"></div>
+
+        <aside id="hudInspector" class="hud-inspector" aria-label="HUD Customizer Inspector" hidden>
+          <div class="insp-head">
+            <span class="insp-title">HUD Customizer · Drag Any Control On Screen</span>
+            <span id="inspCoords" class="insp-coords">X 84% · Y 74%</span>
+          </div>
+
+          <div class="insp-grid">
+            <label class="insp-field" for="inspWidgetSelect">
+              <span>Selected Control (17 Elements)</span>
+              <select id="inspWidgetSelect" class="insp-select"></select>
+            </label>
+            <div class="insp-field">
+              <span>Layout Presets</span>
+              <div class="insp-presets">
+                <button type="button" class="insp-btn active" data-preset-id="wzm_default" aria-pressed="true">WZM 2-FINGER</button>
+                <button type="button" class="insp-btn" data-preset-id="four_finger_claw" aria-pressed="false">4-FINGER CLAW</button>
+                <button type="button" class="insp-btn" data-preset-id="compact_edge" aria-pressed="false">COMPACT EDGE</button>
+              </div>
+            </div>
+
+            <label class="insp-field" for="inspScale">
+              <span class="insp-field-row"><span>Scale</span><strong id="inspScaleVal">110%</strong></span>
+              <input id="inspScale" class="insp-range" type="range" min="55" max="165" step="5" value="110" />
+            </label>
+
+            <label class="insp-field" for="inspOpacity">
+              <span class="insp-field-row"><span>Opacity</span><strong id="inspOpacityVal">90%</strong></span>
+              <input id="inspOpacity" class="insp-range" type="range" min="20" max="100" step="5" value="90" />
+            </label>
+          </div>
+
+          <div class="insp-actions">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button id="inspVisibleBtn" type="button" class="insp-btn">Visibility: Shown</button>
+              <button id="inspGridBtn" type="button" class="insp-btn" aria-pressed="true">Snap Grid: ON</button>
+              <button id="inspResetBtn" type="button" class="insp-btn danger">Reset Default</button>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button id="inspCancelBtn" type="button" class="insp-btn">Cancel</button>
+              <button id="inspSaveBtn" type="button" class="insp-btn save">Save &amp; Exit</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <div id="codeWorkspace" class="workspace" hidden>
       <aside class="pane">
         <div class="pane-head"><span>Repository Files</span><span id="fileCount">0</span></div>
         <div style="padding: 8px; border-bottom: 1px solid var(--border);">
@@ -531,7 +710,35 @@ cmake --build build-desktop</div>
     document.getElementById('filterInput').addEventListener('input', (e) => {
       renderFileList(e.target.value);
     });
-    loadMeta();
+
+    const tabHud = document.getElementById('tabHudStudio');
+    const tabCode = document.getElementById('tabCodeInspector');
+    const studioView = document.getElementById('hudStudioView');
+    const codeWorkspace = document.getElementById('codeWorkspace');
+    const studioToolbar = document.getElementById('studioToolbar');
+    let metaLoaded = false;
+
+    function switchTab(tab) {
+      const isHud = tab === 'hud';
+      studioView.hidden = !isHud;
+      studioToolbar.style.display = isHud ? 'flex' : 'none';
+      codeWorkspace.hidden = isHud;
+      tabHud.classList.toggle('active', isHud);
+      tabHud.setAttribute('aria-pressed', isHud ? 'true' : 'false');
+      tabCode.classList.toggle('active', !isHud);
+      tabCode.setAttribute('aria-pressed', !isHud ? 'true' : 'false');
+      if (!isHud && !metaLoaded) {
+        metaLoaded = true;
+        loadMeta();
+      }
+    }
+
+    tabHud.addEventListener('click', () => switchTab('hud'));
+    tabCode.addEventListener('click', () => switchTab('code'));
+  </script>
+  <script type="module">
+    import { initHudStudio } from '/api/hud-studio-client.mjs';
+    initHudStudio();
   </script>
 </body>
 </html>`;
@@ -542,6 +749,17 @@ const server = http.createServer((req, res) => {
   if (req.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')) {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     res.end(HTML);
+    return;
+  }
+
+  if (req.method === 'GET' && (url.pathname === '/api/hud-layout-logic.mjs' || url.pathname === '/api/hud-studio-client.mjs')) {
+    const fileName = url.pathname === '/api/hud-layout-logic.mjs' ? 'hud-layout-logic.mjs' : 'hud-studio-client.mjs';
+    const jsPath = path.join(ROOT, fileName);
+    if (!fs.existsSync(jsPath)) {
+      res.writeHead(404); res.end('Not found'); return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+    fs.createReadStream(jsPath).pipe(res);
     return;
   }
 

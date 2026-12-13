@@ -8,6 +8,7 @@
 #include "engine/gameplay/BattleRoyaleSystem.hpp"
 #include "engine/gameplay/DamageIndicator.hpp"
 #include "engine/gameplay/FiringRangeSystem.hpp"
+#include "engine/gameplay/HudCustomization.hpp"
 #include "engine/gameplay/WarzoneArsenal.hpp"
 #include "engine/renderer/QualityProfile.hpp"
 #include <glm/glm.hpp>
@@ -37,6 +38,9 @@ struct HudRect {
     constexpr bool contains(f32 px, f32 py) const noexcept {
         return px >= x && px <= (x + w) && py >= y && py <= (y + h);
     }
+
+    constexpr f32 centerX() const noexcept { return x + w * 0.5f; }
+    constexpr f32 centerY() const noexcept { return y + h * 0.5f; }
 };
 
 struct HudLayout {
@@ -45,10 +49,17 @@ struct HudLayout {
     f32 uiScale = 1.0f;
     f32 textScale = 1.6f;
     f32 margin = 20.0f;
+
+    // All 17 customizable Warzone Mobile HUD widget bounding boxes
+    HudRect widgetRects[kHudWidgetCount]{};
+
+    // Named gameplay hitboxes synced 1:1 with widgetRects
     HudRect telemetryPill{};
     HudRect telemetryPanel{};
+    HudRect leftFireBtn{};
     HudRect fireBtn{};
     HudRect adsBtn{};
+    HudRect jumpBtn{};
     HudRect slideBtn{};
     HudRect reloadBtn{};
     HudRect swapBtn{};
@@ -58,15 +69,22 @@ struct HudLayout {
     HudRect smokeBtn{};
     HudRect flashBtn{};
     HudRect proneBtn{};
-    HudRect qualityBtn{};
+    HudRect pingBtn{};
+    HudRect scorestreakBtn{};
+    HudRect moveStickRect{};
+    HudRect minimapRect{};
+    HudRect squadPanelRect{};
+    HudRect compassRect{};
+    HudRect weaponDockRect{};
+    HudRect qualityBtn{};     // Top-right frosted Hamburger Menu (≡) / Settings button
 
-    // Warzone Mobile quick Armory & Dual Weapon Slot Dock hitboxes
+    // Warzone Mobile quick Armory (Backpack) & Dual Weapon Slot Dock hitboxes
     HudRect hudArmoryBtn{};
     HudRect hudSlot0Btn{};
     HudRect hudSlot1Btn{};
 
-    // Interactive Graphics & Combat HUD Settings modal layout (shared between HUD render & touch/mouse hit-test)
-    static constexpr u32 kSettingsRowCount = 10;
+    // Interactive Graphics, Combat & HUD Settings modal layout
+    static constexpr u32 kSettingsRowCount = 12;
     HudRect settingsModal{};
     HudRect settingsCloseBtn{};
     HudRect settingsRows[kSettingsRowCount]{};
@@ -79,6 +97,21 @@ struct HudLayout {
     HudRect armorySlotTabs[2]{};
     HudRect armoryClassTabs[kArmoryClassTabCount]{};
     HudRect armoryCards[kWarzoneArsenalCount]{};
+
+    // Interactive Warzone Mobile HUD Customizer floating inspector toolbar
+    HudRect hudEditorPanel{};
+    HudRect hudEditorScaleMinus{};
+    HudRect hudEditorScaleTrack{};
+    HudRect hudEditorScalePlus{};
+    HudRect hudEditorAlphaMinus{};
+    HudRect hudEditorAlphaTrack{};
+    HudRect hudEditorAlphaPlus{};
+    HudRect hudEditorVisBtn{};
+    HudRect hudEditorGridBtn{};
+    HudRect hudEditorPresetBtns[static_cast<u32>(HudPresetId::Count)]{};
+    HudRect hudEditorResetBtn{};
+    HudRect hudEditorCancelBtn{};
+    HudRect hudEditorSaveBtn{};
 
     // Frontend Lobby & Select Map hitboxes (shared between render & touch/mouse hit-test)
     HudRect lobbyWeaponBtn{};
@@ -160,6 +193,10 @@ struct TelemetrySnapshot {
     u32 flashCount = 1;
     f32 fragFlash = 0.0f;
     f32 plateFlash = 0.0f;
+    f32 pingFlash = 0.0f;
+    f32 uavFlash = 0.0f;
+    bool uavSweepActive = false;
+    u32 playerCash = 16550;
     bool astcActive = false;
     bool isAndroid = false;
     bool telemetryExpanded = false;
@@ -202,6 +239,12 @@ struct TelemetrySnapshot {
     i32 armoryFlashWeapon = -1;
     f32 armoryFlashTimer = 0.0f;
 
+    // Interactive Warzone Mobile HUD Customizer state
+    const HudCustomizationConfig* hudConfig = nullptr;
+    bool hudEditorOpen = false;
+    HudWidgetId hudEditorSelected = HudWidgetId::RightFire;
+    bool hudEditorDragging = false;
+
     // Arbor Vale Battle Royale state (Minimap, Safe Zone, Armor, POI Banner, Contracts)
     BrHudState br{};
 
@@ -220,7 +263,8 @@ public:
     static constexpr size_t kMaxQuads = 6144;
 
     // Single source of truth for HUD panels and virtual touch button rects in logical coordinates
-    static HudLayout computeLayout(f32 width, f32 height) noexcept;
+    static HudLayout computeLayout(f32 width, f32 height,
+                                   const HudCustomizationConfig* customCfg = nullptr) noexcept;
 
     void init();
 
@@ -239,7 +283,27 @@ private:
     void pushSolidRect(f32 x, f32 y, f32 w, f32 h, glm::vec4 color) noexcept;
     void pushRotatedRect(f32 cx, f32 cy, f32 length, f32 thickness, f32 angleRad, glm::vec4 color) noexcept;
     void pushRectOutline(f32 x, f32 y, f32 w, f32 h, f32 thickness, glm::vec4 color) noexcept;
+    void pushDisc(f32 cx, f32 cy, f32 radius, glm::vec4 color) noexcept;
+    void pushRing(f32 cx, f32 cy, f32 radius, glm::vec4 color) noexcept;
+    void pushRadialGlow(f32 cx, f32 cy, f32 radius, glm::vec4 color) noexcept;
     void pushText(f32 x, f32 y, f32 scale, glm::vec4 color, const char* text) noexcept;
+
+    void pushFrostedCircleButton(f32 cx, f32 cy, f32 radius, f32 opacity,
+                                 bool active, f32 flash, glm::vec3 accent) noexcept;
+    void drawBulletIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawScopeReticleIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawUavPlaneIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawJumpOperatorIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawCrouchOperatorIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawReloadBulletsIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawArmorPlateIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawInspectIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawBackpackIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawMapPinIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawHamburgerIcon(f32 cx, f32 cy, f32 r, glm::vec4 col) noexcept;
+    void drawTacticalCanisterIcon(f32 cx, f32 cy, f32 s, glm::vec4 col) noexcept;
+    void drawLethalGrenadeIcon(f32 cx, f32 cy, f32 s, glm::vec4 col) noexcept;
+    void drawWeaponSilhouette(f32 x, f32 y, f32 w, f32 h, WeaponClass cls, glm::vec4 col) noexcept;
 
     FixedFrameBuffer<HudVertex> m_vertices;
     FixedFrameBuffer<u16> m_indices;

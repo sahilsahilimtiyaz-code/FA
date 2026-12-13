@@ -32,7 +32,11 @@ public:
     AppScreen screen() const noexcept { return m_screen; }
     bool isSettingsOpen() const noexcept { return m_settingsOpen; }
     bool isArmoryOpen() const noexcept { return m_armoryOpen; }
-    bool isUiInteractive() const noexcept { return m_settingsOpen || m_armoryOpen || m_screen != AppScreen::Playing; }
+    bool isHudEditorOpen() const noexcept { return m_hudEditorOpen; }
+    const HudCustomizationConfig& hudConfig() const noexcept { return m_hudConfig; }
+    bool isUiInteractive() const noexcept {
+        return m_settingsOpen || m_armoryOpen || m_hudEditorOpen || m_screen != AppScreen::Playing;
+    }
     bool isFiringRangeActive() const noexcept { return m_range.isEnabled() && m_screen == AppScreen::Playing; }
 
 private:
@@ -41,6 +45,9 @@ private:
     void resetMatchForCurrentMap();
     void computeLobbyCamera(glm::vec3& outPos, glm::vec3& outTarget) const noexcept;
     void handleArmoryTap(f32 tx, f32 ty, f32 screenW, f32 screenH);
+    void openHudEditor();
+    void saveHudConfig() const;
+    void handleHudEditorInput(const InputState& input);
 
     const PlatformServices* m_platform = nullptr;
     MapManifest m_manifest{};
@@ -85,6 +92,19 @@ private:
     u32 m_armoryClassFilter = 0;
     i32 m_armoryFlashWeapon = -1;
     f32 m_armoryFlashTimer = 0.0f;
+
+    // 100% Customizable Warzone Mobile HUD state & persistence
+    HudCustomizationConfig m_hudConfig = HudCustomizationConfig::makePreset(HudPresetId::WarzoneMobileDefault);
+    HudCustomizationConfig m_hudEditBackup = HudCustomizationConfig::makePreset(HudPresetId::WarzoneMobileDefault);
+    bool m_hudEditorOpen = false;
+    HudWidgetId m_hudEditorSelected = HudWidgetId::RightFire;
+    bool m_hudEditorDragging = false;
+    i32 m_hudEditorDragSlider = -1; // -1 none, 0 scale track, 1 opacity track
+    glm::vec2 m_hudDragOffsetPx{0.0f, 0.0f};
+    u32 m_playerCash = 16550;
+    f32 m_pingFlash = 0.0f;
+    f32 m_uavFlash = 0.0f;
+    f32 m_uavSweepTimer = 0.0f;
 
     GraphicsQualityProfile m_unthrottledProfile{};
     u32 m_thermalThrottleLevel = 0;
