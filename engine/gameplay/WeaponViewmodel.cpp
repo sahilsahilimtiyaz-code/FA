@@ -50,7 +50,27 @@ WeaponViewmodel::WeaponViewmodel() noexcept {
     m_pendingLoadoutIdx = 0;
     m_activeSlot = m_loadoutArsenal[0];
     m_pendingSlot = m_activeSlot;
+    m_feelCtrl.setSpec(drydock7::WeaponFeelSpec::makeCoastalAR());
 }
+
+namespace {
+
+drydock7::WeaponFeelSpec makeDrydockFeelSpec(const WarzoneWeaponDef& def) noexcept {
+    drydock7::WeaponFeelSpec fs = drydock7::WeaponFeelSpec::makeCoastalAR();
+    if (def.weaponClass == WeaponClass::Smg || def.weaponClass == WeaponClass::Shotgun) {
+        fs = drydock7::WeaponFeelSpec::makeCoastalSMG();
+    } else if (def.weaponClass == WeaponClass::Pistol) {
+        fs = drydock7::WeaponFeelSpec::makeTacticalPistol();
+    } else if (def.weaponClass == WeaponClass::Sniper) {
+        fs = drydock7::WeaponFeelSpec::makeBoltSniper();
+    }
+    fs.verticalKickDeg *= std::clamp(def.cameraKickScale, 0.5f, 1.8f);
+    fs.zKickbackMeters *= std::clamp(def.recoilPosScale, 0.5f, 1.8f);
+    fs.adsFovDeg = def.adsFovDeg;
+    return fs;
+}
+
+} // namespace
 
 void WeaponViewmodel::applyArsenalDef(u32 arsenalIdx, const WarzoneWeaponDef& def) noexcept {
     if (arsenalIdx >= kSlotCount) {
@@ -129,6 +149,9 @@ void WeaponViewmodel::configureArsenalSlot(u32 arsenalIdx, const WarzoneWeaponDe
     // Preserve authoritative Warzone ballistic ADS FOV (e.g. 22 deg for KATT-AMR 6x scope)
     m_slots[arsenalIdx].spec.adsFovDeg = def.adsFovDeg;
     std::snprintf(m_slots[arsenalIdx].nameBuf, sizeof(m_slots[arsenalIdx].nameBuf), "%.20s", def.displayName);
+    if (arsenalIdx == m_activeSlot) {
+        m_feelCtrl.setSpec(makeDrydockFeelSpec(def));
+    }
 }
 
 void WeaponViewmodel::equipLoadoutWeapon(u32 loadoutSlot, WarzoneWeaponId id) noexcept {
@@ -162,6 +185,8 @@ void WeaponViewmodel::equipLoadoutWeapon(u32 loadoutSlot, WarzoneWeaponId id) no
         m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.08f);
         m_posSpring.impulse({0.0f, 0.22f, -0.05f});
         m_rotSpring.impulse({-0.22f, 0.0f, 0.12f});
+        m_feelCtrl.setSpec(makeDrydockFeelSpec(WarzoneArsenal::getByIndex(m_activeSlot)));
+        m_feelCtrl.reset();
     }
 }
 
@@ -583,6 +608,8 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
                 const f32 rYaw = nextSignedRand(m_rngState);
                 const f32 rRoll = nextSignedRand(m_rngState);
 
+                m_feelCtrl.triggerShot(rSide);
+
                 m_posSpring.impulse(glm::vec3(rSide * 0.14f, 0.18f, 1.12f) * (adsMult * spec.recoilPosScale));
                 m_rotSpring.impulse(glm::vec3(1.06f, rYaw * 0.52f, rRoll * 0.72f) * (adsMult * spec.recoilRotScale));
 
@@ -619,6 +646,18 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
     m_animators[m_activeSlot].update(dt);
     const CameraBoneDelta& camD = m_animators[m_activeSlot].cameraBoneDelta();
     fps.setCameraBoneDelta(camD.eulerRad, camD.posOffset);
+
+    // Step drydock7 spring-damper WeaponFeelController for coastal recoil, ADS, & tactical sprint curves
+    drydock7::WeaponFeelInput feelIn{};
+    feelIn.moveSpeed01 = fps.speedNormalized();
+    feelIn.strafeInput = std::clamp(input.moveX, -1.0f, 1.0f);
+    feelIn.lookDeltaX = glm::degrees(input.lookDeltaX);
+    feelIn.lookDeltaY = glm::degrees(input.lookDeltaY);
+    feelIn.adsHeld = (targetAds > 0.5f);
+    feelIn.sprintHeld = fps.isSprinting() || fps.isTacSprinting();
+    feelIn.grounded = fps.isGrounded();
+    feelIn.crouching = fps.isCrouching();
+    m_feelOut = m_feelCtrl.update(dt, feelIn);
 
     m_posSpring.step(dt, spec.springStiffness, spec.springDamping);
     m_rotSpring.step(dt, spec.springStiffness * 0.92f, spec.springDamping * 0.90f);
@@ -670,9 +709,12 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
     const WeaponSpec& spec = m_slots[m_activeSlot].spec;
     const glm::mat4 camWorld = glm::inverse(fps.viewMatrix());
     glm::vec3 localPos = glm::mix(spec.hipPose, spec.adsPose, m_adsBlend);
+    // Layer drydock7 spring-damper Z kickback delta without disturbing GLB optic sight alignment
+    const f32 feelRestZ = drydock7::lerpf(m_feelCtrl.spec().hipOffset.z, m_feelCtrl.spec().adsOffset.z, m_feelOut.adsBlend);
+    const f32 feelZKick = std::clamp(m_feelOut.viewmodelPosition.z - feelRestZ, -0.02f, 0.08f);
     localPos.x += m_swayX * 0.35f + m_bobX + m_posSpring.value.x;
     localPos.y += m_swayY * 0.35f + m_bobY + m_posSpring.value.y;
-    localPos.z += m_posSpring.value.z;
+    localPos.z += m_posSpring.value.z + feelZKick * 0.65f;
 
     // Angled normal sprint offset
     localPos += glm::vec3(-0.045f, -0.045f, 0.03f) * m_sprintBlend;

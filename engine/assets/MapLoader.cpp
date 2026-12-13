@@ -1,4 +1,5 @@
 #include "engine/assets/MapLoader.hpp"
+#include "engine/assets/Drydock7Loader.hpp"
 #include "engine/assets/ProceduralArena.hpp"
 #include "engine/assets/TextureLoader.hpp"
 #include <glm/gtc/matrix_transform.hpp>
@@ -1567,6 +1568,7 @@ const char* MapLoader::mapDisplayName(GameMapId id) noexcept {
         case GameMapId::BlacksiteArena:   return "BLACKSITE";
         case GameMapId::PortTemperaBlitz: return "PORT TEMPERA";
         case GameMapId::DeltaFiringRange: return "BLACK SITE RANGE";
+        case GameMapId::Drydock7:         return "DRYDOCK-7";
         default:                          return "ARBOR VALE";
     }
 }
@@ -1577,6 +1579,7 @@ const char* MapLoader::mapShortTag(GameMapId id) noexcept {
         case GameMapId::BlacksiteArena:   return "CQB";
         case GameMapId::PortTemperaBlitz: return "BLZ";
         case GameMapId::DeltaFiringRange: return "RNG";
+        case GameMapId::Drydock7:         return "DD7";
         default:                          return "BR";
     }
 }
@@ -1587,6 +1590,7 @@ const char* MapLoader::mapModeLabel(GameMapId id) noexcept {
         case GameMapId::BlacksiteArena:   return "3-LANE CQB ARENA  |  8 HOSTILES";
         case GameMapId::PortTemperaBlitz: return "HARBOR BLITZ  |  10 HOSTILES";
         case GameMapId::DeltaFiringRange: return "FIRING RANGE  |  10M-100M LANES";
+        case GameMapId::Drydock7:         return "COASTAL 3-LANE  |  8 HOSTILES";
         default:                          return "BATTLE ROYALE";
     }
 }
@@ -1597,6 +1601,7 @@ const char* MapLoader::mapSizeLabel(GameMapId id) noexcept {
         case GameMapId::BlacksiteArena:   return "96X96M COMPOUND  |  TOWERS";
         case GameMapId::PortTemperaBlitz: return "150X150M HARBOR  |  FAST DROP";
         case GameMapId::DeltaFiringRange: return "108X28M BAY  |  LV.0-6 ARMOR";
+        case GameMapId::Drydock7:         return "54X34M DRYDOCK  |  TRENCH + GANTRY";
         default:                          return "320X320M";
     }
 }
@@ -1607,6 +1612,7 @@ const char* MapLoader::mapSubtitle(GameMapId id) noexcept {
         case GameMapId::BlacksiteArena:   return "CONCRETE TOWERS  -  CATWALKS";
         case GameMapId::PortTemperaBlitz: return "LIGHTHOUSE  -  DOCKS  -  FAST RING";
         case GameMapId::DeltaFiringRange: return "LV.0-6 ARMOR  -  RAILS  -  DPS/TTK";
+        case GameMapId::Drydock7:         return "3 LANES  -  TRENCH  -  GANTRY CATWALKS";
         default:                          return "TACTICAL COMBAT";
     }
 }
@@ -2024,6 +2030,14 @@ bool MapLoader::loadMap(GameMapId mapId,
         ProceduralArena::buildEnvironment(false, false, outScene, lmIdx);
         buildDeltaForceFiringRange(platform, astcSupported, lmIdx, outScene, outManifest);
         return true;
+    }
+
+    if (mapId == GameMapId::Drydock7) {
+        i32 lmIdx = defaultLightmapTexIdx;
+        ProceduralArena::buildEnvironment(false, false, outScene, lmIdx);
+        if (Drydock7Loader::load(platform, lmIdx, outScene, outManifest)) {
+            return true;
+        }
     }
 
     i32 lmIdx = defaultLightmapTexIdx;

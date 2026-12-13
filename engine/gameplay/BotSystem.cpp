@@ -1,4 +1,5 @@
 #include "engine/gameplay/BotSystem.hpp"
+#include "drydock7/CombatVFX.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -85,6 +86,9 @@ void BotSystem::init(const MapManifest& manifest,
         m_waypoints[i] = manifest.patrolWaypoints[i];
     }
 
+    m_navGraph = manifest.navGraph;
+    m_drydockData = manifest.drydockData;
+    m_isTeamSkirmish = manifest.isTeamSkirmish;
     m_worldHalfExtent = std::max(manifest.worldHalfExtent - 8.0f, 30.0f);
     m_activeBotCount = static_cast<u32>(std::min(activeBotCount, kMaxBots));
 
@@ -117,6 +121,7 @@ void BotSystem::resetMatch(PhysicsWorld& physics) noexcept {
         b.id = static_cast<i32>(i);
         copyLabel(b.name, sizeof(b.name), kCallsigns[i]);
         b.enabled = (i < m_activeBotCount);
+        b.maxArmor = (m_isTeamSkirmish || m_drydockData) ? 50.0f : 0.0f;
         b.aiTimer = static_cast<f32>(i) * 0.008f; // Staggered 20 Hz update cadence
 
         if (b.enabled) {
@@ -143,6 +148,7 @@ void BotSystem::spawnBotAt(BotEntity& bot, glm::vec3 spawnPos, u32 wpIdx) noexce
     bot.yaw = std::atan2(-spawnPos.x, -(20.0f - spawnPos.z));
     bot.targetYaw = bot.yaw;
     bot.hp = bot.maxHp;
+    bot.armor = bot.maxArmor;
     bot.crouchBlend = 0.0f;
     bot.deathBlend = 0.0f;
     bot.flinchTimer = 0.0f;
@@ -161,6 +167,7 @@ void BotSystem::spawnBotAt(BotEntity& bot, glm::vec3 spawnPos, u32 wpIdx) noexce
     bot.strafeTimer = 1.2f + nextRand01() * 1.4f;
     bot.losMemoryTimer = 0.0f;
     bot.waypointIdx = wpIdx;
+    bot.prevWaypointIdx = -1;
     bot.coverIdx = -1;
 }
 
@@ -211,7 +218,18 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
     }
 
     const f32 dmg = baseDmg * falloff;
-    bot.hp -= dmg;
+    const f32 armorBefore = bot.armor;
+    if (bot.armor > 0.0f) {
+        const f32 armAbsorb = std::min(bot.armor, dmg);
+        bot.armor -= armAbsorb;
+        const f32 bleedHp = dmg - armAbsorb;
+        bot.hp -= bleedHp;
+        if (armorBefore > 0.0f && bot.armor <= 0.0f) {
+            out.armorBroken = true;
+        }
+    } else {
+        bot.hp -= dmg;
+    }
     bot.flinchTimer = 0.14f;
     bot.lastKnownPlayerPos = playerPos;
     bot.losMemoryTimer = 4.0f;
@@ -248,7 +266,8 @@ ShotImpactOutcome BotSystem::applyPlayerShotHit(i32 botId,
     m_hitConfirm.active = true;
     m_hitConfirm.zone = zone;
     m_hitConfirm.lethal = out.lethal;
-    m_hitConfirm.duration = (out.headshot || out.lethal) ? 0.22f : 0.14f;
+    m_hitConfirm.armorBreak = out.armorBroken;
+    m_hitConfirm.duration = (out.headshot || out.lethal || out.armorBroken) ? 0.24f : 0.14f;
     m_hitConfirm.timer = m_hitConfirm.duration;
     return out;
 }
@@ -769,7 +788,35 @@ void BotSystem::update(f32 dt,
             }
 
             physics.syncBotCapsule(i, bot.pos, false);
-            // Battle Royale: eliminated combatants stay out until match reset; keep body visible 2.8s
+            if (m_isTeamSkirmish && bot.respawnTimer <= 0.0f) {
+                // Anti-spawn-trap skirmish respawn using DRYDOCK-7 OBB SpawnScorer (Team 0 North Base)
+                glm::vec3 bestSpawn = m_spawns[i % m_spawnCount];
+                if (m_drydockData && !m_drydockData->spawns.empty()) {
+                    const drydock7::Vec3 enemyArr[1] = {{playerPos.x, playerPos.y, playerPos.z}};
+                    std::array<drydock7::Vec3, kMaxBots> allyBuf{};
+                    size_t allyCnt = 0;
+                    for (u32 a = 0; a < m_activeBotCount; ++a) {
+                        if (a != i && m_bots[a].enabled && m_bots[a].state != BotState::Eliminated) {
+                            allyBuf[allyCnt++] = {m_bots[a].pos.x, m_bots[a].pos.y, m_bots[a].pos.z};
+                        }
+                    }
+                    drydock7::SpawnScore scores[8]{};
+                    const size_t n = drydock7::SpawnScorer::scoreTeamSpawns(
+                        *m_drydockData, 0, enemyArr, 1, allyBuf.data(), allyCnt, scores, 8);
+                    if (n > 0 && scores[0].spawnIndex >= 0) {
+                        const auto& sp = m_drydockData->spawns[static_cast<size_t>(scores[0].spawnIndex)];
+                        bestSpawn = {sp.position.x, sp.position.y + 0.10f, sp.position.z};
+                    }
+                }
+                const u32 wp = (m_waypointCount > 0) ? (static_cast<u32>(nextRand01() * m_waypointCount) % m_waypointCount) : 0u;
+                spawnBotAt(bot, bestSpawn, wp);
+                if (m_meshes.hasSkinnedRig) {
+                    m_animators[i].transitionTo(AnimClipState::Idle, 0.08f, true);
+                }
+                physics.syncBotCapsule(i, bot.pos, true);
+                continue;
+            }
+            // Battle Royale: keep body visible 2.8s after elimination
             if (bot.respawnTimer > 3.2f) {
                 emitBotVisualsAndHitboxes(bot, physics);
             } else {
@@ -806,6 +853,29 @@ void BotSystem::update(f32 dt,
                     bot.targetYaw = std::atan2(-desiredMove.x, -desiredMove.z);
                     moveSpeed = 4.6f;
                 }
+            } else if (!m_navGraph.empty()) {
+                // Traverse DRYDOCK-7 connected nav graph across 3 lanes, sunken trench, and gantry catwalks
+                const u32 curWp = bot.waypointIdx % static_cast<u32>(m_navGraph.size());
+                const glm::vec3 activeWp = m_navGraph[curWp].pos;
+                const glm::vec3 toWp(activeWp.x - bot.pos.x, 0.0f, activeWp.z - bot.pos.z);
+                const f32 dist = glm::length(toWp);
+                if (dist < 1.85f) {
+                    const auto& nbrs = m_navGraph[curWp].neighbors;
+                    if (!nbrs.empty()) {
+                        u32 pick = nbrs[static_cast<u32>(nextRand01() * static_cast<f32>(nbrs.size())) % nbrs.size()];
+                        if (nbrs.size() > 1 && static_cast<i32>(pick) == bot.prevWaypointIdx) {
+                            pick = nbrs[(static_cast<u32>(nextRand01() * static_cast<f32>(nbrs.size())) + 1u) % nbrs.size()];
+                        }
+                        bot.prevWaypointIdx = static_cast<i32>(curWp);
+                        bot.waypointIdx = pick;
+                    } else {
+                        bot.waypointIdx = (curWp + 1u) % static_cast<u32>(m_navGraph.size());
+                    }
+                } else {
+                    desiredMove = toWp / dist;
+                    bot.targetYaw = std::atan2(-desiredMove.x, -desiredMove.z);
+                }
+                moveSpeed = 3.7f;
             } else if (m_waypointCount > 0) {
                 const glm::vec3 wp = m_waypoints[bot.waypointIdx % m_waypointCount];
                 const f32 wpZoneDist = std::hypot(wp.x - safeZoneCenter.x, wp.z - safeZoneCenter.y);

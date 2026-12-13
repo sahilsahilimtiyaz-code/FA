@@ -44,7 +44,9 @@ struct BotHitVolume {
 
 struct TracerVertex {
     glm::vec3 pos;
+    glm::vec2 uv;
     glm::vec4 color;
+    f32 mode; // 0 = tracer ribbon, 1 = muzzle flame cone, 2 = 6-prong radial muzzle star, 3 = spark streak
 };
 
 struct ParticleVertex {
@@ -236,6 +238,26 @@ public:
 
     void teleportCharacter(glm::vec3 pos) noexcept;
 
+    // Zero-allocation ladder climb volumes (for gantry catwalks on DRYDOCK-7, etc.)
+    static constexpr size_t kMaxLadders = 8;
+    void clearLadders() noexcept { m_ladderCount = 0; }
+    void addLadderVolume(const AABB& bounds) noexcept {
+        if (m_ladderCount < kMaxLadders) {
+            m_ladders[m_ladderCount++] = bounds;
+        }
+    }
+    bool isNearLadder(glm::vec3 feetPos, f32 reachMeters = 0.95f) const noexcept {
+        for (size_t i = 0; i < m_ladderCount; ++i) {
+            const AABB& b = m_ladders[i];
+            if (feetPos.x >= b.min[0] - reachMeters && feetPos.x <= b.max[0] + reachMeters &&
+                feetPos.z >= b.min[2] - reachMeters && feetPos.z <= b.max[2] + reachMeters &&
+                feetPos.y >= b.min[1] - 0.35f && feetPos.y <= b.max[1] + 0.15f) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Mantle/Vault obstacle detector: checks waist-to-chest ledge & top clearance
     bool probeMantleLedge(glm::vec3 pos, glm::vec3 fwdDir, f32& outLedgeY, glm::vec3& outLandPos) const noexcept;
 
@@ -323,6 +345,8 @@ private:
     std::unique_ptr<Impl> m_impl;
 
     std::array<BotHitVolume, kMaxBotSlots> m_botHitVolumes{};
+    std::array<AABB, kMaxLadders> m_ladders{};
+    size_t m_ladderCount = 0;
 
     FixedFrameBuffer<TracerEffect> m_tracers;
     FixedFrameBuffer<ImpactSpark> m_sparks;

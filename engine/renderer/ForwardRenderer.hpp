@@ -342,6 +342,7 @@ private:
     u32 m_lastHlodSwapped = 0;
     f32 m_autoExposure = 1.18f;
     f32 m_prevTimeSec = 0.0f;
+    DrydockLightingParams m_coastalLighting{};
 };
 
 } // namespace g68

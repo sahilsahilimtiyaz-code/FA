@@ -7,6 +7,10 @@
 #include <string>
 #include <vector>
 
+namespace drydock7 {
+struct DrydockMapData;
+}
+
 namespace g68 {
 
 struct CoverNode {
@@ -46,9 +50,34 @@ enum class GameMapId : u8 {
     BlacksiteArena = 1,
     PortTemperaBlitz = 2,
     DeltaFiringRange = 3,
+    Drydock7 = 4,
 };
 
-static constexpr u32 kGameMapCount = 4;
+static constexpr u32 kGameMapCount = 5;
+
+struct DrydockLightingParams {
+    bool hasOverride = false;
+    glm::vec3 sunDir{0.44f, 0.81f, 0.39f};
+    glm::vec3 sunColor{1.0f, 0.96f, 0.88f};
+    f32 sunIntensity = 4.6f;
+    glm::vec3 skyHemisphere{0.46f, 0.72f, 0.98f};
+    glm::vec3 groundHemisphere{0.44f, 0.42f, 0.38f};
+    f32 ambientIntensity = 0.68f;
+    glm::vec3 fogColor{0.74f, 0.87f, 0.97f};
+    f32 fogDensity = 0.0085f;
+    f32 fogHeightFalloff = 0.14f;
+};
+
+struct NavGraphNode {
+    glm::vec3 pos{0.0f};
+    std::vector<u32> neighbors;
+};
+
+struct TeamSpawnInfo {
+    glm::vec3 pos{0.0f};
+    f32 yawRad = 0.0f;
+    i32 team = 0; // 0 = North, 1 = South
+};
 
 struct MapManifest {
     glm::vec3 playerSpawn{-28.0f, 1.0f, 76.0f};
@@ -66,6 +95,13 @@ struct MapManifest {
     std::vector<HlodCluster> hlodClusters;
     std::vector<PoiDescriptor> pois;
     std::vector<LootSpawnPoint> lootSpawns;
+    std::vector<NavGraphNode> navGraph;
+    std::vector<TeamSpawnInfo> teamSpawns;
+    DrydockLightingParams coastalLighting{};
+    std::shared_ptr<const drydock7::DrydockMapData> drydockData;
+    f32 playerEyeHeight = 1.8f;
+    bool useAntiSpawnTrap = false;
+    bool isTeamSkirmish = false;
     std::string lightmapPath;
 };
 

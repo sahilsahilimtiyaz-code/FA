@@ -295,17 +295,29 @@ void main() {
     vec3 nSample = texture(normalMap, inUv0).xyz * 2.0 - 1.0;
     vec3 N = normalize(T * nSample.x + B * nSample.y + Ngeom * nSample.z);
 
+    // Coastal Reflective Ocean Vista (surfaceClass == 6): scrolling dual-layer ripples + sharp sun glitter
+    if (surfaceClass > 5.5 && surfaceClass < 6.5 && !isViewmodel) {
+        highp vec2 wuv1 = inWorldPos.xz * 0.075 + vec2(frame.cameraPos.w * 0.045, frame.cameraPos.w * 0.028);
+        highp vec2 wuv2 = inWorldPos.xz * 0.135 - vec2(frame.cameraPos.w * 0.032, frame.cameraPos.w * 0.052);
+        vec3 wn1 = texture(normalMap, wuv1).xyz * 2.0 - 1.0;
+        vec3 wn2 = texture(normalMap, wuv2).xyz * 2.0 - 1.0;
+        vec3 wN = normalize(vec3((wn1.x + wn2.x) * 0.75, 1.0, (wn1.y + wn2.y) * 0.75));
+        N = normalize(mix(Ngeom, wN, 0.85));
+        roughness = 0.075;
+        metallic = 0.04;
+    }
+
     highp float distSq = max(dot(inViewVec, inViewVec), 0.0001);
     highp float invDist = inversesqrt(distSq);
     highp float viewDist = distSq * invDist;
     vec3 V = vec3(inViewVec * invDist);
     vec3 L = frame.sunDir.xyz;
 
-    // Micro-surface detail
+    // Micro-surface detail & coastal sunken-trench weathering
     if (surfaceClass < 0.5 && !isViewmodel) {
         float macro = fastBreakup2D(inWorldPos.xz * 0.085 + inWorldPos.y * 0.06);
-        float verticalDirt = smoothstep(2.4, 0.0, inWorldPos.y) * (1.0 - abs(Ngeom.y));
-        baseColor.rgb *= mix(0.92, 1.05, macro) * (1.0 - verticalDirt * 0.14);
+        float verticalDirt = smoothstep(2.4, -1.6, inWorldPos.y) * (1.0 - abs(Ngeom.y));
+        baseColor.rgb *= mix(0.91, 1.05, macro) * (1.0 - verticalDirt * 0.14);
         roughness = clamp(roughness + (macro - 0.5) * 0.10 + verticalDirt * 0.07, 0.08, 0.98);
     } else if (detailStr > 0.001) {
         highp vec2 grainCoord = (inObjPos.xz + vec2(inObjPos.y * 0.73, -inObjPos.y * 0.41)) * grainScale;
@@ -465,14 +477,17 @@ void main() {
 
     // Height-Attenuated Coastal Distance Haze (clear near/mid combat readability, azure haze over far structures/water)
     if (!isViewmodel) {
-        float fogDist = max(float(viewDist) - 28.0, 0.0);
-        float heightFalloff = exp(-max(inWorldPos.y, 0.0) * 0.052);
-        float fogDensity = 0.0022 + 0.0016 * heightFalloff;
-        float fogFactor = clamp(1.0 - exp(-fogDist * fogDensity), 0.0, 0.62);
+        float fogDist = max(float(viewDist) - 26.0, 0.0);
+        float heightFalloff = exp(-max(inWorldPos.y, 0.0) * 0.060);
+        float baseDensity = (frame.shCoeffs[3].w > 0.0005 && frame.shCoeffs[3].w < 0.1)
+            ? float(frame.shCoeffs[3].w) * 0.36
+            : 0.0022;
+        float fogDensity = baseDensity + 0.0016 * heightFalloff;
+        float fogFactor = clamp(1.0 - exp(-fogDist * fogDensity), 0.0, 0.68);
         float sunForward = pow(max(dot(-V, L), 0.0), 6.0);
         float sunHaloWide = pow(max(dot(-V, L), 0.0), 2.0);
-        vec3 aerialBlue = mix(frame.shCoeffs[3].rgb, vec3(0.54, 0.75, 0.93), 0.34);
-        vec3 fogColor = mix(aerialBlue, vec3(1.00, 0.93, 0.80), sunForward * 0.42 + sunHaloWide * 0.12);
+        vec3 aerialBlue = mix(frame.shCoeffs[3].rgb, vec3(0.54, 0.75, 0.93), 0.28);
+        vec3 fogColor = mix(aerialBlue, vec3(1.00, 0.94, 0.82), sunForward * 0.40 + sunHaloWide * 0.12);
         color = mix(color, fogColor, fogFactor);
     }
 

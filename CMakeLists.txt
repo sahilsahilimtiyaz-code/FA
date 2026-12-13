@@ -125,6 +125,7 @@ add_library(engine_core STATIC
     engine/assets/TextureLoader.cpp
     engine/assets/GltfLoader.cpp
     engine/assets/MapLoader.cpp
+    engine/assets/Drydock7Loader.cpp
     engine/assets/ProceduralArena.cpp
     engine/audio/AudioEngine.cpp
     engine/physics/PhysicsWorld.cpp
@@ -149,6 +150,7 @@ add_dependencies(engine_core g68_shaders)
 target_include_directories(engine_core
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/drydock7/include
 )
 
 target_include_directories(engine_core
@@ -260,4 +262,24 @@ else()
             COMMENT "Syncing project assets to desktop preview asset root"
         )
     endif()
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/drydock7/assets/maps/drydock7_map.json")
+        configure_file(
+            "${CMAKE_CURRENT_SOURCE_DIR}/drydock7/assets/maps/drydock7_map.json"
+            "${CMAKE_CURRENT_BINARY_DIR}/assets/maps/drydock7_map.json"
+            COPYONLY
+        )
+    endif()
+endif()
+
+# Synchronize DRYDOCK-7 SDK map JSON into Android assets and build desktop SDK tests
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/drydock7/assets/maps/drydock7_map.json")
+    configure_file(
+        "${CMAKE_CURRENT_SOURCE_DIR}/drydock7/assets/maps/drydock7_map.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/android/app/src/main/assets/maps/drydock7_map.json"
+        COPYONLY
+    )
+endif()
+
+if(NOT G68_ANDROID_APP AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/drydock7/CMakeLists.txt")
+    add_subdirectory(drydock7)
 endif()

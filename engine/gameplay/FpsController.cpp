@@ -12,7 +12,7 @@ void FpsController::reset(glm::vec3 spawnPos, f32 yawRadians) noexcept {
     m_slideVel = glm::vec3(0.0f);
     m_yaw = yawRadians;
     m_pitch = 0.0f;
-    m_eyeHeight = 1.68f;
+    m_eyeHeight = m_baseEyeHeight;
     m_currentFovDeg = 75.0f;
     m_adsFovTarget = 52.0f;
     m_walkPhase = 0.0f;
@@ -292,8 +292,16 @@ void FpsController::update(f32 dt, const InputState& input, PhysicsWorld& physic
         }
     }
 
+    // Smooth ladder ascent when moving forward against gantry ladders
+    bool onLadder = false;
+    glm::vec3 ladderVel(0.0f);
+    if (!m_mantling && !m_prone && input.moveY > 0.25f && physics.isNearLadder(m_position)) {
+        onLadder = true;
+        ladderVel = glm::vec3(m_desiredHorizVel.x * 0.45f, 4.45f, m_desiredHorizVel.z * 0.45f);
+    }
+
     physics.updateCharacter(dt, m_desiredHorizVel, wantsJump, m_crouching, m_slideVel,
-                            (m_slideTimer > 0.0f || m_diveTimer > 0.0f), m_prone, false, glm::vec3(0.0f));
+                            (m_slideTimer > 0.0f || m_diveTimer > 0.0f), m_prone, onLadder, ladderVel);
 
     m_position = physics.characterPosition();
     m_velocity = physics.characterVelocity();
@@ -307,7 +315,7 @@ void FpsController::update(f32 dt, const InputState& input, PhysicsWorld& physic
         m_landingVel -= (m_diveTimer > 0.0f) ? 1.10f : 0.72f;
     }
 
-    const f32 targetEye = m_prone ? 0.50f : ((m_slideTimer > 0.0f) ? 0.86f : (m_crouching ? 1.00f : 1.66f));
+    const f32 targetEye = m_prone ? 0.50f : ((m_slideTimer > 0.0f) ? 0.86f : (m_crouching ? 1.00f : m_baseEyeHeight));
     m_eyeHeight = glm::mix(m_eyeHeight, targetEye, 1.0f - std::exp(-14.0f * dt));
 
     const f32 targetFov = input.adsHeld ? m_adsFovTarget

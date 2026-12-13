@@ -1,7 +1,10 @@
 #include "engine/EngineApp.hpp"
 #include "engine/assets/ProceduralArena.hpp"
+#include "drydock7/CombatVFX.hpp"
+#include "drydock7/MapLoader.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -65,9 +68,9 @@ bool EngineApp::init(const PlatformServices& platform, bool preferDiscreteGpu, b
     }
     m_hudEditBackup = m_hudConfig;
 
-    m_selectedMapId = GameMapId::ArborValeBr;
-    m_loadedMapId = GameMapId::ArborValeBr;
-    beginAsyncLoad(GameMapId::ArborValeBr, AppScreen::Lobby);
+    m_selectedMapId = GameMapId::Drydock7;
+    m_loadedMapId = GameMapId::Drydock7;
+    beginAsyncLoad(GameMapId::Drydock7, AppScreen::Lobby);
 
     m_initialized = true;
     return true;
@@ -208,6 +211,10 @@ void EngineApp::computeLobbyCamera(glm::vec3& outPos, glm::vec3& outTarget) cons
             outTarget = glm::vec3(4.0f, 4.0f, 62.0f);
             outPos = outTarget + glm::vec3(std::cos(ang) * 42.0f, 16.0f, std::sin(ang) * 42.0f);
             break;
+        case GameMapId::Drydock7:
+            outTarget = glm::vec3(0.0f, 1.4f, 0.0f);
+            outPos = glm::vec3(std::cos(ang) * 28.0f, 11.5f, std::sin(ang) * 28.0f);
+            break;
         case GameMapId::ArborValeBr:
         default:
             outTarget = glm::vec3(0.0f, 4.5f, 14.0f);
@@ -315,9 +322,21 @@ void EngineApp::stepLoadingStage(f32 dt) {
         }
         case 3u: {
             m_physics.shutdown();
+            m_physics.clearLadders();
             if (!m_physics.init(m_pendingScene->collisionTriangles, m_manifest.playerSpawn)) {
                 m_platform->logError("EngineApp", "Failed to initialize Jolt PhysicsWorld");
             }
+            if (m_manifest.drydockData) {
+                for (const auto& col : m_manifest.drydockData->colliders) {
+                    if (col.isLadder) {
+                        m_physics.addLadderVolume({
+                            {col.aabb.min.x, col.aabb.min.y, col.aabb.min.z},
+                            {col.aabb.max.x, col.aabb.max.y, col.aabb.max.z}
+                        });
+                    }
+                }
+            }
+            m_fps.setBaseEyeHeight(m_manifest.playerEyeHeight);
             m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
 
             std::string rifleInspectJson;
@@ -355,6 +374,8 @@ void EngineApp::stepLoadingStage(f32 dt) {
                 introBanner = "PORT TEMPERA BLITZ - FAST ZONE";
             } else if (m_pendingMapId == GameMapId::BlacksiteArena) {
                 introBanner = "BLACKSITE ARENA - CQB SKIRMISH";
+            } else if (m_pendingMapId == GameMapId::Drydock7) {
+                introBanner = "DRYDOCK-7 - COASTAL BATTLEGROUND";
             }
             m_br.init(m_manifest, introBanner);
 
@@ -1000,7 +1021,36 @@ void EngineApp::tick(f32 dt, InputState& input) {
     if (!playerAlive) {
         m_playerRespawnTimer -= dt;
         if (m_playerRespawnTimer <= 0.0f) {
-            resetMatchForCurrentMap();
+            if (m_manifest.useAntiSpawnTrap && m_manifest.drydockData && !m_manifest.drydockData->spawns.empty()) {
+                glm::vec3 aliveBots[BotSystem::kMaxBots]{};
+                const size_t botCnt = m_bots.copyAlivePositions(aliveBots, BotSystem::kMaxBots);
+                std::array<drydock7::Vec3, BotSystem::kMaxBots> enemyPos{};
+                for (size_t i = 0; i < botCnt; ++i) {
+                    enemyPos[i] = {aliveBots[i].x, aliveBots[i].y, aliveBots[i].z};
+                }
+                drydock7::SpawnScore scores[8]{};
+                const size_t n = drydock7::SpawnScorer::scoreTeamSpawns(
+                    *m_manifest.drydockData, 1, enemyPos.data(), botCnt, nullptr, 0, scores, 8);
+                if (n > 0 && scores[0].spawnIndex >= 0) {
+                    const auto& sp = m_manifest.drydockData->spawns[static_cast<size_t>(scores[0].spawnIndex)];
+                    m_manifest.playerSpawn = {sp.position.x, sp.position.y + 0.10f, sp.position.z};
+                    m_manifest.playerSpawnYaw = std::atan2(m_manifest.playerSpawn.x, m_manifest.playerSpawn.z);
+                }
+            }
+            if (m_manifest.isTeamSkirmish) {
+                m_playerHealth = kPlayerMaxHp;
+                m_playerArmor = 100.0f;
+                m_armorPlatesReserve = 2u;
+                m_timeSinceLastHit = 10.0f;
+                m_damageVignettePulse = 0.0f;
+                m_armorBrokenBannerTimer = 0.0f;
+                m_damageIndicators.clear();
+                m_physics.teleportCharacter(m_manifest.playerSpawn);
+                m_fps.reset(m_manifest.playerSpawn, m_manifest.playerSpawnYaw);
+                m_viewmodel.refillAllAmmo();
+            } else {
+                resetMatchForCurrentMap();
+            }
         }
     } else {
         if (m_br.isVictory()) {
@@ -1378,7 +1428,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
                         }
                         if (rr.targetDowned && !playedKillSfx) {
                             m_audio.play(SoundId::KillConfirm, 0.86f, 1.0f);
-                            pushXpPopup("+100 ELIMINATION");
+                            pushXpPopup("+250 XP ELIMINATION");
                             playedKillSfx = true;
                         }
                     }
@@ -1424,17 +1474,22 @@ void EngineApp::tick(f32 dt, InputState& input) {
                     tmpSpec, ev.weaponName, m_physics.characterPosition(), ev.shotDir);
                 if (res.hitBot) {
                     m_physics.spawnBotHitSparks(ev.hitPos, ev.hitNormal, res.headshot);
+                    if (res.armorBroken) {
+                        m_audio.play(SoundId::ArmorCrack, 0.94f, 1.0f);
+                        m_hitMarkerArmorBreakTimer = 0.30f;
+                        pushXpPopup("+50 XP ARMOR BREAK");
+                    }
                     if (res.headshot && !playedHead) {
                         m_audio.play(SoundId::HitHeadshot, 0.92f, 1.0f);
-                        pushXpPopup("+25 HEADSHOT");
+                        pushXpPopup("+25 XP HEADSHOT");
                         playedHead = true;
-                    } else if (!playedBody) {
+                    } else if (!playedBody && !res.armorBroken) {
                         m_audio.play(SoundId::HitBody, 0.78f, 1.0f);
                         playedBody = true;
                     }
                     if (res.lethal && !playedKill) {
                         m_audio.play(SoundId::KillConfirm, 0.85f, 1.0f);
-                        pushXpPopup("+100 ELIMINATION");
+                        pushXpPopup("+250 XP ELIMINATION");
                         playedKill = true;
                     }
                 }
@@ -1657,7 +1712,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
     combat.swapFlash = m_swapFlash;
     combat.inspectFlash = m_inspectFlash;
     combat.qualityFlash = m_qualityFlash;
-    combat.hitMarkerArmorBreak = (m_hitMarkerArmorBreakTimer > 0.0f);
+    combat.hitMarkerArmorBreak = (m_hitMarkerArmorBreakTimer > 0.0f) || m_bots.hitConfirm().armorBreak;
     combat.xpPopups = m_xpPopups;
     combat.xpPopupCount = kMaxXpPopups;
     combat.damageArcs = m_damageIndicators.data();

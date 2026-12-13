@@ -69,6 +69,12 @@ jobs:
           rm -f android/gradle.properties.ci
           cat android/gradle.properties
 
+      - name: Build & run DRYDOCK-7 SDK tests
+        run: |
+          cmake -S drydock7 -B build-dd7
+          cmake --build build-dd7 -j
+          ./build-dd7/drydock7_test
+
       - name: Build native C++20 engine & compile SPIR-V shaders
         working-directory: android
         run: |

@@ -11,6 +11,9 @@ namespace g68 {
 class FpsController {
 public:
     void reset(glm::vec3 spawnPos = {0.0f, 0.0f, 11.5f}, f32 yawRadians = 0.0f) noexcept;
+    void setBaseEyeHeight(f32 eyeHeightMeters) noexcept {
+        m_baseEyeHeight = std::clamp(eyeHeightMeters, 1.4f, 2.0f);
+    }
     void update(f32 dt, const InputState& input, PhysicsWorld& physics) noexcept;
 
     void addCameraKick(f32 pitchRad, f32 yawRad, f32 rollRad) noexcept;
@@ -62,7 +65,8 @@ private:
 
     f32 m_yaw = 0.0f;
     f32 m_pitch = 0.0f;
-    f32 m_eyeHeight = 1.68f;
+    f32 m_baseEyeHeight = 1.80f;
+    f32 m_eyeHeight = 1.80f;
     f32 m_currentFovDeg = 75.0f;
     f32 m_adsFovTarget = 52.0f;
     f32 m_walkPhase = 0.0f;

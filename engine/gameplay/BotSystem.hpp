@@ -23,6 +23,7 @@ struct HitConfirmEvent {
     bool active = false;
     HitZone zone = HitZone::None;
     bool lethal = false;
+    bool armorBreak = false;
     f32 timer = 0.0f;
     f32 duration = 0.14f;
 };
@@ -64,6 +65,8 @@ struct BotEntity {
     f32 targetYaw = 0.0f;
     f32 hp = 100.0f;
     f32 maxHp = 100.0f;
+    f32 armor = 0.0f;
+    f32 maxArmor = 0.0f;
 
     f32 crouchBlend = 0.0f;
     f32 walkPhase = 0.0f;
@@ -87,6 +90,7 @@ struct BotEntity {
     f32 losMemoryTimer = 0.0f;
 
     u32 waypointIdx = 0;
+    i32 prevWaypointIdx = -1;
     i32 coverIdx = -1;
     glm::vec3 lastKnownPlayerPos{0.0f};
 };
@@ -95,6 +99,7 @@ struct ShotImpactOutcome {
     bool hitBot = false;
     bool headshot = false;
     bool lethal = false;
+    bool armorBroken = false;
     f32 damageApplied = 0.0f;
 };
 
@@ -167,6 +172,15 @@ public:
     u32 aliveBotCount() const noexcept { return m_aliveBots; }
     u32 activeBotSlotCount() const noexcept { return m_activeBotCount; }
     u32 playerKills() const noexcept { return m_playerKills; }
+    size_t copyAlivePositions(glm::vec3* outPos, size_t maxOut) const noexcept {
+        size_t n = 0;
+        for (u32 i = 0; i < m_activeBotCount && n < maxOut; ++i) {
+            if (m_bots[i].enabled && m_bots[i].state != BotState::Eliminated) {
+                outPos[n++] = m_bots[i].pos;
+            }
+        }
+        return n;
+    }
 
 private:
     static constexpr size_t kMaxSpawns = 16;
@@ -191,6 +205,9 @@ private:
     u32 m_coverCount = 0;
     std::array<glm::vec3, kMaxWaypoints> m_waypoints{};
     u32 m_waypointCount = 0;
+    std::vector<NavGraphNode> m_navGraph;
+    std::shared_ptr<const drydock7::DrydockMapData> m_drydockData;
+    bool m_isTeamSkirmish = false;
     f32 m_worldHalfExtent = 152.0f;
 
     BotMeshIndices m_meshes{};

@@ -1,7 +1,9 @@
 #version 450
 
 layout(location = 0) in vec3 inPos;
-layout(location = 1) in vec4 inColor;
+layout(location = 1) in vec2 inUv;
+layout(location = 2) in vec4 inColor;
+layout(location = 3) in float inMode;
 
 layout(std140, set = 0, binding = 0) uniform FrameUBO {
     mat4 viewProj;
@@ -25,9 +27,15 @@ layout(std140, set = 0, binding = 0) uniform FrameUBO {
     vec4 temporalParams;
 } frame;
 
-layout(location = 0) out vec4 outColor;
+layout(location = 0) out vec2 outUv;
+layout(location = 1) out vec4 outColor;
+layout(location = 2) flat out float outMode;
+layout(location = 3) out float outTimeSeed;
 
 void main() {
     gl_Position = frame.preTransform * (frame.viewProj * vec4(inPos, 1.0));
+    outUv = inUv;
     outColor = inColor;
+    outMode = inMode;
+    outTimeSeed = fract(frame.cameraPos.w * 17.3);
 }

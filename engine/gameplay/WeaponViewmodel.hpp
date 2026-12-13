@@ -6,6 +6,7 @@
 #include "engine/animation/SkeletalAnimator.hpp"
 #include "engine/gameplay/FpsController.hpp"
 #include "engine/gameplay/WarzoneArsenal.hpp"
+#include "drydock7/WeaponFeel.hpp"
 #include <glm/glm.hpp>
 #include <array>
 
@@ -170,6 +171,7 @@ public:
     u32 reserveAmmo() const noexcept { return m_slots[m_activeSlot].reserveAmmo; }
     f32 swayX() const noexcept { return m_swayX; }
     f32 swayY() const noexcept { return m_swayY; }
+    const drydock7::WeaponFeelOutput& weaponFeel() const noexcept { return m_feelOut; }
 
     bool firedThisFrame() const noexcept { return m_firedThisFrame; }
     bool dryFireJustTriggered() const noexcept { return m_dryFireTriggered; }
@@ -216,6 +218,8 @@ private:
     WeaponState m_state = WeaponState::Ready;
     SpringVec3 m_posSpring{};
     SpringVec3 m_rotSpring{}; // x = pitch, y = yaw, z = roll (radians)
+    drydock7::WeaponFeelController m_feelCtrl{};
+    drydock7::WeaponFeelOutput m_feelOut{};
 
     static constexpr f32 kPlateDurationSec = 1.35f;
 

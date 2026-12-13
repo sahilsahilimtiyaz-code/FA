@@ -291,6 +291,7 @@ bool ForwardRenderer::uploadWorldScene(const LoadedSceneData& sceneData, const M
     }
 
     m_hlodProxies = sceneData.hlodProxies;
+    m_coastalLighting = manifest.coastalLighting;
     for (u32 s = 0; s < LoadedSceneData::kMaxWeaponSlots; ++s) {
         m_weaponSlotParts[s] = sceneData.weaponSlots[s].parts;
     }
@@ -2170,14 +2171,16 @@ bool ForwardRenderer::createPipelines(const PlatformServices& platform) {
     // 3. Tracer / Impact Spark / Muzzle Flash pipeline (additive-alpha blended, depth-tested, no depth write)
     {
         VkVertexInputBindingDescription bind{0, sizeof(TracerVertex), VK_VERTEX_INPUT_RATE_VERTEX};
-        VkVertexInputAttributeDescription attrs[2] = {
+        VkVertexInputAttributeDescription attrs[4] = {
             {0, 0, VK_FORMAT_R32G32B32_SFLOAT,    offsetof(TracerVertex, pos)},
-            {1, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(TracerVertex, color)},
+            {1, 0, VK_FORMAT_R32G32_SFLOAT,       offsetof(TracerVertex, uv)},
+            {2, 0, VK_FORMAT_R32G32B32A32_SFLOAT, offsetof(TracerVertex, color)},
+            {3, 0, VK_FORMAT_R32_SFLOAT,          offsetof(TracerVertex, mode)},
         };
         VkPipelineVertexInputStateCreateInfo vi{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
         vi.vertexBindingDescriptionCount = 1;
         vi.pVertexBindingDescriptions = &bind;
-        vi.vertexAttributeDescriptionCount = 2;
+        vi.vertexAttributeDescriptionCount = 4;
         vi.pVertexAttributeDescriptions = attrs;
 
         VkPipelineRasterizationStateCreateInfo rast{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
@@ -2529,8 +2532,10 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     const glm::mat4 invViewProj = glm::inverse(viewProj);
     const glm::mat4 unjitteredInvVP = glm::inverse(unjitteredVP);
 
-    // Bright coastal midday sun (~55 deg elevation, Rebirth Island style) 2-cascade texel-snapped directional CSM
-    const glm::vec3 sunDir = glm::normalize(glm::vec3(0.42f, 0.82f, 0.39f));
+    // Bright coastal midday sun (~55 deg elevation, Rebirth Island / DRYDOCK-7 style) 2-cascade CSM
+    const glm::vec3 sunDir = m_coastalLighting.hasOverride
+        ? glm::normalize(m_coastalLighting.sunDir)
+        : glm::normalize(glm::vec3(0.42f, 0.82f, 0.39f));
     auto computeShadowCascade = [&](f32 halfExtent, f32 forwardOffset) -> glm::mat4 {
         const glm::vec3 rawFocus = eyePos + camForward * forwardOffset;
         const f32 shadowTexelWorld = (halfExtent * 2.0f) / static_cast<f32>(std::max(1u, m_quality.shadowMapResolution));
@@ -2844,18 +2849,46 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     std::memcpy(ubo.lightViewProjFar, &lightViewProjFar[0][0], sizeof(f32) * 16);
 
     ubo.cameraPos[0] = eyePos.x; ubo.cameraPos[1] = eyePos.y; ubo.cameraPos[2] = eyePos.z; ubo.cameraPos[3] = timeSec;
-    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 5.15f;
+    if (m_coastalLighting.hasOverride) {
+        ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z;
+        ubo.sunDir[3] = m_coastalLighting.sunIntensity;
 
-    ubo.sunColor[0] = 1.00f;
-    ubo.sunColor[1] = 0.96f;
-    ubo.sunColor[2] = 0.89f;
-    ubo.sunColor[3] = glm::mix(0.92f, 1.10f, indoorFactor); // Cool interior ambient lift when under cover
+        ubo.sunColor[0] = m_coastalLighting.sunColor.r;
+        ubo.sunColor[1] = m_coastalLighting.sunColor.g;
+        ubo.sunColor[2] = m_coastalLighting.sunColor.b;
+        ubo.sunColor[3] = glm::mix(m_coastalLighting.ambientIntensity + 0.14f,
+                                   m_coastalLighting.ambientIntensity + 0.32f, indoorFactor);
 
-    // Coastal midday SH sky/ground/horizon/haze palette (azure sky + sunlit concrete bounce + coastal sea mist)
-    ubo.shCoeffs[0][0] = 0.22f; ubo.shCoeffs[0][1] = 0.56f; ubo.shCoeffs[0][2] = 0.96f; ubo.shCoeffs[0][3] = 1.0f;
-    ubo.shCoeffs[1][0] = 0.24f; ubo.shCoeffs[1][1] = 0.23f; ubo.shCoeffs[1][2] = 0.20f; ubo.shCoeffs[1][3] = 1.0f;
-    ubo.shCoeffs[2][0] = 0.52f; ubo.shCoeffs[2][1] = 0.72f; ubo.shCoeffs[2][2] = 0.90f; ubo.shCoeffs[2][3] = 1.0f;
-    ubo.shCoeffs[3][0] = 0.58f; ubo.shCoeffs[3][1] = 0.76f; ubo.shCoeffs[3][2] = 0.92f; ubo.shCoeffs[3][3] = 1.0f;
+        ubo.shCoeffs[0][0] = m_coastalLighting.skyHemisphere.r;
+        ubo.shCoeffs[0][1] = m_coastalLighting.skyHemisphere.g;
+        ubo.shCoeffs[0][2] = m_coastalLighting.skyHemisphere.b;
+        ubo.shCoeffs[0][3] = 1.0f;
+        ubo.shCoeffs[1][0] = m_coastalLighting.groundHemisphere.r * 0.65f;
+        ubo.shCoeffs[1][1] = m_coastalLighting.groundHemisphere.g * 0.65f;
+        ubo.shCoeffs[1][2] = m_coastalLighting.groundHemisphere.b * 0.65f;
+        ubo.shCoeffs[1][3] = 1.0f;
+        ubo.shCoeffs[2][0] = glm::mix(m_coastalLighting.skyHemisphere.r, m_coastalLighting.fogColor.r, 0.55f);
+        ubo.shCoeffs[2][1] = glm::mix(m_coastalLighting.skyHemisphere.g, m_coastalLighting.fogColor.g, 0.55f);
+        ubo.shCoeffs[2][2] = glm::mix(m_coastalLighting.skyHemisphere.b, m_coastalLighting.fogColor.b, 0.55f);
+        ubo.shCoeffs[2][3] = 1.0f;
+        ubo.shCoeffs[3][0] = m_coastalLighting.fogColor.r;
+        ubo.shCoeffs[3][1] = m_coastalLighting.fogColor.g;
+        ubo.shCoeffs[3][2] = m_coastalLighting.fogColor.b;
+        ubo.shCoeffs[3][3] = m_coastalLighting.fogDensity;
+    } else {
+        ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 5.15f;
+
+        ubo.sunColor[0] = 1.00f;
+        ubo.sunColor[1] = 0.96f;
+        ubo.sunColor[2] = 0.89f;
+        ubo.sunColor[3] = glm::mix(0.92f, 1.10f, indoorFactor); // Cool interior ambient lift when under cover
+
+        // Coastal midday SH sky/ground/horizon/haze palette (azure sky + sunlit concrete bounce + coastal sea mist)
+        ubo.shCoeffs[0][0] = 0.22f; ubo.shCoeffs[0][1] = 0.56f; ubo.shCoeffs[0][2] = 0.96f; ubo.shCoeffs[0][3] = 1.0f;
+        ubo.shCoeffs[1][0] = 0.24f; ubo.shCoeffs[1][1] = 0.23f; ubo.shCoeffs[1][2] = 0.20f; ubo.shCoeffs[1][3] = 1.0f;
+        ubo.shCoeffs[2][0] = 0.52f; ubo.shCoeffs[2][1] = 0.72f; ubo.shCoeffs[2][2] = 0.90f; ubo.shCoeffs[2][3] = 1.0f;
+        ubo.shCoeffs[3][0] = 0.58f; ubo.shCoeffs[3][1] = 0.76f; ubo.shCoeffs[3][2] = 0.92f; ubo.shCoeffs[3][3] = 1.0f;
+    }
 
     const glm::vec3 zh3Axis = glm::normalize(sunDir * 0.65f + glm::vec3(0.0f, 0.75f, 0.0f));
     ubo.shZH3[0] = zh3Axis.x;
@@ -3333,7 +3366,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                 glm::vec4 threshParams;
             } bdPc{
                 {1.0f / static_cast<f32>(m_offscreenExtent.width), 1.0f / static_cast<f32>(m_offscreenExtent.height), 0.0f, 0.0f},
-                {1.28f, 0.52f, 10.0f, 0.0f}
+                {1.22f, 0.48f, 10.0f, 0.0f}
             };
             vkCmdPushConstants(cmd, m_bloomPipeLayout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof(bdPc), &bdPc);
             vkCmdDraw(cmd, 3, 1, 0, 0);
@@ -3428,7 +3461,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             },
             {
                 resolveFlags,
-                (drawWorld3D && m_quality.bloomEnabled) ? 0.30f : 0.0f,
+                (drawWorld3D && m_quality.bloomEnabled) ? 0.25f : 0.0f,
                 (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored) ? 0.70f : 0.0f,
                 (scopeBlend > 0.01f) ? swayPx : rotBlurX
             },

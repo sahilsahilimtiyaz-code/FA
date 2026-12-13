@@ -1,0 +1,626 @@
+{
+  "schemaVersion": "1.0.0",
+  "mapId": "drydock7",
+  "name": "DRYDOCK-7",
+  "theme": "Coastal Battle Royale Midday (Rebirth Island Style)",
+  "coordinateSystem": "RightHanded_YUp",
+  "bounds": {
+    "minX": -17.0,
+    "maxX": 17.0,
+    "minY": -2.0,
+    "maxY": 12.0,
+    "minZ": -27.0,
+    "maxZ": 27.0,
+    "widthMeters": 34.0,
+    "lengthMeters": 54.0
+  },
+  "metrics": {
+    "playerEyeHeight": 1.8,
+    "playerRadius": 0.42,
+    "crouchCoverHeight": 1.1,
+    "fullCoverHeight": 2.2,
+    "catwalkDeckHeight": 3.4,
+    "trenchFloorDepth": -1.6
+  },
+  "lighting": {
+    "sunDirection": [0.44, 0.81, 0.39],
+    "sunColor": [1.0, 0.96, 0.88],
+    "sunIntensity": 4.6,
+    "skyHemisphereColor": [0.46, 0.72, 0.98],
+    "groundHemisphereColor": [0.44, 0.42, 0.38],
+    "ambientIntensity": 0.68,
+    "fogColor": [0.74, 0.87, 0.97],
+    "fogDensity": 0.0085,
+    "fogHeightFalloff": 0.14
+  },
+  "materials": [
+    { "id": "concrete_weathered",        "albedo": [0.68, 0.66, 0.61], "metallic": 0.0,  "roughness": 0.86, "surfaceType": "concrete" },
+    { "id": "concrete_trench",           "albedo": [0.54, 0.55, 0.53], "metallic": 0.0,  "roughness": 0.82, "surfaceType": "concrete" },
+    { "id": "brick_coastal_pier",        "albedo": [0.58, 0.34, 0.27], "metallic": 0.0,  "roughness": 0.84, "surfaceType": "brick"    },
+    { "id": "steel_painted_industrial",  "albedo": [0.22, 0.43, 0.50], "metallic": 0.68, "roughness": 0.44, "surfaceType": "metal"    },
+    { "id": "steel_gantry_grating",      "albedo": [0.38, 0.42, 0.46], "metallic": 0.82, "roughness": 0.38, "surfaceType": "metal"    },
+    { "id": "corrugated_galvanized",     "albedo": [0.58, 0.63, 0.67], "metallic": 0.78, "roughness": 0.36, "surfaceType": "metal"    },
+    { "id": "corrugated_container_teal", "albedo": [0.16, 0.46, 0.52], "metallic": 0.62, "roughness": 0.46, "surfaceType": "metal"    },
+    { "id": "corrugated_container_rust", "albedo": [0.56, 0.26, 0.18], "metallic": 0.52, "roughness": 0.56, "surfaceType": "metal"    },
+    { "id": "canvas_olive_drab",         "albedo": [0.36, 0.41, 0.26], "metallic": 0.0,  "roughness": 0.92, "surfaceType": "fabric"   },
+    { "id": "wood_crate",                "albedo": [0.56, 0.41, 0.24], "metallic": 0.0,  "roughness": 0.78, "surfaceType": "wood"     },
+    { "id": "sandbag_burlap",            "albedo": [0.64, 0.57, 0.43], "metallic": 0.0,  "roughness": 0.94, "surfaceType": "dirt"     },
+    { "id": "forklift_yellow",           "albedo": [0.82, 0.62, 0.14], "metallic": 0.55, "roughness": 0.42, "surfaceType": "metal"    },
+    { "id": "ocean_coastal_water",       "albedo": [0.10, 0.44, 0.64], "metallic": 0.05, "roughness": 0.08, "surfaceType": "water"    }
+  ],
+  "staticGeometry": [
+    {
+      "id": "deck_north_yard",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [0.0, -0.25, -14.5],
+      "size": [34.0, 0.5, 25.0],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "deck_south_yard",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [0.0, -0.25, 14.5],
+      "size": [34.0, 0.5, 25.0],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "deck_west_pier_strip",
+      "zone": "west_pier",
+      "shape": "box",
+      "position": [-15.25, -0.24, 0.0],
+      "size": [3.5, 0.5, 54.0],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "brick_coastal_pier",
+      "collidable": true
+    },
+    {
+      "id": "deck_west_pier_promenade",
+      "zone": "west_pier",
+      "shape": "box",
+      "position": [-12.5, -0.245, 0.0],
+      "size": [4.0, 0.49, 44.0],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "brick_coastal_pier",
+      "collidable": true
+    },
+    {
+      "id": "deck_east_yard_bridge",
+      "zone": "east_yard",
+      "shape": "box",
+      "position": [15.25, -0.25, 0.0],
+      "size": [3.5, 0.5, 4.0],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "trench_floor_main",
+      "zone": "sunken_trench",
+      "shape": "box",
+      "position": [0.0, -1.85, 0.0],
+      "size": [27.0, 0.5, 4.4],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "trench_wall_north_west",
+      "zone": "sunken_trench",
+      "shape": "box",
+      "position": [-8.0, -0.8, -2.1],
+      "size": [11.0, 1.6, 0.35],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "trench_wall_north_east",
+      "zone": "sunken_trench",
+      "shape": "box",
+      "position": [8.0, -0.8, -2.1],
+      "size": [11.0, 1.6, 0.35],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "trench_wall_south_west",
+      "zone": "sunken_trench",
+      "shape": "box",
+      "position": [-8.0, -0.8, 2.1],
+      "size": [11.0, 1.6, 0.35],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "trench_wall_south_east",
+      "zone": "sunken_trench",
+      "shape": "box",
+      "position": [8.0, -0.8, 2.1],
+      "size": [11.0, 1.6, 0.35],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "trench_ramp_west_lane",
+      "zone": "sunken_trench",
+      "shape": "ramp",
+      "position": [-12.0, -0.8, 0.0],
+      "size": [4.6, 1.6, 3.6],
+      "rotationDeg": [0.0, 0.0, -19.2],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "trench_ramp_east_lane",
+      "zone": "sunken_trench",
+      "shape": "ramp",
+      "position": [12.0, -0.8, 0.0],
+      "size": [4.6, 1.6, 3.6],
+      "rotationDeg": [0.0, 0.0, 19.2],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "trench_ramp_mid_north",
+      "zone": "sunken_trench",
+      "shape": "ramp",
+      "position": [0.0, -0.8, -4.1],
+      "size": [3.2, 1.6, 4.4],
+      "rotationDeg": [20.0, 0.0, 0.0],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "trench_ramp_mid_south",
+      "zone": "sunken_trench",
+      "shape": "ramp",
+      "position": [0.0, -0.8, 4.1],
+      "size": [3.2, 1.6, 4.4],
+      "rotationDeg": [-20.0, 0.0, 0.0],
+      "materialId": "concrete_trench",
+      "collidable": true
+    },
+    {
+      "id": "perimeter_north_wall",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [0.0, 2.2, -26.8],
+      "size": [34.0, 4.4, 0.4],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "perimeter_south_wall",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [0.0, 2.2, 26.8],
+      "size": [34.0, 4.4, 0.4],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "perimeter_east_fence_wall",
+      "zone": "east_yard",
+      "shape": "box",
+      "position": [16.8, 1.8, 0.0],
+      "size": [0.4, 3.6, 54.0],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "west_pier_seawall_curb",
+      "zone": "west_pier",
+      "shape": "box",
+      "position": [-16.85, 0.55, 0.0],
+      "size": [0.3, 1.1, 54.0],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "brick_coastal_pier",
+      "collidable": true
+    },
+
+    {
+      "id": "north_radar_office_core",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [0.0, 2.0, -23.4],
+      "size": [14.0, 4.0, 4.8],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "north_radar_dish_pedestal",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [-2.2, 4.8, -23.4],
+      "size": [2.2, 1.6, 2.2],
+      "rotationDeg": [0.0, 15.0, 0.0],
+      "materialId": "steel_painted_industrial",
+      "collidable": true
+    },
+    {
+      "id": "north_blast_wall_L_west_front",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [-7.4, 1.25, -18.8],
+      "size": [5.2, 2.5, 0.55],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "north_blast_wall_L_west_return",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [-9.75, 1.25, -20.6],
+      "size": [0.55, 2.5, 3.6],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "north_blast_wall_L_east_front",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [7.4, 1.25, -18.8],
+      "size": [5.2, 2.5, 0.55],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "north_blast_wall_L_east_return",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [9.75, 1.25, -20.6],
+      "size": [0.55, 2.5, 3.6],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "north_blast_baffle_center",
+      "zone": "north_base",
+      "shape": "box",
+      "position": [0.0, 1.25, -18.2],
+      "size": [5.6, 2.5, 0.55],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "north_gantry_catwalk_deck",
+      "zone": "north_high_ground",
+      "shape": "box",
+      "position": [0.0, 3.3, -15.6],
+      "size": [18.0, 0.2, 2.4],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "steel_gantry_grating",
+      "collidable": true
+    },
+    {
+      "id": "north_gantry_parapet_front",
+      "zone": "north_high_ground",
+      "shape": "box",
+      "position": [0.0, 3.95, -14.48],
+      "size": [18.0, 1.1, 0.16],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "steel_painted_industrial",
+      "collidable": true
+    },
+    {
+      "id": "north_gantry_stair_ramp_west",
+      "zone": "north_high_ground",
+      "shape": "ramp",
+      "position": [-11.4, 1.7, -15.6],
+      "size": [5.2, 3.4, 1.8],
+      "rotationDeg": [0.0, 0.0, 33.2],
+      "materialId": "steel_gantry_grating",
+      "collidable": true
+    },
+    {
+      "id": "north_gantry_ladder_east",
+      "zone": "north_high_ground",
+      "shape": "ladder",
+      "position": [9.1, 1.7, -15.6],
+      "size": [0.25, 3.4, 0.9],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "steel_gantry_grating",
+      "collidable": true
+    },
+
+    {
+      "id": "south_customs_shed_core",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [0.0, 2.1, 23.4],
+      "size": [14.4, 4.2, 4.8],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "corrugated_galvanized",
+      "collidable": true
+    },
+    {
+      "id": "south_customs_roof_truss",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [0.0, 4.35, 23.4],
+      "size": [15.0, 0.35, 5.4],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "steel_painted_industrial",
+      "collidable": true
+    },
+    {
+      "id": "south_blast_wall_L_west_front",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [-7.4, 1.25, 18.8],
+      "size": [5.2, 2.5, 0.55],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "south_blast_wall_L_west_return",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [-9.75, 1.25, 20.6],
+      "size": [0.55, 2.5, 3.6],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "south_blast_wall_L_east_front",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [7.4, 1.25, 18.8],
+      "size": [5.2, 2.5, 0.55],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "south_blast_wall_L_east_return",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [9.75, 1.25, 20.6],
+      "size": [0.55, 2.5, 3.6],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "south_blast_baffle_center",
+      "zone": "south_base",
+      "shape": "box",
+      "position": [0.0, 1.25, 18.2],
+      "size": [5.6, 2.5, 0.55],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "south_gantry_catwalk_deck",
+      "zone": "south_high_ground",
+      "shape": "box",
+      "position": [0.0, 3.3, 15.6],
+      "size": [18.0, 0.2, 2.4],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "steel_gantry_grating",
+      "collidable": true
+    },
+    {
+      "id": "south_gantry_parapet_front",
+      "zone": "south_high_ground",
+      "shape": "box",
+      "position": [0.0, 3.95, 14.48],
+      "size": [18.0, 1.1, 0.16],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "steel_painted_industrial",
+      "collidable": true
+    },
+    {
+      "id": "south_gantry_stair_ramp_east",
+      "zone": "south_high_ground",
+      "shape": "ramp",
+      "position": [11.4, 1.7, 15.6],
+      "size": [5.2, 3.4, 1.8],
+      "rotationDeg": [0.0, 0.0, -33.2],
+      "materialId": "steel_gantry_grating",
+      "collidable": true
+    },
+    {
+      "id": "south_gantry_ladder_west",
+      "zone": "south_high_ground",
+      "shape": "ladder",
+      "position": [-9.1, 1.7, 15.6],
+      "size": [0.25, 3.4, 0.9],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "steel_gantry_grating",
+      "collidable": true
+    },
+
+    {
+      "id": "mid_container_passthrough_wall_left",
+      "zone": "center_mid",
+      "shape": "box",
+      "position": [-4.45, 1.3, -5.6],
+      "size": [0.22, 2.6, 6.2],
+      "rotationDeg": [0.0, 24.0, 0.0],
+      "materialId": "corrugated_container_teal",
+      "collidable": true
+    },
+    {
+      "id": "mid_container_passthrough_wall_right",
+      "zone": "center_mid",
+      "shape": "box",
+      "position": [-2.25, 1.3, -6.58],
+      "size": [0.22, 2.6, 6.2],
+      "rotationDeg": [0.0, 24.0, 0.0],
+      "materialId": "corrugated_container_teal",
+      "collidable": true
+    },
+    {
+      "id": "mid_container_passthrough_roof",
+      "zone": "center_mid",
+      "shape": "box",
+      "position": [-3.35, 2.52, -6.09],
+      "size": [2.5, 0.18, 6.2],
+      "rotationDeg": [0.0, 24.0, 0.0],
+      "materialId": "corrugated_container_teal",
+      "collidable": true
+    },
+    {
+      "id": "mid_container_closed_south",
+      "zone": "center_mid",
+      "shape": "box",
+      "position": [3.1, 1.3, 6.2],
+      "size": [2.5, 2.6, 6.2],
+      "rotationDeg": [0.0, -26.0, 0.0],
+      "materialId": "corrugated_container_rust",
+      "collidable": true
+    },
+    {
+      "id": "mid_sightline_breaker_center_pillar",
+      "zone": "center_mid",
+      "shape": "box",
+      "position": [-0.3, 1.25, -8.8],
+      "size": [2.6, 2.5, 1.4],
+      "rotationDeg": [0.0, 12.0, 0.0],
+      "materialId": "concrete_weathered",
+      "collidable": true
+    },
+    {
+      "id": "mid_sightline_breaker_south_crates",
+      "zone": "center_mid",
+      "shape": "box",
+      "position": [-2.2, 1.1, 8.6],
+      "size": [2.4, 2.2, 1.6],
+      "rotationDeg": [0.0, -14.0, 0.0],
+      "materialId": "wood_crate",
+      "collidable": true
+    },
+
+    {
+      "id": "east_tent_north_canopy",
+      "zone": "east_yard",
+      "shape": "box",
+      "position": [12.4, 2.75, -7.8],
+      "size": [5.4, 0.22, 6.6],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "canvas_olive_drab",
+      "collidable": true
+    },
+    {
+      "id": "east_tent_north_side_east",
+      "zone": "east_yard",
+      "shape": "box",
+      "position": [15.0, 1.4, -7.8],
+      "size": [0.16, 2.8, 6.6],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "canvas_olive_drab",
+      "collidable": true
+    },
+    {
+      "id": "east_tent_south_canopy",
+      "zone": "east_yard",
+      "shape": "box",
+      "position": [12.4, 2.75, 7.8],
+      "size": [5.4, 0.22, 6.6],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "canvas_olive_drab",
+      "collidable": true
+    },
+    {
+      "id": "east_tent_south_side_east",
+      "zone": "east_yard",
+      "shape": "box",
+      "position": [15.0, 1.4, 7.8],
+      "size": [0.16, 2.8, 6.6],
+      "rotationDeg": [0.0, 0.0, 0.0],
+      "materialId": "canvas_olive_drab",
+      "collidable": true
+    }
+  ],
+  "instancedProps": [
+    { "id": "jb_pier_n1", "propType": "jersey_barrier", "zone": "west_pier", "position": [-13.4, 0.55, -10.5], "size": [2.8, 1.1, 0.65], "rotationDeg": [0.0, 18.0, 0.0],  "materialId": "concrete_weathered", "collidable": true },
+    { "id": "jb_pier_n2", "propType": "jersey_barrier", "zone": "west_pier", "position": [-10.8, 0.55, -5.2],  "size": [2.8, 1.1, 0.65], "rotationDeg": [0.0, -14.0, 0.0], "materialId": "concrete_weathered", "collidable": true },
+    { "id": "jb_pier_s1", "propType": "jersey_barrier", "zone": "west_pier", "position": [-13.4, 0.55, 10.5],  "size": [2.8, 1.1, 0.65], "rotationDeg": [0.0, -18.0, 0.0], "materialId": "concrete_weathered", "collidable": true },
+    { "id": "jb_pier_s2", "propType": "jersey_barrier", "zone": "west_pier", "position": [-10.8, 0.55, 5.2],   "size": [2.8, 1.1, 0.65], "rotationDeg": [0.0, 14.0, 0.0],  "materialId": "concrete_weathered", "collidable": true },
+    { "id": "jb_mid_w",   "propType": "jersey_barrier", "zone": "center_mid","position": [-6.4, 0.55, 3.6],    "size": [2.6, 1.1, 0.65], "rotationDeg": [0.0, 22.0, 0.0],  "materialId": "concrete_weathered", "collidable": true },
+    { "id": "jb_mid_e",   "propType": "jersey_barrier", "zone": "center_mid","position": [6.4, 0.55, -3.6],    "size": [2.6, 1.1, 0.65], "rotationDeg": [0.0, -22.0, 0.0], "materialId": "concrete_weathered", "collidable": true },
+
+    { "id": "forklift_west_north", "propType": "forklift", "zone": "west_pier", "position": [-14.2, 1.05, -6.8], "size": [1.5, 2.1, 2.6], "rotationDeg": [0.0, 28.0, 0.0],  "materialId": "forklift_yellow", "collidable": true },
+    { "id": "forklift_west_south", "propType": "forklift", "zone": "west_pier", "position": [-14.2, 1.05, 6.8],  "size": [1.5, 2.1, 2.6], "rotationDeg": [0.0, -32.0, 0.0], "materialId": "forklift_yellow", "collidable": true },
+
+    { "id": "crate_mid_1", "propType": "wood_crate_stack", "zone": "center_mid", "position": [4.2, 0.55, -6.2],  "size": [1.6, 1.1, 1.6], "rotationDeg": [0.0, 12.0, 0.0],  "materialId": "wood_crate", "collidable": true },
+    { "id": "crate_mid_2", "propType": "wood_crate_stack", "zone": "center_mid", "position": [4.9, 1.1, -7.1],   "size": [1.4, 2.2, 1.4], "rotationDeg": [0.0, -8.0, 0.0],  "materialId": "wood_crate", "collidable": true },
+    { "id": "crate_mid_3", "propType": "wood_crate_stack", "zone": "center_mid", "position": [-5.2, 0.55, 6.8],  "size": [1.6, 1.1, 1.6], "rotationDeg": [0.0, -16.0, 0.0], "materialId": "wood_crate", "collidable": true },
+    { "id": "crate_mid_4", "propType": "wood_crate_stack", "zone": "center_mid", "position": [-5.9, 1.1, 7.8],   "size": [1.4, 2.2, 1.4], "rotationDeg": [0.0, 6.0, 0.0],   "materialId": "wood_crate", "collidable": true },
+    { "id": "crate_east_1","propType": "wood_crate_stack", "zone": "east_yard",  "position": [11.6, 0.55, -7.2], "size": [1.5, 1.1, 1.5], "rotationDeg": [0.0, 10.0, 0.0],  "materialId": "wood_crate", "collidable": true },
+    { "id": "crate_east_2","propType": "wood_crate_stack", "zone": "east_yard",  "position": [11.6, 0.55, 7.2],  "size": [1.5, 1.1, 1.5], "rotationDeg": [0.0, -10.0, 0.0], "materialId": "wood_crate", "collidable": true },
+
+    { "id": "sandbag_east_n1", "propType": "sandbag_wall", "zone": "east_yard", "position": [10.4, 0.55, -11.4], "size": [3.2, 1.1, 0.8], "rotationDeg": [0.0, -16.0, 0.0], "materialId": "sandbag_burlap", "collidable": true },
+    { "id": "sandbag_east_n2", "propType": "sandbag_wall", "zone": "east_yard", "position": [13.2, 0.55, -3.4],  "size": [3.0, 1.1, 0.8], "rotationDeg": [0.0, 14.0, 0.0],  "materialId": "sandbag_burlap", "collidable": true },
+    { "id": "sandbag_east_s1", "propType": "sandbag_wall", "zone": "east_yard", "position": [10.4, 0.55, 11.4],  "size": [3.2, 1.1, 0.8], "rotationDeg": [0.0, 16.0, 0.0],  "materialId": "sandbag_burlap", "collidable": true },
+    { "id": "sandbag_east_s2", "propType": "sandbag_wall", "zone": "east_yard", "position": [13.2, 0.55, 3.4],   "size": [3.0, 1.1, 0.8], "rotationDeg": [0.0, -14.0, 0.0], "materialId": "sandbag_burlap", "collidable": true }
+  ],
+  "vistaGeometry": [
+    { "id": "vista_coastal_ocean",     "shape": "plane", "position": [-85.0, -1.8, 0.0],  "size": [140.0, 0.1, 240.0], "rotationDeg": [0.0, 0.0, 0.0],   "materialId": "ocean_coastal_water",      "collidable": false },
+    { "id": "vista_harbor_crane_north","shape": "box",   "position": [-48.0, 16.0, -28.0],"size": [4.2, 32.0, 18.0],   "rotationDeg": [0.0, 12.0, 0.0],  "materialId": "steel_painted_industrial", "collidable": false },
+    { "id": "vista_harbor_crane_south","shape": "box",   "position": [-56.0, 15.0, 24.0], "size": [4.0, 30.0, 16.0],   "rotationDeg": [0.0, -8.0, 0.0],  "materialId": "corrugated_container_rust","collidable": false },
+    { "id": "vista_lighthouse_tower",  "shape": "box",   "position": [-94.0, 11.0, -52.0],"size": [5.0, 26.0, 5.0],    "rotationDeg": [0.0, 0.0, 0.0],   "materialId": "concrete_weathered",       "collidable": false },
+    { "id": "vista_distant_headland",  "shape": "box",   "position": [-105.0, 4.0, -48.0],"size": [38.0, 12.0, 72.0],  "rotationDeg": [0.0, 14.0, 0.0],  "materialId": "concrete_trench",          "collidable": false }
+  ],
+  "spawns": [
+    { "id": "spawn_n_west_1", "team": 0, "zone": "north_base", "position": [-12.2, 0.0, -23.6], "yawDeg": 0.0,   "exits": ["exit_n_west", "exit_n_mid"],  "protectedBy": "north_blast_wall_L_west_front" },
+    { "id": "spawn_n_west_2", "team": 0, "zone": "north_base", "position": [-8.4, 0.0, -24.4],  "yawDeg": 10.0,  "exits": ["exit_n_west", "exit_n_mid"],  "protectedBy": "north_blast_wall_L_west_front" },
+    { "id": "spawn_n_mid_1",  "team": 0, "zone": "north_base", "position": [-2.2, 0.0, -20.2],  "yawDeg": 0.0,   "exits": ["exit_n_mid", "exit_n_west"],  "protectedBy": "north_blast_baffle_center" },
+    { "id": "spawn_n_mid_2",  "team": 0, "zone": "north_base", "position": [2.2, 0.0, -20.2],   "yawDeg": 0.0,   "exits": ["exit_n_mid", "exit_n_east"],  "protectedBy": "north_blast_baffle_center" },
+    { "id": "spawn_n_east_1", "team": 0, "zone": "north_base", "position": [8.4, 0.0, -24.4],   "yawDeg": -10.0, "exits": ["exit_n_east", "exit_n_mid"],  "protectedBy": "north_blast_wall_L_east_front" },
+    { "id": "spawn_n_east_2", "team": 0, "zone": "north_base", "position": [12.2, 0.0, -23.6],  "yawDeg": 0.0,   "exits": ["exit_n_east", "exit_n_mid"],  "protectedBy": "north_blast_wall_L_east_front" },
+
+    { "id": "spawn_s_west_1", "team": 1, "zone": "south_base", "position": [-12.2, 0.0, 23.6],  "yawDeg": 180.0, "exits": ["exit_s_west", "exit_s_mid"],  "protectedBy": "south_blast_wall_L_west_front" },
+    { "id": "spawn_s_west_2", "team": 1, "zone": "south_base", "position": [-8.4, 0.0, 24.4],   "yawDeg": 170.0, "exits": ["exit_s_west", "exit_s_mid"],  "protectedBy": "south_blast_wall_L_west_front" },
+    { "id": "spawn_s_mid_1",  "team": 1, "zone": "south_base", "position": [-2.2, 0.0, 20.2],   "yawDeg": 180.0, "exits": ["exit_s_mid", "exit_s_west"],  "protectedBy": "south_blast_baffle_center" },
+    { "id": "spawn_s_mid_2",  "team": 1, "zone": "south_base", "position": [2.2, 0.0, 20.2],    "yawDeg": 180.0, "exits": ["exit_s_mid", "exit_s_east"],  "protectedBy": "south_blast_baffle_center" },
+    { "id": "spawn_s_east_1", "team": 1, "zone": "south_base", "position": [8.4, 0.0, 24.4],    "yawDeg": 190.0, "exits": ["exit_s_east", "exit_s_mid"],  "protectedBy": "south_blast_wall_L_east_front" },
+    { "id": "spawn_s_east_2", "team": 1, "zone": "south_base", "position": [12.2, 0.0, 23.6],   "yawDeg": 180.0, "exits": ["exit_s_east", "exit_s_mid"],  "protectedBy": "south_blast_wall_L_east_front" }
+  ],
+  "navNodes": [
+    { "id": "exit_n_west",   "label": "North West Pier Exit",     "position": [-12.6, 0.0, -18.0], "links": ["west_pier_n", "catwalk_n_w", "exit_n_mid"] },
+    { "id": "exit_n_mid",    "label": "North Mid Breezeway Exit", "position": [0.0, 0.0, -16.8],   "links": ["exit_n_west", "exit_n_east", "mid_north"] },
+    { "id": "exit_n_east",   "label": "North East Yard Exit",     "position": [12.6, 0.0, -18.0],  "links": ["east_yard_n", "catwalk_n_e", "exit_n_mid"] },
+    { "id": "catwalk_n_w",   "label": "North Catwalk West",       "position": [-6.5, 3.4, -15.6],  "links": ["exit_n_west", "catwalk_n_e"] },
+    { "id": "catwalk_n_e",   "label": "North Catwalk East",       "position": [6.5, 3.4, -15.6],   "links": ["exit_n_east", "catwalk_n_w"] },
+
+    { "id": "west_pier_n",   "label": "Coastal Pier North",       "position": [-12.8, 0.0, -7.5],  "links": ["exit_n_west", "trench_west", "mid_north"] },
+    { "id": "west_pier_s",   "label": "Coastal Pier South",       "position": [-12.8, 0.0, 7.5],   "links": ["exit_s_west", "trench_west", "mid_south"] },
+    { "id": "mid_north",     "label": "Mid Pass-Through Container","position": [-2.8, 0.0, -6.0],  "links": ["exit_n_mid", "west_pier_n", "trench_mid", "east_yard_n"] },
+    { "id": "mid_south",     "label": "Mid Closed Container",     "position": [0.5, 0.0, 6.2],     "links": ["exit_s_mid", "west_pier_s", "trench_mid", "east_yard_s"] },
+    { "id": "east_yard_n",   "label": "Supply Yard North Tent",   "position": [11.8, 0.0, -7.5],   "links": ["exit_n_east", "trench_east", "mid_north"] },
+    { "id": "east_yard_s",   "label": "Supply Yard South Tent",   "position": [11.8, 0.0, 7.5],    "links": ["exit_s_east", "trench_east", "mid_south"] },
+
+    { "id": "trench_west",   "label": "Sunken Trench West Ramp",  "position": [-11.5, -1.6, 0.0],  "links": ["west_pier_n", "west_pier_s", "trench_mid"] },
+    { "id": "trench_mid",    "label": "Sunken Trench Center",     "position": [0.0, -1.6, 0.0],    "links": ["trench_west", "trench_east", "mid_north", "mid_south"] },
+    { "id": "trench_east",   "label": "Sunken Trench East Ramp",  "position": [11.5, -1.6, 0.0],   "links": ["east_yard_n", "east_yard_s", "trench_mid"] },
+
+    { "id": "exit_s_west",   "label": "South West Pier Exit",     "position": [-12.6, 0.0, 18.0],  "links": ["west_pier_s", "catwalk_s_w", "exit_s_mid"] },
+    { "id": "exit_s_mid",    "label": "South Mid Breezeway Exit", "position": [0.0, 0.0, 16.8],    "links": ["exit_s_west", "exit_s_east", "mid_south"] },
+    { "id": "exit_s_east",   "label": "South East Yard Exit",     "position": [12.6, 0.0, 18.0],   "links": ["east_yard_s", "catwalk_s_e", "exit_s_mid"] },
+    { "id": "catwalk_s_w",   "label": "South Catwalk West",       "position": [-6.5, 3.4, 15.6],   "links": ["exit_s_west", "catwalk_s_e"] },
+    { "id": "catwalk_s_e",   "label": "South Catwalk East",       "position": [6.5, 3.4, 15.6],    "links": ["exit_s_east", "catwalk_s_w"] }
+  ]
+}

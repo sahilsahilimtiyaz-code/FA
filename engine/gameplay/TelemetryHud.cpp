@@ -1029,6 +1029,22 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
             pushSolidRect(box.x + padX + bayW * 0.74f, box.y + box.h * 0.74f, bayW * 0.20f, 4.0f * uiScale, {0.94f, 0.96f, 0.98f, 0.98f});
             // Firing bench bar at bottom
             pushSolidRect(box.x + padX + bayW * 0.16f, box.y + box.h * 0.86f, bayW * 0.68f, 4.0f * uiScale, {0.68f, 0.50f, 0.30f, 0.96f});
+        } else if (id == GameMapId::Drydock7) {
+            // DRYDOCK-7: Coastal ocean edge, 3 tactical lanes, sunken trench, & north/south gantry catwalks
+            pushSolidRect(box.x, box.y, box.w, box.h, {0.06f, 0.24f, 0.38f, 0.98f});
+            const f32 pad = box.w * 0.08f;
+            const f32 dw = box.w - pad * 2.0f;
+            const f32 dh = box.h - pad * 2.0f;
+            pushSolidRect(box.x + pad, box.y + pad, dw, dh, {0.54f, 0.52f, 0.48f, 0.95f});
+            // West brick pier promenade & sunken center trench
+            pushSolidRect(box.x + pad, box.y + pad, dw * 0.18f, dh, {0.58f, 0.35f, 0.28f, 0.96f});
+            pushSolidRect(box.x + pad + dw * 0.06f, box.y + pad + dh * 0.44f, dw * 0.86f, dh * 0.12f, {0.26f, 0.28f, 0.30f, 0.96f});
+            // Teal & rust containers + forklifts
+            pushSolidRect(box.x + pad + dw * 0.34f, box.y + pad + dh * 0.28f, dw * 0.14f, dh * 0.12f, {0.16f, 0.48f, 0.54f, 0.96f});
+            pushSolidRect(box.x + pad + dw * 0.56f, box.y + pad + dh * 0.60f, dw * 0.14f, dh * 0.12f, {0.58f, 0.26f, 0.18f, 0.96f});
+            // North & South Gantry catwalks (orange-accented steel)
+            pushSolidRect(box.x + pad + dw * 0.16f, box.y + pad + dh * 0.14f, dw * 0.68f, 4.0f * uiScale, {0.86f, 0.64f, 0.18f, 0.96f});
+            pushSolidRect(box.x + pad + dw * 0.16f, box.y + pad + dh * 0.82f, dw * 0.68f, 4.0f * uiScale, {0.86f, 0.64f, 0.18f, 0.96f});
         } else {
             // Port Tempera Blitz: Harbor basin + southern coast + blitz ring around port
             pushSolidRect(box.x, box.y, box.w, box.h, {0.05f, 0.16f, 0.28f, 0.96f});

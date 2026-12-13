@@ -1336,7 +1336,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
     m_particleVertices.clear();
     m_decalVertices.clear();
 
-    auto emitQuad = [&](glm::vec3 a, glm::vec3 b, f32 halfWidth, glm::vec4 col) {
+    auto emitQuad = [&](glm::vec3 a, glm::vec3 b, f32 halfWidth, glm::vec4 col, f32 mode) {
         if (m_effectVertices.size() + 6 > m_effectVertices.capacity()) {
             return;
         }
@@ -1360,29 +1360,29 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
         const glm::vec3 v2 = b + side;
         const glm::vec3 v3 = b - side;
 
-        m_effectVertices.push_back({v0, col});
-        m_effectVertices.push_back({v1, col});
-        m_effectVertices.push_back({v2, col});
-        m_effectVertices.push_back({v0, col});
-        m_effectVertices.push_back({v2, col});
-        m_effectVertices.push_back({v3, col});
+        m_effectVertices.push_back({v0, {0.0f, 0.0f}, col, mode});
+        m_effectVertices.push_back({v1, {0.0f, 1.0f}, col, mode});
+        m_effectVertices.push_back({v2, {1.0f, 1.0f}, col, mode});
+        m_effectVertices.push_back({v0, {0.0f, 0.0f}, col, mode});
+        m_effectVertices.push_back({v2, {1.0f, 1.0f}, col, mode});
+        m_effectVertices.push_back({v3, {1.0f, 0.0f}, col, mode});
     };
 
-    // Update & compact active tracers in-place
+    // Update & compact active tracers in-place (mode = 0 incandescent ribbon)
     size_t tWrite = 0;
     for (size_t i = 0; i < m_tracers.size(); ++i) {
         TracerEffect& t = m_tracers[i];
         t.life -= dt;
         if (t.life > 0.0f) {
             const f32 alpha = std::clamp(t.life / t.maxLife, 0.0f, 1.0f);
-            emitQuad(t.start, t.end, 0.012f * (0.4f + 0.6f * alpha),
-                     {t.color.r, t.color.g, t.color.b, t.color.a * alpha});
+            emitQuad(t.start, t.end, 0.017f * (0.45f + 0.55f * alpha),
+                     {t.color.r, t.color.g, t.color.b, t.color.a * alpha}, 0.0f);
             m_tracers[tWrite++] = t;
         }
     }
     m_tracers.truncate(tWrite);
 
-    // Update surface-tinted sparks
+    // Update surface-tinted sparks & flesh blood mist droplets (mode = 3 crisp streak)
     size_t sWrite = 0;
     for (size_t i = 0; i < m_sparks.size(); ++i) {
         ImpactSpark& sp = m_sparks[i];
@@ -1392,29 +1392,45 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             sp.vel.y -= 14.0f * dt;
             sp.pos += sp.vel * dt;
             const f32 alpha = std::clamp(sp.life / sp.maxLife, 0.0f, 1.0f);
-            emitQuad(prevPos, sp.pos + sp.vel * 0.012f, 0.018f * alpha,
-                     {sp.color.r, sp.color.g, sp.color.b, alpha});
+            emitQuad(prevPos, sp.pos + sp.vel * 0.016f, 0.024f * alpha,
+                     {sp.color.r, sp.color.g, sp.color.b, alpha}, 3.0f);
             m_sparks[sWrite++] = sp;
         }
     }
     m_sparks.truncate(sWrite);
 
-    // Update layered crossed-quad muzzle flashes
+    // Update layered muzzle flash: axial orange-yellow flame cone (mode = 1) + 6-prong radial star (mode = 2)
     size_t fWrite = 0;
     for (size_t i = 0; i < m_flashes.size(); ++i) {
         MuzzleFlashBurst& fl = m_flashes[i];
         fl.life -= dt;
         if (fl.life > 0.0f) {
             const f32 alpha = std::clamp(fl.life / fl.maxLife, 0.0f, 1.0f);
-            const f32 len = fl.size * (0.65f + 0.55f * alpha);
-            const glm::vec4 coreCol(1.0f, 0.88f, 0.48f, alpha * 0.95f);
-            const glm::vec4 petalCol(1.0f, 0.52f, 0.14f, alpha * 0.78f);
+            const f32 len = fl.size * (0.72f + 0.52f * alpha);
+            const glm::vec4 coneCol(1.0f, 0.84f, 0.36f, alpha);
+            const glm::vec4 starCol(1.0f, 0.78f, 0.28f, alpha * 0.92f);
 
-            emitQuad(fl.pos, fl.pos + fl.forward * (len * 1.45f), len * 0.24f, coreCol);
-            const glm::vec3 d1 = fl.right * std::cos(fl.roll) + fl.up * std::sin(fl.roll);
-            const glm::vec3 d2 = fl.right * std::cos(fl.roll + 1.0472f) + fl.up * std::sin(fl.roll + 1.0472f);
-            emitQuad(fl.pos - d1 * (len * 0.55f), fl.pos + d1 * (len * 0.55f), len * 0.20f, petalCol);
-            emitQuad(fl.pos - d2 * (len * 0.55f), fl.pos + d2 * (len * 0.55f), len * 0.20f, petalCol);
+            emitQuad(fl.pos, fl.pos + fl.forward * (len * 1.75f), len * 0.42f, coneCol, 1.0f);
+
+            // Facing radial 6-prong muzzle brake flash quad
+            const glm::vec3 camDir = glm::normalize(cameraPos - fl.pos);
+            glm::vec3 rx = glm::cross(fl.up, camDir);
+            rx = (glm::dot(rx, rx) < 1e-4f) ? fl.right : glm::normalize(rx);
+            const glm::vec3 ry = glm::normalize(glm::cross(camDir, rx));
+            const glm::vec3 rotX = (rx * std::cos(fl.roll) + ry * std::sin(fl.roll)) * (len * 0.72f);
+            const glm::vec3 rotY = (-rx * std::sin(fl.roll) + ry * std::cos(fl.roll)) * (len * 0.72f);
+            if (m_effectVertices.size() + 6 <= m_effectVertices.capacity()) {
+                const glm::vec3 q0 = fl.pos - rotX - rotY;
+                const glm::vec3 q1 = fl.pos + rotX - rotY;
+                const glm::vec3 q2 = fl.pos + rotX + rotY;
+                const glm::vec3 q3 = fl.pos - rotX + rotY;
+                m_effectVertices.push_back({q0, {0.0f, 0.0f}, starCol, 2.0f});
+                m_effectVertices.push_back({q1, {1.0f, 0.0f}, starCol, 2.0f});
+                m_effectVertices.push_back({q2, {1.0f, 1.0f}, starCol, 2.0f});
+                m_effectVertices.push_back({q0, {0.0f, 0.0f}, starCol, 2.0f});
+                m_effectVertices.push_back({q2, {1.0f, 1.0f}, starCol, 2.0f});
+                m_effectVertices.push_back({q3, {0.0f, 1.0f}, starCol, 2.0f});
+            }
             m_flashes[fWrite++] = fl;
         }
     }
@@ -1577,7 +1593,7 @@ void PhysicsWorld::updateEffects(f32 dt, glm::vec3 cameraPos) noexcept {
             const glm::vec4 col = pr.fromPlayer
                 ? glm::vec4(1.0f, 0.86f, 0.44f, 0.88f)
                 : glm::vec4(1.0f, 0.42f, 0.24f, 0.92f);
-            emitQuad(tail, pr.pos, 0.015f, col);
+            emitQuad(tail, pr.pos, 0.015f, col, 0.0f);
         }
     }
 
