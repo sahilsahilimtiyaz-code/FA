@@ -8,7 +8,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname);
 const PORT = Number(process.env.PORT) || 3000;
 
-const ALLOWED_DIRS = ['shaders', 'engine', 'platform', 'android', 'cmake'];
+const ALLOWED_DIRS = ['drydock7', 'shaders', 'engine', 'platform', 'android', 'cmake'];
 const ALLOWED_ROOT_FILES = new Set(['CMakeLists.txt', 'AGENTS.md']);
 const TEXT_EXTS = new Set([
   '.cpp', '.hpp', '.h', '.c', '.vert', '.frag', '.glsl', '.cmake',
@@ -431,6 +431,92 @@ const HTML = `<!doctype html>
       padding: 8px; font-family: var(--mono); font-size: 11px;
       color: #c8d2e0; overflow-x: auto; white-space: pre;
     }
+    .drydock-view {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 330px;
+      min-height: 0;
+      min-width: 0;
+      overflow: hidden;
+      background: #0b1118;
+    }
+    .drydock-view[hidden] { display: none !important; }
+    @media (max-width: 1024px) {
+      .drydock-view { grid-template-columns: 1fr; grid-template-rows: minmax(360px, 1fr) 280px; }
+    }
+    .dd-stage {
+      position: relative;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+      background: #0d1a26;
+      border-right: 1px solid var(--border);
+    }
+    #drydockCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .dd-sidebar {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--panel);
+      overflow-y: auto;
+      padding: 12px;
+      gap: 12px;
+    }
+    .dd-btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .dd-spawn-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .dd-spawn-row {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 6px 8px;
+      font-family: var(--mono);
+    }
+    .dd-spawn-row.best {
+      border-color: var(--ok);
+      background: #13251d;
+    }
+    .dd-spawn-row.exposed {
+      border-color: var(--accent);
+      background: #271516;
+    }
+    .dd-spawn-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: var(--text);
+    }
+    .dd-spawn-meta {
+      margin-top: 2px;
+      font-size: 10px;
+      color: var(--muted);
+    }
+    .dd-code-link {
+      width: 100%;
+      text-align: left;
+      background: var(--panel-2);
+      color: #c8dcf0;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 6px 8px;
+      font-family: var(--mono);
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .dd-code-link:hover { border-color: var(--amber); color: #fff; }
   </style>
 </head>
 <body>
@@ -442,6 +528,7 @@ const HTML = `<!doctype html>
       </div>
       <nav class="nav-tabs" aria-label="Workspace views">
         <button id="tabHudStudio" class="nav-tab active" type="button" aria-pressed="true">WZM HUD Studio</button>
+        <button id="tabDrydockMap" class="nav-tab" type="button" aria-pressed="false">DRYDOCK-7 Map</button>
         <button id="tabCodeInspector" class="nav-tab" type="button" aria-pressed="false">Engine Code &amp; Assets</button>
       </nav>
       <div class="header-actions" id="studioToolbar">
@@ -502,6 +589,60 @@ const HTML = `<!doctype html>
           </div>
         </aside>
       </div>
+    </section>
+
+    <section id="drydockMapView" class="drydock-view" aria-label="DRYDOCK-7 Tactical Map Blueprint" hidden>
+      <div id="drydockStage" class="dd-stage" data-team="north">
+        <canvas id="drydockCanvas" data-testid="drydock7-map-canvas" aria-label="DRYDOCK-7 54m x 34m Tactical Arena Map"></canvas>
+      </div>
+      <aside class="dd-sidebar" aria-label="DRYDOCK-7 Tactical Controls">
+        <div class="section">
+          <h3>DRYDOCK-7 Level Metrics</h3>
+          <div id="ddMapSummary" class="kv"></div>
+        </div>
+
+        <div class="section">
+          <h3>Anti-Spawn-Trap Simulator</h3>
+          <div style="font-family: var(--mono); font-size: 11px; color: var(--muted); margin-bottom: 8px;">
+            Click or drag on the map to move the hostile operator and inspect live 1.8m eye-height OBB sightlines.
+          </div>
+          <div style="font-family: var(--mono); font-size: 11px; color: #ffd6d4; margin-bottom: 8px;" id="ddEnemyPos">
+            X -12.4m · Y 0.0m · Z -20.6m
+          </div>
+          <div class="dd-btn-row" style="margin-bottom: 8px;">
+            <button id="ddTeamNorth" type="button" class="insp-btn active" aria-pressed="true">Score North Spawns</button>
+            <button id="ddTeamSouth" type="button" class="insp-btn" aria-pressed="false">Score South Spawns</button>
+          </div>
+          <div class="dd-btn-row" style="margin-bottom: 8px;">
+            <button id="ddToggleLos" type="button" class="tool-btn" aria-pressed="true">Sightlines</button>
+            <button id="ddToggleNav" type="button" class="tool-btn" aria-pressed="true">Nav Graph</button>
+            <button id="ddToggleCover" type="button" class="tool-btn" aria-pressed="false">Cover Heights</button>
+          </div>
+          <div class="dd-btn-row">
+            <button type="button" class="insp-btn" data-dd-scenario="west_flank">West Pier Flank</button>
+            <button type="button" class="insp-btn" data-dd-scenario="mid_push">Mid Container Push</button>
+            <button type="button" class="insp-btn" data-dd-scenario="catwalk_hold">Catwalk Overwatch</button>
+            <button type="button" class="insp-btn" data-dd-scenario="east_rush">East Tent Rush</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <h3>Ranked Team Spawn Safety</h3>
+          <div id="ddSpawnList" class="dd-spawn-list"></div>
+        </div>
+
+        <div class="section">
+          <h3>Inspect DRYDOCK-7 C++17 &amp; GLES 3.0 Files</h3>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <button type="button" class="dd-code-link" data-open-file="drydock7/assets/maps/drydock7_map.json">drydock7_map.json (54m × 34m)</button>
+            <button type="button" class="dd-code-link" data-open-file="drydock7/shaders/coastal_pbr.frag">coastal_pbr.frag (GLES 3.0 PBR + PCF)</button>
+            <button type="button" class="dd-code-link" data-open-file="drydock7/shaders/post_aces.frag">post_aces.frag (ACES + Bloom + ADS)</button>
+            <button type="button" class="dd-code-link" data-open-file="drydock7/include/drydock7/MapLoader.hpp">MapLoader.hpp (Zero-Dep JSON + OBB)</button>
+            <button type="button" class="dd-code-link" data-open-file="drydock7/include/drydock7/WeaponFeel.hpp">WeaponFeel.hpp (Spring Recoil + ADS)</button>
+            <button type="button" class="dd-code-link" data-open-file="drydock7/include/drydock7/CombatVFX.hpp">CombatVFX.hpp (Pools + SpawnScorer)</button>
+          </div>
+        </div>
+      </aside>
     </section>
 
     <div id="codeWorkspace" class="workspace" hidden>
@@ -717,33 +858,61 @@ cmake --build build-desktop</div>
     });
 
     const tabHud = document.getElementById('tabHudStudio');
+    const tabDrydock = document.getElementById('tabDrydockMap');
     const tabCode = document.getElementById('tabCodeInspector');
     const studioView = document.getElementById('hudStudioView');
+    const drydockView = document.getElementById('drydockMapView');
     const codeWorkspace = document.getElementById('codeWorkspace');
     const studioToolbar = document.getElementById('studioToolbar');
     let metaLoaded = false;
 
     function switchTab(tab) {
       const isHud = tab === 'hud';
+      const isDrydock = tab === 'drydock';
+      const isCode = tab === 'code';
       studioView.hidden = !isHud;
+      drydockView.hidden = !isDrydock;
+      codeWorkspace.hidden = !isCode;
       studioToolbar.style.display = isHud ? 'flex' : 'none';
-      codeWorkspace.hidden = isHud;
+
       tabHud.classList.toggle('active', isHud);
       tabHud.setAttribute('aria-pressed', isHud ? 'true' : 'false');
-      tabCode.classList.toggle('active', !isHud);
-      tabCode.setAttribute('aria-pressed', !isHud ? 'true' : 'false');
-      if (!isHud && !metaLoaded) {
+      tabDrydock.classList.toggle('active', isDrydock);
+      tabDrydock.setAttribute('aria-pressed', isDrydock ? 'true' : 'false');
+      tabCode.classList.toggle('active', isCode);
+      tabCode.setAttribute('aria-pressed', isCode ? 'true' : 'false');
+
+      if (window.__hudStudio) {
+        window.__hudStudio.setActive(isHud);
+      }
+      if (isDrydock && window.__drydockStudio) {
+        window.__drydockStudio.ensureLoaded();
+      }
+      if (isCode && !metaLoaded) {
         metaLoaded = true;
         loadMeta();
       }
     }
 
+    window.openEngineFile = async function openEngineFile(relPath) {
+      currentFile = relPath;
+      switchTab('code');
+      if (metaLoaded && allFiles.length > 0) {
+        await loadFile(relPath);
+      }
+    };
+
     tabHud.addEventListener('click', () => switchTab('hud'));
+    tabDrydock.addEventListener('click', () => switchTab('drydock'));
     tabCode.addEventListener('click', () => switchTab('code'));
   </script>
   <script type="module">
     import { initHudStudio } from '/api/hud-studio-client.mjs';
-    initHudStudio();
+    import { initDrydockMapStudio } from '/api/drydock7-studio-client.mjs';
+    window.__hudStudio = initHudStudio();
+    window.__drydockStudio = initDrydockMapStudio({
+      onOpenFile: (path) => window.openEngineFile(path),
+    });
   </script>
 </body>
 </html>`;
@@ -761,12 +930,16 @@ const server = http.createServer((req, res) => {
     req.method === 'GET' &&
     (url.pathname === '/api/hud-layout-logic.mjs' ||
       url.pathname === '/api/hud-studio-client.mjs' ||
-      url.pathname === '/api/coastal-gunplay-logic.mjs')
+      url.pathname === '/api/coastal-gunplay-logic.mjs' ||
+      url.pathname === '/api/drydock7-map-logic.mjs' ||
+      url.pathname === '/api/drydock7-studio-client.mjs')
   ) {
     const fileMap = {
       '/api/hud-layout-logic.mjs': 'hud-layout-logic.mjs',
       '/api/hud-studio-client.mjs': 'hud-studio-client.mjs',
       '/api/coastal-gunplay-logic.mjs': 'coastal-gunplay-logic.mjs',
+      '/api/drydock7-map-logic.mjs': 'drydock7-map-logic.mjs',
+      '/api/drydock7-studio-client.mjs': 'drydock7-studio-client.mjs',
     };
     const fileName = fileMap[url.pathname];
     const jsPath = path.join(ROOT, fileName);
@@ -775,6 +948,16 @@ const server = http.createServer((req, res) => {
     }
     res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
     fs.createReadStream(jsPath).pipe(res);
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/drydock7-map.json') {
+    const mapPath = path.join(ROOT, 'drydock7', 'assets', 'maps', 'drydock7_map.json');
+    if (!fs.existsSync(mapPath)) {
+      res.writeHead(404); res.end('Map not found'); return;
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    fs.createReadStream(mapPath).pipe(res);
     return;
   }
 

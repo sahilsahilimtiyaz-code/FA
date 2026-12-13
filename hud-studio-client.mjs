@@ -371,7 +371,20 @@ export function initHudStudio() {
     render();
   }
 
+  const hudViewEl = document.getElementById('hudStudioView');
+
+  function stopLoop() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  }
+
   function tick(now) {
+    if (hudViewEl && hudViewEl.hidden) {
+      rafId = 0;
+      return;
+    }
     rafId = requestAnimationFrame(tick);
     const dt = lastTime ? Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000)) : 0.016;
     lastTime = now;
@@ -382,6 +395,7 @@ export function initHudStudio() {
 
   function startLoop() {
     if (rafId) return;
+    if (hudViewEl && hudViewEl.hidden) return;
     lastTime = performance.now();
     rafId = requestAnimationFrame(tick);
   }
@@ -2895,4 +2909,15 @@ export function initHudStudio() {
   syncAttributesAndInspector();
   resizeCanvas();
   startLoop();
+
+  return {
+    setActive(active) {
+      if (active) {
+        resizeCanvas();
+        startLoop();
+      } else {
+        stopLoop();
+      }
+    },
+  };
 }
