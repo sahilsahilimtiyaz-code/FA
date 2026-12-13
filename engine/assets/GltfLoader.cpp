@@ -307,58 +307,66 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     md.grainScale = 220.0f;
                 } else if (mname.find("grey_dark") != std::string::npos && mname.find("darker") == std::string::npos) {
                     // Machined brushed steel hardware (pins, bolt accents, muzzle brake)
-                    md.baseColorFactor = {0.34f, 0.36f, 0.395f, 1.0f};
-                    md.metallicFactor = 0.90f;
-                    md.roughnessFactor = 0.39f;
+                    md.baseColorFactor = {0.26f, 0.275f, 0.30f, 1.0f};
+                    md.metallicFactor = 0.88f;
+                    md.roughnessFactor = 0.36f;
                     md.surfaceClass = 1;
-                    md.detailStrength = 0.85f;
-                    md.edgeWear = 0.65f;
+                    md.detailStrength = 0.55f;
+                    md.edgeWear = 0.22f;
                     md.grainScale = 260.0f;
                 } else if (mname.find("grey") != std::string::npos || mname.find("gray") != std::string::npos ||
                            mname.find("steel") != std::string::npos || mname.find("metal") != std::string::npos) {
                     // Parkerized steel barrel / bolt carrier / gas block
-                    md.baseColorFactor = {0.22f, 0.235f, 0.258f, 1.0f};
-                    md.metallicFactor = 0.86f;
-                    md.roughnessFactor = 0.45f;
+                    md.baseColorFactor = {0.145f, 0.155f, 0.172f, 1.0f};
+                    md.metallicFactor = 0.85f;
+                    md.roughnessFactor = 0.44f;
                     md.surfaceClass = 1;
-                    md.detailStrength = 0.90f;
-                    md.edgeWear = 0.68f;
+                    md.detailStrength = 0.60f;
+                    md.edgeWear = 0.24f;
                     md.grainScale = 240.0f;
                 } else if (mname.find("lighter") != std::string::npos || mname.find("polymer") != std::string::npos ||
                            mname.find("grip") != std::string::npos || mname.find("plastic") != std::string::npos) {
                     // Matte glass-filled nylon tactical polymer (handguard accents, grip, stock, mag)
-                    md.baseColorFactor = {0.068f, 0.072f, 0.079f, 1.0f};
-                    md.metallicFactor = 0.06f;
-                    md.roughnessFactor = 0.66f;
+                    md.baseColorFactor = {0.052f, 0.055f, 0.062f, 1.0f};
+                    md.metallicFactor = 0.04f;
+                    md.roughnessFactor = 0.68f;
                     md.surfaceClass = 2;
-                    md.detailStrength = 0.86f;
-                    md.edgeWear = 0.28f;
+                    md.detailStrength = 0.68f;
+                    md.edgeWear = 0.10f;
                     md.grainScale = 300.0f;
                 } else {
                     // Type-III hardcoat matte anodized gunmetal receiver & rails
-                    md.baseColorFactor = {0.155f, 0.165f, 0.186f, 1.0f};
-                    md.metallicFactor = 0.80f;
-                    md.roughnessFactor = 0.50f;
+                    md.baseColorFactor = {0.098f, 0.106f, 0.120f, 1.0f};
+                    md.metallicFactor = 0.82f;
+                    md.roughnessFactor = 0.46f;
                     md.surfaceClass = 1;
-                    md.detailStrength = 0.92f;
-                    md.edgeWear = 0.72f;
+                    md.detailStrength = 0.62f;
+                    md.edgeWear = 0.22f;
                     md.grainScale = 230.0f;
                 }
             } else {
                 // Textured PBR viewmodel (verified baseColor + normal + metallicRoughness maps):
-                // preserve authored PBR textures and elevate anodized/gunmetal scope & receiver reflections.
-                const bool isScopeMat = (mname.find("scope") != std::string::npos || mname.find("optic") != std::string::npos);
-                if (isScopeMat) {
-                    md.metallicFactor = std::max(md.metallicFactor, 0.72f);
-                    md.roughnessFactor = std::min(md.roughnessFactor, 0.36f);
-                    md.surfaceClass = 1u;
-                    md.detailStrength = 0.20f;
-                    md.edgeWear = 0.24f;
-                } else {
-                    md.surfaceClass = (md.metallicFactor >= 0.35f || md.mrTexIndex >= 0) ? 1u : 2u;
-                    md.detailStrength = (md.normalTexIndex >= 0) ? 0.20f : 0.30f;
-                    md.edgeWear = 0.14f;
-                }
+                // preserve authored albedo/ORM maps faithfully; classify dielectrics (wood, sling, polymer)
+                // cleanly so metallic GGX/clearcoat only runs on actual gunmetal parts.
+                const bool isNonMetalMat =
+                    (mname.find("wood") != std::string::npos || mname.find("walnut") != std::string::npos ||
+                     mname.find("sling") != std::string::npos || mname.find("strap") != std::string::npos ||
+                     mname.find("leather") != std::string::npos || mname.find("cloth") != std::string::npos ||
+                     mname.find("polymer") != std::string::npos || mname.find("plastic") != std::string::npos ||
+                     mname.find("rubber") != std::string::npos || mname.find("grip") != std::string::npos ||
+                     mname.find("glass") != std::string::npos);
+                const bool isMetalNamed =
+                    (!isNonMetalMat &&
+                     (mname.find("metal") != std::string::npos || mname.find("steel") != std::string::npos ||
+                      mname.find("receiver") != std::string::npos || mname.find("barrel") != std::string::npos ||
+                      mname.find("service_pistol") != std::string::npos || mname.find("bolt_action") != std::string::npos ||
+                      mname.find("9smg") != std::string::npos || mname.find("scope") != std::string::npos ||
+                      mname.find("optic") != std::string::npos));
+                const bool isMetallicPbr = !isNonMetalMat && (md.metallicFactor >= 0.45f || isMetalNamed);
+                md.surfaceClass = isMetallicPbr ? 1u : 2u;
+                // Do not smear synthetic chalk-grey procedural wear over authored 1K/2K PBR textures
+                md.detailStrength = (md.albedoTexIndex >= 0) ? 0.0f : 0.20f;
+                md.edgeWear = 0.0f;
                 md.grainScale = 260.0f;
             }
         }

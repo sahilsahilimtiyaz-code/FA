@@ -2828,16 +2828,16 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
     std::memcpy(ubo.lightViewProjFar, &lightViewProjFar[0][0], sizeof(f32) * 16);
 
     ubo.cameraPos[0] = eyePos.x; ubo.cameraPos[1] = eyePos.y; ubo.cameraPos[2] = eyePos.z; ubo.cameraPos[3] = timeSec;
-    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 4.35f;
+    ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 4.65f;
 
     ubo.sunColor[0] = 1.00f;
     ubo.sunColor[1] = 0.94f;
     ubo.sunColor[2] = 0.85f;
-    ubo.sunColor[3] = 1.15f;
+    ubo.sunColor[3] = 0.86f;
 
-    ubo.shCoeffs[0][0] = 0.36f; ubo.shCoeffs[0][1] = 0.56f; ubo.shCoeffs[0][2] = 0.84f; ubo.shCoeffs[0][3] = 1.0f;
-    ubo.shCoeffs[1][0] = 0.32f; ubo.shCoeffs[1][1] = 0.29f; ubo.shCoeffs[1][2] = 0.24f; ubo.shCoeffs[1][3] = 1.0f;
-    ubo.shCoeffs[2][0] = 0.62f; ubo.shCoeffs[2][1] = 0.64f; ubo.shCoeffs[2][2] = 0.66f; ubo.shCoeffs[2][3] = 1.0f;
+    ubo.shCoeffs[0][0] = 0.30f; ubo.shCoeffs[0][1] = 0.48f; ubo.shCoeffs[0][2] = 0.78f; ubo.shCoeffs[0][3] = 1.0f;
+    ubo.shCoeffs[1][0] = 0.20f; ubo.shCoeffs[1][1] = 0.18f; ubo.shCoeffs[1][2] = 0.15f; ubo.shCoeffs[1][3] = 1.0f;
+    ubo.shCoeffs[2][0] = 0.44f; ubo.shCoeffs[2][1] = 0.48f; ubo.shCoeffs[2][2] = 0.54f; ubo.shCoeffs[2][3] = 1.0f;
     ubo.shCoeffs[3][0] = 0.50f; ubo.shCoeffs[3][1] = 0.58f; ubo.shCoeffs[3][2] = 0.68f; ubo.shCoeffs[3][3] = 1.0f;
 
     const glm::vec3 zh3Axis = glm::normalize(sunDir * 0.65f + glm::vec3(0.0f, 0.75f, 0.0f));
@@ -3405,7 +3405,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             {
                 1.0f / static_cast<f32>(sceneSrcExt.width),
                 1.0f / static_cast<f32>(sceneSrcExt.height),
-                1.38f,
+                1.22f,
                 swayPy
             },
             {

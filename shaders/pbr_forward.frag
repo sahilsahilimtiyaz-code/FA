@@ -100,7 +100,7 @@ mediump vec3 evalHallucinatedZH3(mediump vec3 N) {
     mediump float qDotN = dot(N, normalize(frame.shZH3.xyz));
     mediump float zh3Lobe = (3.0 * qDotN * qDotN - 1.0) * 0.315392 * frame.shZH3.w;
     mediump vec3 zh3Tint = mix(gnd * 0.68, frame.sunColor.rgb * 0.42 + sky * 0.38, clamp(qDotN * 0.5 + 0.5, 0.0, 1.0));
-    return max(l1 + zh3Tint * max(zh3Lobe, -0.16), vec3(0.08));
+    return max(l1 + zh3Tint * max(zh3Lobe, -0.22), vec3(0.045));
 }
 
 float GeometrySchlickGGX(float NdotV, float roughness) {
@@ -260,16 +260,17 @@ void main() {
 
         float inspectCloseUp = isViewmodel ? clamp(frame.inspectParams.x, 0.0, 1.0) : 0.0;
         if (surfaceClass < 1.5) {
-            // IW9 Smith-Schlick grazing Geometric Opacity for brushed wear & chipping
+            // Subtle machined wear tint (no chalk-grey diffuse wash on gunmetals)
             float nDotV = max(dot(N, V), 0.04);
             float geoOpacity = clamp((1.0 - nDotV) / (nDotV + 0.35), 0.0, 1.0);
-            float edgeMask = pow(geoOpacity, 1.45) * edgeWear * (1.0 + 0.55 * inspectCloseUp);
+            float edgeMask = pow(geoOpacity, 1.85) * edgeWear * (1.0 + 0.45 * inspectCloseUp);
             float scratch = fastBreakup2D(vec2(grainCoord.x * 2.8, grainCoord.y * 0.45));
-            float scratchHighlight = smoothstep(0.76, 0.96, scratch) * (0.28 + 0.45 * inspectCloseUp) * edgeWear;
-            baseColor.rgb = mix(baseColor.rgb * (0.96 + 0.09 * grain), vec3(0.50, 0.53, 0.57),
-                                clamp(edgeMask * 0.52 + scratchHighlight * 0.42, 0.0, 0.78));
-            metallic = clamp(metallic + edgeMask * 0.18 + scratchHighlight * 0.16, 0.0, 1.0);
-            roughness = clamp(roughness + (grain - 0.5) * 0.09 - edgeMask * 0.15 - scratchHighlight * 0.14, 0.09, 0.85);
+            float scratchHighlight = smoothstep(0.80, 0.97, scratch) * (0.24 + 0.36 * inspectCloseUp) * edgeWear;
+            baseColor.rgb = mix(baseColor.rgb * (0.95 + 0.08 * grain),
+                                baseColor.rgb * 1.28 + vec3(0.045),
+                                clamp(edgeMask * 0.24 + scratchHighlight * 0.28, 0.0, 0.36));
+            metallic = clamp(metallic + edgeMask * 0.10 + scratchHighlight * 0.12, 0.0, 1.0);
+            roughness = clamp(roughness + (grain - 0.5) * 0.08 - edgeMask * 0.14 - scratchHighlight * 0.14, 0.09, 0.85);
         } else if (surfaceClass < 2.5) {
             float stipple = fastBreakup2D(grainCoord * 2.2);
             float microPore = mix(grain, stipple, 0.45 + 0.35 * inspectCloseUp);
@@ -309,13 +310,15 @@ void main() {
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     vec3 specular = ((D * G * F) / max(4.0 * NdotV * NdotL, 0.001)) * energyComp;
 
-    if (isViewmodel && surfaceClass > 0.5 && surfaceClass < 1.5) {
-        // IW9 Beer-Lambert ceramic/oil lacquer clearcoat + subtle thin-film iridescence on metal edges
-        float Dcc = DistributionGGX(NdotH, 0.14);
+    if (isViewmodel && surfaceClass > 0.5 && surfaceClass < 1.5 && metallic > 0.25) {
+        // IW9 Beer-Lambert oiled lacquer clearcoat gated smoothly by glossiness (matte surfaces stay deep & non-ashy)
+        float coatWeight = (1.0 - smoothstep(0.28, 0.68, specRoughness)) * clamp(metallic, 0.25, 1.0);
+        float Dcc = DistributionGGX(NdotH, 0.12);
         float Fcc = 0.04 + 0.96 * pow(1.0 - HdotV, 5.0);
-        vec3 coatTrans = exp(-vec3(0.05, 0.06, 0.08) * (0.28 / max(NdotV, 0.12) + 0.28 / max(NdotL, 0.12)));
+        vec3 coatTrans = exp(-vec3(0.03, 0.035, 0.045) * (0.22 / max(NdotV, 0.14) + 0.22 / max(NdotL, 0.14)));
         vec3 irid = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + NdotV * 0.90));
-        specular = specular * coatTrans + vec3(Dcc * Fcc * 0.18) * mix(vec3(1.0), irid, 0.16 * edgeWear);
+        specular = specular * mix(vec3(1.0), coatTrans, coatWeight) +
+                   vec3(Dcc * Fcc * 0.075 * coatWeight) * mix(vec3(1.0), irid, 0.14 * edgeWear);
     }
 
     float shadow = isViewmodel ? 1.0 : SampleShadowCSM(viewDist, NdotL, gl_FragCoord.xy);
@@ -372,28 +375,30 @@ void main() {
     vec3 kD_ibl = (vec3(1.0) - F_ibl) * (1.0 - metallic);
 
     vec3 zh3Irradiance = evalHallucinatedZH3(N);
-    vec3 envDiffuse = textureLod(envCubemap, N, 4.0).rgb * 0.56 + zh3Irradiance * 0.62;
+    vec3 envDiffuse = mix(textureLod(envCubemap, N, 4.0).rgb, zh3Irradiance, 0.55) * 0.68;
 
     vec3 R = reflect(-V, N);
     float envMip = specRoughness * 4.0;
     vec3 envSpec = textureLod(envCubemap, R, envMip).rgb * energyComp;
 
-    float envBrdfScale = (1.0 - specRoughness * 0.46);
-    float inspectIblBoost = isViewmodel ? (1.0 + 0.36 * clamp(frame.inspectParams.x, 0.0, 1.0)) : 1.0;
-    float specBoost = isViewmodel ? ((1.28 + 0.38 * metallic) * inspectIblBoost) : 1.10;
+    float roughGrazingDamp = isViewmodel ? mix(1.0, 0.42 + 0.58 * NdotV, smoothstep(0.28, 0.78, specRoughness)) : 1.0;
+    float envBrdfScale = (1.0 - specRoughness * 0.52);
+    float inspectIblBoost = isViewmodel ? (1.0 + 0.26 * clamp(frame.inspectParams.x, 0.0, 1.0)) : 1.0;
+    float specBoost = isViewmodel ? ((0.88 + 0.26 * metallic) * roughGrazingDamp * inspectIblBoost) : 0.96;
 
     vec3 lightmapBounce = vec3(1.0);
     if (inFlags.x > 0.5 && !isViewmodel) {
         lightmapBounce = texture(lightmapTex, inUv1).rgb;
     }
 
-    // Balanced daylight ambient floor (never crushes shadows to pitch black)
-    float shadowAmbientLift = mix(0.88, 1.0, shadow);
-    vec3 shadowCoolTint = mix(vec3(0.92, 0.96, 1.04), vec3(1.0), shadow);
-    float specularOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * specRoughness - 1.0)) - 1.0 + ao, 0.25, 1.0);
+    // Calibrated directional relief (crisp Warzone weapon cavities while preserving bright world shadows)
+    float vmCavity = isViewmodel ? mix(0.62, 1.0, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) : 1.0;
+    float shadowAmbientLift = isViewmodel ? 1.0 : mix(0.76, 1.0, shadow);
+    vec3 shadowCoolTint = mix(vec3(0.90, 0.95, 1.05), vec3(1.0), shadow);
+    float specularOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * specRoughness - 1.0)) - 1.0 + ao, 0.12, 1.0);
     vec3 ambient = (kD_ibl * baseColor.rgb * envDiffuse * lightmapBounce * shadowCoolTint * ao +
                     F_ibl * envSpec * envBrdfScale * specBoost * specularOcclusion) *
-                   contactAo * shadowAmbientLift * frame.sunColor.w;
+                   contactAo * shadowAmbientLift * vmCavity * frame.sunColor.w;
 
     vec3 emissive = vec3(0.0);
     if (material.mrEmissive.z > 0.001 && dot(material.emissiveFactor.rgb, material.emissiveFactor.rgb) > 0.0001) {

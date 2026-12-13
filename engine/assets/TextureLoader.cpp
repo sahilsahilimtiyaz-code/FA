@@ -98,12 +98,12 @@ glm::vec3 evalTacticalUrbanEnv(glm::vec3 dir) noexcept {
     const f32 up = dir.y;
     const f32 mu = std::max(glm::dot(dir, sunDir), 0.0f);
 
-    const glm::vec3 zenithCol(0.14f, 0.25f, 0.46f);
-    const glm::vec3 midSkyCol(0.38f, 0.52f, 0.70f);
-    const glm::vec3 horizonCool(0.66f, 0.70f, 0.75f);
-    const glm::vec3 horizonWarm(0.96f, 0.72f, 0.48f);
-    const glm::vec3 groundSunlit(0.32f, 0.29f, 0.25f);
-    const glm::vec3 groundNadir(0.15f, 0.15f, 0.16f);
+    const glm::vec3 zenithCol(0.11f, 0.22f, 0.44f);
+    const glm::vec3 midSkyCol(0.30f, 0.44f, 0.64f);
+    const glm::vec3 horizonCool(0.46f, 0.50f, 0.56f);
+    const glm::vec3 horizonWarm(0.92f, 0.66f, 0.40f);
+    const glm::vec3 groundSunlit(0.16f, 0.145f, 0.125f);
+    const glm::vec3 groundNadir(0.06f, 0.06f, 0.07f);
 
     glm::vec3 col(0.0f);
     if (up >= 0.0f) {
@@ -125,19 +125,19 @@ glm::vec3 evalTacticalUrbanEnv(glm::vec3 dir) noexcept {
         const f32 bldgMask = 1.0f - glm::smoothstep(bldgHeight - 0.015f, bldgHeight + 0.015f, up);
         const f32 sunFacing = 0.5f + 0.5f * glm::dot(glm::normalize(glm::vec3(dir.x, 0.0f, dir.z)),
                                                      glm::normalize(glm::vec3(sunDir.x, 0.0f, sunDir.z)));
-        const glm::vec3 bldgCol = glm::mix(glm::vec3(0.09f, 0.11f, 0.14f), glm::vec3(0.26f, 0.24f, 0.22f), sunFacing);
-        col = glm::mix(col, bldgCol, bldgMask * 0.88f);
+        const glm::vec3 bldgCol = glm::mix(glm::vec3(0.045f, 0.055f, 0.075f), glm::vec3(0.17f, 0.155f, 0.14f), sunFacing);
+        col = glm::mix(col, bldgCol, bldgMask * 0.90f);
     } else {
-        // Warm sunlit concrete/asphalt ground bounce so weapon undersides never crush to black
+        // Grounded concrete/asphalt ground bounce so gun undersides keep deep metallic contrast
         const f32 tDown = glm::smoothstep(0.0f, -0.55f, up);
         col = glm::mix(groundSunlit, groundNadir, tDown);
         // Subtle sunlit concrete bounce patch on ground opposite sun
         const f32 bounce = std::pow(std::max(glm::dot(glm::normalize(glm::vec3(dir.x, -0.25f, dir.z)), -sunDir), 0.0f), 2.0f);
-        col += glm::vec3(0.14f, 0.12f, 0.09f) * bounce * (1.0f - tDown * 0.5f);
+        col += glm::vec3(0.08f, 0.07f, 0.055f) * bounce * (1.0f - tDown * 0.5f);
     }
 
     // Crisp HDR sun specular highlight + cool opposite sky window fill
-    const f32 sunCore = std::pow(mu, 96.0f) * 5.8f + std::pow(mu, 18.0f) * 1.1f;
+    const f32 sunCore = std::pow(mu, 96.0f) * 6.5f + std::pow(mu, 18.0f) * 0.95f;
     col += glm::vec3(1.0f, 0.92f, 0.78f) * sunCore;
 
     const f32 fillDot = std::max(glm::dot(dir, fillDir), 0.0f);

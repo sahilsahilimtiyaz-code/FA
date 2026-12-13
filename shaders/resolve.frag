@@ -24,21 +24,21 @@ float luma(vec3 c) {
 
 // Lifted IW9 Filmic ACES/AgX Tone Mapping: rich sunlight punch + preserved shadow readability (NO black crush)
 vec3 warzoneFilmicLifted(vec3 x) {
-    // Subtle dark floor lift + soft gamut inset prevents oversaturated neon clip while lifting interior readability
+    // Rich filmic gamut inset + grounded toe curve: deep gunmetal contrast without grey haze or black crush
     const mat3 inset = mat3(
-        0.880, 0.078, 0.042,
-        0.042, 0.896, 0.062,
-        0.028, 0.064, 0.908);
+        0.915, 0.030, 0.020,
+        0.055, 0.925, 0.045,
+        0.030, 0.045, 0.935);
     const mat3 outset = mat3(
-        1.144, -0.100, -0.044,
-       -0.052,  1.124, -0.072,
-       -0.032, -0.080,  1.112);
+         1.09568, -0.03448, -0.02178,
+        -0.06359,  1.08562, -0.05089,
+        -0.03210, -0.05114,  1.07267);
     vec3 v = max(inset * x, vec3(0.0));
     const float a = 2.51;
-    const float b = 0.035;
+    const float b = 0.022;
     const float c = 2.43;
-    const float d = 0.56;
-    const float e = 0.12;
+    const float d = 0.59;
+    const float e = 0.14;
     v = clamp((v * (a * v + b)) / (v * (c * v + d) + e), 0.0, 1.0);
     return clamp(outset * v, 0.0, 1.0);
 }
@@ -104,17 +104,17 @@ vec3 sampleFxaa(highp vec2 uv, highp vec2 invSize) {
 vec3 warzonePerceptualGrade(vec3 cLin) {
     vec3 p = pow(max(cLin, vec3(0.0)), vec3(1.0 / 2.2));
     float lum = luma(p);
-    vec3 shadowTint = vec3(0.96, 0.99, 1.04);
+    vec3 shadowTint = vec3(0.95, 0.985, 1.035);
     vec3 midTint    = vec3(1.01, 1.00, 0.99);
-    vec3 hiTint     = vec3(1.04, 1.01, 0.96);
+    vec3 hiTint     = vec3(1.045, 1.015, 0.96);
     vec3 grade = mix(shadowTint, midTint, smoothstep(0.08, 0.48, lum));
     grade = mix(grade, hiTint, smoothstep(0.48, 0.92, lum));
     p *= grade;
-    // Gentle smoothstep filmlook blend preserving shadow toe > 0
+    // Warzone punchy filmic S-curve + rich surface saturation
     vec3 scurve = p * p * (3.0 - 2.0 * p);
-    p = mix(p, scurve, 0.14);
+    p = mix(p, scurve, 0.26);
     float gLum = luma(p);
-    p = clamp(mix(vec3(gLum), p, 1.06), 0.0, 1.0);
+    p = clamp(mix(vec3(gLum), p, 1.14), 0.0, 1.0);
     return pow(p, vec3(2.2));
 }
 
@@ -203,7 +203,7 @@ void main() {
     }
 
     // Calibrated Daylight Exposure + Lifted IW9 Filmic ACES Tone Mapping
-    float exposure = (pc.invSceneSize.z > 0.05) ? float(pc.invSceneSize.z) : 1.38;
+    float exposure = (pc.invSceneSize.z > 0.05) ? float(pc.invSceneSize.z) : 1.22;
     vec3 col = warzoneFilmicLifted(hdr * exposure);
 
     if (gradeOn) {
