@@ -485,28 +485,36 @@ void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& ph
         bv.botId = bot.id;
         bv.active = alive;
         if (alive) {
-            const glm::vec3 headBase = boneWorldPos(m_meshes.headBoneIdx, {0.0f, 1.54f - crouchOffset, 0.0f});
-            const glm::vec3 hipsPos  = boneWorldPos(m_meshes.hipsBoneIdx, {0.0f, 0.92f - crouchOffset * 0.6f, 0.0f});
-            const glm::vec3 spinePos = boneWorldPos(m_meshes.spineBoneIdx, {0.0f, 1.30f - crouchOffset, 0.0f});
-            const glm::vec3 lHand    = boneWorldPos(m_meshes.leftHandBoneIdx, {-0.26f, 1.15f, -0.18f});
-            const glm::vec3 rHand    = boneWorldPos(m_meshes.rightHandBoneIdx, {0.26f, 1.15f, -0.18f});
-            const glm::vec3 lFoot    = boneWorldPos(m_meshes.leftFootBoneIdx, {-0.12f, 0.08f, 0.0f});
-            const glm::vec3 rFoot    = boneWorldPos(m_meshes.rightFootBoneIdx, {0.12f, 0.08f, 0.0f});
+            const glm::vec3 headBase   = boneWorldPos(m_meshes.headBoneIdx, {0.0f, 1.54f - crouchOffset, 0.0f});
+            const glm::vec3 hipsPos    = boneWorldPos(m_meshes.hipsBoneIdx, {0.0f, 0.92f - crouchOffset * 0.6f, 0.0f});
+            const glm::vec3 spinePos   = boneWorldPos(m_meshes.spineBoneIdx, {0.0f, 1.30f - crouchOffset, 0.0f});
+            const glm::vec3 lShoulder  = boneWorldPos(m_meshes.leftArmBoneIdx, spinePos + glm::vec3(-0.20f, 0.14f, 0.0f) - bot.pos);
+            const glm::vec3 rShoulder  = boneWorldPos(m_meshes.rightArmBoneIdx, spinePos + glm::vec3(0.20f, 0.14f, 0.0f) - bot.pos);
+            const glm::vec3 lElbow     = boneWorldPos(m_meshes.leftForeArmBoneIdx, {-0.24f, 1.24f - crouchOffset, -0.06f});
+            const glm::vec3 rElbow     = boneWorldPos(m_meshes.rightForeArmBoneIdx, {0.24f, 1.24f - crouchOffset, -0.06f});
+            const glm::vec3 lHand      = boneWorldPos(m_meshes.leftHandBoneIdx, {-0.26f, 1.15f, -0.18f});
+            const glm::vec3 rHand      = boneWorldPos(m_meshes.rightHandBoneIdx, {0.26f, 1.15f, -0.18f});
+            const glm::vec3 lThigh     = boneWorldPos(m_meshes.leftUpLegBoneIdx, {-0.10f, 0.88f - crouchOffset * 0.5f, 0.0f});
+            const glm::vec3 rThigh     = boneWorldPos(m_meshes.rightUpLegBoneIdx, {0.10f, 0.88f - crouchOffset * 0.5f, 0.0f});
+            const glm::vec3 lFoot      = boneWorldPos(m_meshes.leftFootBoneIdx, {-0.12f, 0.08f, 0.0f});
+            const glm::vec3 rFoot      = boneWorldPos(m_meshes.rightFootBoneIdx, {0.12f, 0.08f, 0.0f});
+            (void)lElbow;
+            (void)rElbow;
 
-            bv.headCenter  = headBase + glm::vec3(0.0f, 0.08f, 0.0f);
-            bv.headRadius  = 0.16f;
-            bv.torsoA      = hipsPos;
+            bv.headCenter  = headBase + glm::vec3(0.0f, 0.09f, 0.0f);
+            bv.headRadius  = 0.165f;
+            bv.torsoA      = hipsPos - glm::vec3(0.0f, 0.04f, 0.0f);
             bv.torsoB      = spinePos + glm::vec3(0.0f, 0.14f, 0.0f);
             bv.torsoRadius = 0.24f;
-            bv.leftArmA    = spinePos + glm::vec3(-std::cos(bot.yaw) * 0.20f, 0.14f, std::sin(bot.yaw) * 0.20f);
+            bv.leftArmA    = lShoulder;
             bv.leftArmB    = lHand;
-            bv.rightArmA   = spinePos + glm::vec3( std::cos(bot.yaw) * 0.20f, 0.14f, -std::sin(bot.yaw) * 0.20f);
+            bv.rightArmA   = rShoulder;
             bv.rightArmB   = rHand;
             bv.leftLegA    = lFoot;
-            bv.leftLegB    = hipsPos + glm::vec3(-std::cos(bot.yaw) * 0.10f, -0.04f, std::sin(bot.yaw) * 0.10f);
+            bv.leftLegB    = glm::mix(hipsPos, lThigh, 0.70f);
             bv.rightLegA   = rFoot;
-            bv.rightLegB   = hipsPos + glm::vec3( std::cos(bot.yaw) * 0.10f, -0.04f, -std::sin(bot.yaw) * 0.10f);
-            bv.limbRadius  = 0.12f;
+            bv.rightLegB   = glm::mix(hipsPos, rThigh, 0.70f);
+            bv.limbRadius  = 0.125f;
 
             bv.broadBounds = {
                 {bot.pos.x - 0.85f, bot.pos.y - 0.05f, bot.pos.z - 0.85f},
@@ -519,7 +527,7 @@ void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& ph
             return;
         }
 
-        const u32 boneFlag = 1u + botIdx * kMaxSkeletonBones;
+        const u32 boneFlag = 1u + (botIdx + 1u) * kMaxSkeletonBones;
         const AABB opBounds = {
             {bot.pos.x - 1.15f, bot.pos.y - 0.15f, bot.pos.z - 1.15f},
             {bot.pos.x + 1.15f, bot.pos.y + 2.05f, bot.pos.z + 1.15f}
@@ -529,12 +537,60 @@ void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& ph
             m_renderParts.push_back({armatureWorld, m_meshes.skinnedVisorSub, m_meshes.skinnedVisorMat, opBounds, boneFlag});
         }
         if (m_meshes.rifleSub != 0u) {
-            const glm::vec3 rHand = boneWorldPos(m_meshes.rightHandBoneIdx, {0.16f, 1.18f, -0.22f});
-            glm::mat4 rifleM = glm::translate(glm::mat4(1.0f), rHand + glm::vec3(0.0f, 0.04f, 0.0f));
-            rifleM = glm::rotate(rifleM, bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
-            rifleM = glm::rotate(rifleM, glm::mix(glm::radians(26.0f), glm::radians(4.0f), bot.aimBlend), glm::vec3(0.0f, 1.0f, 0.0f));
-            rifleM = glm::rotate(rifleM, glm::mix(glm::radians(-20.0f), 0.0f, bot.aimBlend), glm::vec3(1.0f, 0.0f, 0.0f));
-            rifleM = glm::translate(rifleM, glm::vec3(-0.02f, 0.02f, -0.18f));
+            glm::mat4 rifleM(1.0f);
+            if (m_meshes.rightHandBoneIdx >= 0 &&
+                static_cast<u32>(m_meshes.rightHandBoneIdx) < kMaxSkeletonBones) {
+                const glm::mat4 handWorld = armatureWorld * gMats[static_cast<u32>(m_meshes.rightHandBoneIdx)];
+                glm::vec3 hx = glm::vec3(handWorld[0]);
+                glm::vec3 hy = glm::vec3(handWorld[1]);
+                glm::vec3 hz = glm::vec3(handWorld[2]);
+                const f32 lx = glm::length(hx);
+                const f32 ly = glm::length(hy);
+                const f32 lz = glm::length(hz);
+                if (lx > 1e-5f && ly > 1e-5f && lz > 1e-5f) {
+                    hx /= lx;
+                    hy = glm::normalize(hy - hx * glm::dot(hy, hx));
+                    hz = glm::normalize(glm::cross(hx, hy));
+                    // Construct palm-attached rifle socket basis: weapon barrel is -Z, up is +Y
+                    glm::mat4 handSocket(1.0f);
+                    handSocket[0] = glm::vec4(-hx, 0.0f);
+                    handSocket[1] = glm::vec4(hy, 0.0f);
+                    handSocket[2] = glm::vec4(-hz, 0.0f);
+                    handSocket[3] = handWorld[3];
+
+                    // While alive & engaging, softly align carbine toward target pitch + recoil while staying pinned in palm
+                    glm::mat4 aimAligned(1.0f);
+                    aimAligned = glm::translate(aimAligned, glm::vec3(handWorld[3]));
+                    aimAligned = glm::rotate(aimAligned, bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+                    aimAligned = glm::rotate(aimAligned, bot.aimPitch * bot.aimBlend, glm::vec3(1.0f, 0.0f, 0.0f));
+                    aimAligned = glm::rotate(aimAligned, glm::mix(glm::radians(22.0f), glm::radians(3.0f), bot.aimBlend),
+                                             glm::vec3(0.0f, 1.0f, 0.0f));
+                    aimAligned = glm::rotate(aimAligned, glm::mix(glm::radians(-14.0f), 0.0f, bot.aimBlend),
+                                             glm::vec3(1.0f, 0.0f, 0.0f));
+
+                    const f32 socketAlpha = alive ? glm::mix(0.45f, 0.85f, bot.aimBlend) : 0.0f;
+                    const glm::quat qHand = glm::quat_cast(glm::mat3(handSocket));
+                    const glm::quat qAim  = glm::quat_cast(glm::mat3(aimAligned));
+                    const glm::quat qBlend = glm::slerp(qHand, qAim, socketAlpha);
+
+                    rifleM = glm::translate(glm::mat4(1.0f), glm::vec3(handWorld[3])) * glm::mat4_cast(qBlend);
+                    // Seat pistol grip inside RightHand palm and shift barrel forward (-Z)
+                    rifleM = glm::translate(rifleM, glm::vec3(-0.015f, 0.032f, -0.175f));
+                    if (bot.recoilTimer > 0.0f) {
+                        const f32 rk = bot.recoilTimer / 0.095f;
+                        rifleM = glm::translate(rifleM, glm::vec3(0.0f, 0.012f * rk, 0.035f * rk));
+                        rifleM = glm::rotate(rifleM, rk * 0.14f, glm::vec3(1.0f, 0.0f, 0.0f));
+                    }
+                } else {
+                    const glm::vec3 rHand = boneWorldPos(m_meshes.rightHandBoneIdx, {0.16f, 1.18f, -0.22f});
+                    rifleM = glm::translate(glm::mat4(1.0f), rHand + glm::vec3(0.0f, 0.04f, -0.18f)) *
+                             glm::rotate(glm::mat4(1.0f), bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+                }
+            } else {
+                const glm::vec3 rHand = boneWorldPos(m_meshes.rightHandBoneIdx, {0.16f, 1.18f, -0.22f});
+                rifleM = glm::translate(glm::mat4(1.0f), rHand + glm::vec3(0.0f, 0.04f, -0.18f)) *
+                         glm::rotate(glm::mat4(1.0f), bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+            }
             m_renderParts.push_back({rifleM, m_meshes.rifleSub, m_meshes.rifleMat, approxBoxBounds(rifleM, 0.55f), 0u});
         }
         return;
@@ -749,6 +805,7 @@ void BotSystem::update(f32 dt,
 
         bot.flinchTimer = std::max(0.0f, bot.flinchTimer - dt);
         bot.stunTimer = std::max(0.0f, bot.stunTimer - dt);
+        bot.recoilTimer = std::max(0.0f, bot.recoilTimer - dt);
         bot.losMemoryTimer = std::max(0.0f, bot.losMemoryTimer - dt);
 
         if (bot.state == BotState::Eliminated) {
@@ -962,6 +1019,7 @@ void BotSystem::update(f32 dt,
                             const f32 botDamage = hitPlayer ? (7.0f + nextRand01() * 4.0f) : 0.0f;
                             m_shotEvents.push_back({muzzle, targetPt, bot.pos, hitPlayer, botDamage});
                         }
+                        bot.recoilTimer = 0.095f;
                     }
                 }
             }
@@ -1025,7 +1083,7 @@ void BotSystem::update(f32 dt,
         bot.crouchBlend = glm::mix(bot.crouchBlend, targetCrouch, 1.0f - std::exp(-10.0f * dt));
         bot.aimBlend = glm::mix(bot.aimBlend, targetAim, 1.0f - std::exp(-12.0f * dt));
 
-        // Evaluate GPU-skinned Mixamo skeletal animation + procedural aim/flinch/stun upper-body pitch
+        // Evaluate GPU-skinned Mixamo skeletal animation + 0.12s crossfades + upper-spine pitch + combat poses
         if (m_meshes.hasSkinnedRig) {
             const glm::vec2 botFwd(-std::sin(bot.yaw), -std::cos(bot.yaw));
             const glm::vec2 botRight(std::cos(bot.yaw), -std::sin(bot.yaw));
@@ -1033,36 +1091,98 @@ void BotSystem::update(f32 dt,
             const f32 speedXZ = glm::length(velXZ);
             const f32 vFwd = glm::dot(velXZ, botFwd);
             const f32 vRight = glm::dot(velXZ, botRight);
+            const bool isTacSprint = (bot.stunTimer <= 0.0f && speedXZ > 3.85f && vFwd > 2.6f);
 
             AnimClipState targetClip = AnimClipState::Idle;
             f32 playRate = 1.0f;
             if (bot.stunTimer <= 0.0f && speedXZ > 0.65f) {
                 if (std::abs(vFwd) >= std::abs(vRight)) {
                     targetClip = (vFwd >= 0.0f) ? AnimClipState::Walk : AnimClipState::WalkBack;
-                    playRate = std::clamp(speedXZ / 3.4f, 0.72f, 1.45f);
+                    playRate = isTacSprint
+                        ? std::clamp(speedXZ / 3.05f, 1.15f, 1.50f)
+                        : std::clamp(speedXZ / 3.40f, 0.72f, 1.32f);
                 } else {
                     targetClip = (vRight >= 0.0f) ? AnimClipState::StrafeRight : AnimClipState::StrafeLeft;
-                    playRate = std::clamp(speedXZ / 2.6f, 0.72f, 1.38f);
+                    playRate = std::clamp(speedXZ / 2.60f, 0.72f, 1.38f);
                 }
             }
             if (!m_meshes.operatorRig.hasClip[static_cast<size_t>(targetClip)]) {
                 targetClip = AnimClipState::Idle;
             }
 
-            m_animators[i].transitionTo(targetClip, 0.14f, false);
+            m_animators[i].transitionTo(targetClip, 0.12f, false);
             m_animators[i].setPlaybackRate(playRate);
             m_animators[i].clearAdditiveRotations();
 
-            const f32 stunSway = (bot.stunTimer > 0.0f) ? (std::sin(bot.stunTimer * 13.0f) * 0.28f) : 0.0f;
-            const f32 spinePitch = bot.crouchBlend * 0.22f - bot.flinchTimer * 1.10f;
-            if (m_meshes.spineBoneIdx >= 0 && (std::abs(spinePitch) > 0.005f || std::abs(stunSway) > 0.005f)) {
-                const glm::quat qSpine = glm::angleAxis(spinePitch, glm::vec3(1.0f, 0.0f, 0.0f)) *
-                                         glm::angleAxis(stunSway * 0.6f, glm::vec3(0.0f, 1.0f, 0.0f));
+            // Compute smooth target pitch (+up / -down) toward playerEyePos when actively engaging
+            const f32 horizToPlayer = std::max(0.75f, std::hypot(playerEyePos.x - bot.pos.x, playerEyePos.z - bot.pos.z));
+            const f32 eyeY = bot.pos.y + 1.44f - bot.crouchBlend * 0.35f;
+            const f32 targetPitch = std::clamp(std::atan2(playerEyePos.y - eyeY, horizToPlayer), -0.55f, 0.55f);
+            bot.aimPitch = glm::mix(bot.aimPitch, targetPitch, 1.0f - std::exp(-10.0f * dt));
+
+            const f32 stunSway    = (bot.stunTimer > 0.0f) ? (std::sin(bot.stunTimer * 13.0f) * 0.28f) : 0.0f;
+            const f32 reloadAlpha = (bot.reloadTimer > 0.0f) ? std::sin(std::clamp(bot.reloadTimer / 1.85f, 0.0f, 1.0f) * 3.14159265f) : 0.0f;
+            const f32 recoilKick  = (bot.recoilTimer > 0.0f) ? (bot.recoilTimer / 0.095f) : 0.0f;
+            const f32 sprintLean  = isTacSprint ? 0.24f : 0.0f;
+
+            const f32 lowerSpinePitch = bot.crouchBlend * 0.20f + sprintLean +
+                                        (-bot.aimPitch * bot.aimBlend * 0.35f) -
+                                        bot.flinchTimer * 0.45f;
+            const f32 upperSpinePitch = bot.crouchBlend * 0.16f +
+                                        (-bot.aimPitch * bot.aimBlend * 0.65f) -
+                                        bot.flinchTimer * 0.90f -
+                                        recoilKick * 0.14f +
+                                        reloadAlpha * 0.16f;
+            const f32 upperSpineRoll  = reloadAlpha * -0.18f + (isTacSprint ? 0.08f : 0.0f);
+
+            if (m_meshes.lowerSpineBoneIdx >= 0 && std::abs(lowerSpinePitch) > 0.004f) {
+                m_animators[i].setAdditiveBoneRotation(
+                    m_meshes.lowerSpineBoneIdx, glm::angleAxis(lowerSpinePitch, glm::vec3(1.0f, 0.0f, 0.0f)));
+            }
+            if (m_meshes.spineBoneIdx >= 0 &&
+                (std::abs(upperSpinePitch) > 0.004f || std::abs(upperSpineRoll) > 0.004f || std::abs(stunSway) > 0.004f)) {
+                const glm::quat qSpine = glm::angleAxis(upperSpinePitch, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                                         glm::angleAxis(stunSway * 0.55f, glm::vec3(0.0f, 1.0f, 0.0f)) *
+                                         glm::angleAxis(upperSpineRoll, glm::vec3(0.0f, 0.0f, 1.0f));
                 m_animators[i].setAdditiveBoneRotation(m_meshes.spineBoneIdx, qSpine);
             }
-            if (m_meshes.headBoneIdx >= 0 && std::abs(stunSway) > 0.005f) {
-                m_animators[i].setAdditiveBoneRotation(
-                    m_meshes.headBoneIdx, glm::angleAxis(-stunSway, glm::vec3(0.0f, 1.0f, 0.0f)));
+            if (m_meshes.headBoneIdx >= 0) {
+                const f32 headPitch = bot.aimPitch * bot.aimBlend * 0.25f + bot.flinchTimer * 0.45f;
+                if (std::abs(headPitch) > 0.004f || std::abs(stunSway) > 0.004f) {
+                    const glm::quat qHead = glm::angleAxis(-headPitch, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                                            glm::angleAxis(-stunSway, glm::vec3(0.0f, 1.0f, 0.0f));
+                    m_animators[i].setAdditiveBoneRotation(m_meshes.headBoneIdx, qHead);
+                }
+            }
+            // Tactical arm articulation: raise shoulder/arm for ADS, cycle weapon reload cant, kick on fire
+            if (m_meshes.rightArmBoneIdx >= 0 && (bot.aimBlend > 0.05f || recoilKick > 0.01f || reloadAlpha > 0.01f)) {
+                const glm::quat qRArm = glm::angleAxis(-recoilKick * 0.16f - reloadAlpha * 0.22f, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                                        glm::angleAxis(bot.aimBlend * 0.10f - reloadAlpha * 0.18f, glm::vec3(0.0f, 0.0f, 1.0f));
+                m_animators[i].setAdditiveBoneRotation(m_meshes.rightArmBoneIdx, qRArm);
+            }
+            if (m_meshes.leftArmBoneIdx >= 0 && reloadAlpha > 0.01f) {
+                const glm::quat qLArm = glm::angleAxis(reloadAlpha * 0.34f, glm::vec3(1.0f, 0.0f, 0.0f)) *
+                                        glm::angleAxis(reloadAlpha * 0.22f, glm::vec3(0.0f, 1.0f, 0.0f));
+                m_animators[i].setAdditiveBoneRotation(m_meshes.leftArmBoneIdx, qLArm);
+            }
+            if (bot.crouchBlend > 0.05f) {
+                const f32 ck = bot.crouchBlend;
+                if (m_meshes.leftUpLegBoneIdx >= 0) {
+                    m_animators[i].setAdditiveBoneRotation(
+                        m_meshes.leftUpLegBoneIdx, glm::angleAxis(-ck * 0.65f, glm::vec3(1.0f, 0.0f, 0.0f)));
+                }
+                if (m_meshes.rightUpLegBoneIdx >= 0) {
+                    m_animators[i].setAdditiveBoneRotation(
+                        m_meshes.rightUpLegBoneIdx, glm::angleAxis(-ck * 0.55f, glm::vec3(1.0f, 0.0f, 0.0f)));
+                }
+                if (m_meshes.leftLegBoneIdx >= 0) {
+                    m_animators[i].setAdditiveBoneRotation(
+                        m_meshes.leftLegBoneIdx, glm::angleAxis(ck * 0.85f, glm::vec3(1.0f, 0.0f, 0.0f)));
+                }
+                if (m_meshes.rightLegBoneIdx >= 0) {
+                    m_animators[i].setAdditiveBoneRotation(
+                        m_meshes.rightLegBoneIdx, glm::angleAxis(ck * 0.78f, glm::vec3(1.0f, 0.0f, 0.0f)));
+                }
             }
 
             m_animators[i].update(dt);

@@ -370,36 +370,54 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
 
         const std::string mname = toLowerAscii(std::string(mat.name.begin(), mat.name.end()));
         const bool isP9MannyMat = (relLower.find("p9_manny") != std::string::npos || relLower.find("manny") != std::string::npos);
+        const bool isAkmMat = (relLower.find("akm") != std::string::npos);
+        const bool isBerettaMat = (relLower.find("animated_pistol") != std::string::npos);
+        const bool isUziMat = (relLower.find("uzi") != std::string::npos);
         if (asViewmodel && ((mat.alphaMode == fastgltf::AlphaMode::Blend && md.baseColorFactor.a < 0.05f) ||
                             mname == "background" || mname == "aim_aim" || mname == "aimbottom" ||
+                            mname == "parallax" ||
                             (isP9MannyMat && mname == "mi_manny_01"))) {
             matHidden[matLocalIdx] = true;
         }
 
         if (asViewmodel) {
             const bool isUntexturedFlat = (md.albedoTexIndex < 0 && md.mrTexIndex < 0);
-            const bool isAksMat = (relLower.find("aks-74") != std::string::npos || relLower.find("stalker") != std::string::npos);
-            const bool isBerettaMat = (relLower.find("animated_pistol") != std::string::npos);
 
-            if (isAksMat && mname.find("act_arm") != std::string::npos) {
-                // Match AKS-74U arms to consistent dark black tactical primary hands
-                md.baseColorFactor = {0.20f, 0.21f, 0.23f, 1.0f};
-                md.metallicFactor = 0.04f;
-                md.roughnessFactor = 0.78f;
+            if ((isP9MannyMat && mname == "mi_manny_02") ||
+                (isAkmMat && mname == "arms") ||
+                (isBerettaMat && mname == "arms")) {
+                // Unify ALL viewmodel arms/hands to Vanguard dark tactical charcoal-olive & carbon-black gloves
+                md.albedoTexIndex = 0;
+                md.mrTexIndex = -1;
+                md.baseColorFactor = isAkmMat
+                    ? glm::vec4(0.125f, 0.132f, 0.118f, 1.0f)
+                    : glm::vec4(0.095f, 0.100f, 0.105f, 1.0f);
+                md.metallicFactor = 0.10f;
+                md.roughnessFactor = 0.65f;
                 md.surfaceClass = 3;
                 md.detailStrength = 0.55f;
-                md.edgeWear = 0.06f;
-                md.grainScale = 240.0f;
-            } else if (isBerettaMat && mname == "arms") {
-                // Match M9 Beretta pistol arms to clean white Manny tactical pistol hands
-                md.albedoTexIndex = 0; // white texture
-                md.baseColorFactor = {0.88f, 0.89f, 0.91f, 1.0f};
-                md.metallicFactor = 0.14f;
-                md.roughnessFactor = 0.42f;
-                md.surfaceClass = 2;
-                md.detailStrength = 0.25f;
-                md.edgeWear = 0.08f;
-                md.grainScale = 220.0f;
+                md.edgeWear = 0.18f;
+                md.grainScale = 270.0f;
+            } else if (isUziMat && (mname == "cloths" || mname == "body" || mname == "gloves" ||
+                                    mname == "watch" || mname == "watch_emission")) {
+                if (mname == "watch_emission") {
+                    md.baseColorFactor = {0.12f, 0.35f, 0.24f, 1.0f};
+                    md.emissiveFactor = {0.18f, 0.72f, 0.45f};
+                    md.emissiveStrength = 1.6f;
+                    md.surfaceClass = 4;
+                } else {
+                    md.albedoTexIndex = 0;
+                    md.mrTexIndex = -1;
+                    md.baseColorFactor = (mname == "cloths")
+                        ? glm::vec4(0.142f, 0.150f, 0.132f, 1.0f)
+                        : glm::vec4(0.092f, 0.096f, 0.102f, 1.0f);
+                    md.metallicFactor = (mname == "watch") ? 0.22f : 0.10f;
+                    md.roughnessFactor = (mname == "cloths") ? 0.78f : 0.62f;
+                    md.surfaceClass = 3;
+                    md.detailStrength = 0.55f;
+                    md.edgeWear = 0.16f;
+                    md.grainScale = 260.0f;
+                }
             } else if (isUntexturedFlat) {
                 if (mname.find("arm") != std::string::npos || mname.find("body") != std::string::npos ||
                     mname.find("glove") != std::string::npos || mname.find("cloth") != std::string::npos) {
@@ -626,7 +644,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         const std::string meshLower = toLowerAscii(std::string(asset.meshes[mIdx].name.begin(), asset.meshes[mIdx].name.end()));
         if (asViewmodel && (meshLower.find("background") != std::string::npos ||
                             meshLower.find("aim_aim") != std::string::npos ||
-                            meshLower.find("aimbottom") != std::string::npos)) {
+                            meshLower.find("aimbottom") != std::string::npos ||
+                            meshLower.find("parallax") != std::string::npos)) {
             continue;
         }
         for (const auto& prim : asset.meshes[mIdx].primitives) {
@@ -675,12 +694,57 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 }
             }
 
+            // Sketchfab FBX-exported AKM L_Arm/R_Arm vertex buffers carry ~3200x bind-pose scale/orientation mismatch vs IBM.
+            // Least-squares affine alignment into the arm skeleton's actual joint frame restores anatomical arms cleanly.
+            const bool isAkmAsset = asViewmodel && (relLower.find("akm") != std::string::npos);
+            int akmArmMode = 0; // 1 = L_Arm (requires winding swap), 2 = R_Arm (det < 0, preserves winding)
+            glm::mat3 akmArmLinear(1.0f);
+            glm::mat3 akmArmNormMat(1.0f);
+            glm::vec3 akmArmOffset(0.0f);
+            if (isAkmAsset && !localVerts.empty()) {
+                const bool isL = (meshLower.find("l_arm") != std::string::npos);
+                const bool isR = (meshLower.find("r_arm") != std::string::npos);
+                if (isL || isR) {
+                    bool needsScaleFix = false;
+                    for (const auto& lv : localVerts) {
+                        if (std::abs(lv.pos.x) > 100.0f || std::abs(lv.pos.y) > 100.0f || std::abs(lv.pos.z) > 100.0f) {
+                            needsScaleFix = true;
+                            break;
+                        }
+                    }
+                    if (needsScaleFix) {
+                        akmArmMode = isL ? 1 : 2;
+                        if (isL) {
+                            akmArmLinear = glm::mat3(
+                                glm::vec3( 2.97260e-04f,  1.28800e-05f, -5.47500e-05f),
+                                glm::vec3( 2.31000e-06f,  2.88900e-04f, -2.73200e-05f),
+                                glm::vec3( 1.40200e-05f, -3.13700e-05f,  3.46870e-04f));
+                            akmArmOffset = glm::vec3(-0.09210516f, 0.49996955f, -0.85277231f);
+                        } else {
+                            akmArmLinear = glm::mat3(
+                                glm::vec3(-3.66890e-04f,  1.59000e-05f, -6.75800e-05f),
+                                glm::vec3( 2.86000e-06f, -3.56570e-04f,  3.37200e-05f),
+                                glm::vec3( 1.73100e-05f,  3.87200e-05f, -4.28120e-04f));
+                            akmArmOffset = glm::vec3( 0.09210517f, 0.49996953f, -0.85277218f);
+                        }
+                        akmArmNormMat = glm::transpose(glm::inverse(akmArmLinear));
+                        for (auto& lv : localVerts) {
+                            lv.pos = akmArmLinear * lv.pos + akmArmOffset;
+                        }
+                    }
+                }
+            }
+
             if (const auto normIt = prim.findAttribute("NORMAL"); normIt != prim.attributes.end()) {
                 fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
                     asset, asset.accessors[normIt->accessorIndex], [&](fastgltf::math::fvec3 n, size_t idx) {
                         glm::vec3 nv(n.x(), n.y(), n.z());
                         if (applyUziVertFix) {
                             nv /= kUziFixScale;
+                            const f32 len = glm::length(nv);
+                            if (len > 1e-6f) nv /= len;
+                        } else if (akmArmMode != 0) {
+                            nv = akmArmNormMat * nv;
                             const f32 len = glm::length(nv);
                             if (len > 1e-6f) nv /= len;
                         }
@@ -818,6 +882,12 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 }
             }
 
+            if (akmArmMode == 1) {
+                for (size_t i = 0; i + 2 < localIndices.size(); i += 3) {
+                    std::swap(localIndices[i + 1], localIndices[i + 2]);
+                }
+            }
+
             if (const auto tanIt = prim.findAttribute("TANGENT"); tanIt != prim.attributes.end()) {
                 fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
                     asset, asset.accessors[tanIt->accessorIndex], [&](fastgltf::math::fvec4 t, size_t idx) {
@@ -828,6 +898,13 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                             const f32 len = glm::length(tv);
                             if (len > 1e-6f) tv /= len;
                             tw = -tw;
+                        } else if (akmArmMode != 0) {
+                            tv = akmArmLinear * tv;
+                            const f32 len = glm::length(tv);
+                            if (len > 1e-6f) tv /= len;
+                            if (akmArmMode == 2) {
+                                tw = -tw;
+                            }
                         }
                         localVerts[idx].tangent = {tv.x, tv.y, tv.z, tw};
                     });
@@ -1104,7 +1181,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         const bool isM5kSmg = (relLower.find("m5k") != std::string::npos);
         const bool isP50Pistol = (relLower.find("p50") != std::string::npos);
         const bool isBeretta = (relLower.find("animated_pistol") != std::string::npos);
-        const bool isAks74 = (relLower.find("aks-74") != std::string::npos || relLower.find("stalker") != std::string::npos);
+        const bool isAkm = (relLower.find("akm") != std::string::npos);
         const bool isUzi = (relLower.find("uzi") != std::string::npos);
         const bool isP9Manny = (relLower.find("p9_manny") != std::string::npos || relLower.find("manny") != std::string::npos);
 
@@ -1115,8 +1192,10 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         } else if (isBeretta) {
             fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.145f, 0.0f)) *
                            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-        } else if (isAks74) {
-            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.020f, -0.220f, 0.060f));
+        } else if (isAkm) {
+            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.075f, 0.065f, 0.165f)) *
+                           glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f)) *
+                           glm::scale(glm::mat4(1.0f), glm::vec3(0.0185f));
         } else if (isUzi) {
             fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.462f, 0.0f)) *
                            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
@@ -1498,8 +1577,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             };
         }
 
-        // Weapon-specific poses, muzzle/ejection anchors, and built-in arms metadata
-        slot.useWhitePistolHands = (isP50Pistol || isBeretta || isP9Manny);
+        // Weapon-specific poses, muzzle/ejection anchors, and unified operator hands metadata
+        slot.useWhitePistolHands = false;
         if (isM5kSmg) {
             slot.hasBuiltInArms = false;
             slot.hasRootMotionAds = true;
@@ -1534,16 +1613,16 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.adsFovDeg = 58.0f;
             slot.muzzleLocalPos = {0.065f, -0.055f, -0.420f};
             slot.ejectionPortLocalPos = {0.085f, -0.050f, -0.320f};
-        } else if (isAks74) {
+        } else if (isAkm) {
             slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = false;
-            slot.hipPose = {0.000f, 0.000f, 0.000f};
+            slot.hipPose = {0.105f, -0.220f, -0.055f};
             slot.hasCustomHipPose = true;
-            slot.adsPose = {-0.071f, 0.005f, 0.040f};
+            slot.adsPose = {0.040f, -0.085f, -0.015f};
             slot.hasCustomAdsPose = true;
-            slot.adsFovDeg = 50.0f;
-            slot.muzzleLocalPos = {0.045f, -0.085f, -1.160f};
-            slot.ejectionPortLocalPos = {0.135f, -0.095f, -0.280f};
+            slot.adsFovDeg = 52.0f;
+            slot.muzzleLocalPos = {0.000f, 0.000f, -0.610f};
+            slot.ejectionPortLocalPos = {0.028f, 0.005f, -0.180f};
         } else if (isUzi) {
             slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = true;
@@ -1875,11 +1954,15 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 importedRig.hasClip[static_cast<size_t>(targetState)] = true;
             }
 
-            // Guarantee a stationary Idle pose when GLB lacks one (e.g. AKS-74U) so Walk never loops nonstop when standing still
+            // Guarantee a stationary Idle pose when GLB lacks one (e.g. AKM Reload-only glb) so loops never stutter
             if (!importedRig.hasClip[static_cast<size_t>(AnimClipState::Idle)]) {
                 const AnimClipState srcState = importedRig.hasClip[static_cast<size_t>(AnimClipState::Fire)]
                     ? AnimClipState::Fire
-                    : AnimClipState::Walk;
+                    : (importedRig.hasClip[static_cast<size_t>(AnimClipState::Walk)]
+                        ? AnimClipState::Walk
+                        : (importedRig.hasClip[static_cast<size_t>(AnimClipState::ReloadTactical)]
+                            ? AnimClipState::ReloadTactical
+                            : AnimClipState::ReloadEmpty));
                 if (importedRig.hasClip[static_cast<size_t>(srcState)]) {
                     SkeletalAnimClip idleHold;
                     idleHold.name = "Idle_Static";
@@ -1908,6 +1991,122 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     platform.logInfo("GltfLoader", "  [%s] Synthesized calm stationary 'Idle_Static' -> Idle (2.00s)",
                                      relativePath.c_str());
                 }
+            }
+
+            // Synthesize crisp AKM Fire & Warzone tilt-Inspect clips when only Reload is authored in the GLB
+            if (isAkm && importedRig.hasClip[static_cast<size_t>(AnimClipState::Idle)]) {
+                if (!importedRig.hasClip[static_cast<size_t>(AnimClipState::ReloadEmpty)] &&
+                    importedRig.hasClip[static_cast<size_t>(AnimClipState::ReloadTactical)]) {
+                    importedRig.clips[static_cast<size_t>(AnimClipState::ReloadEmpty)] =
+                        importedRig.clips[static_cast<size_t>(AnimClipState::ReloadTactical)];
+                    importedRig.hasClip[static_cast<size_t>(AnimClipState::ReloadEmpty)] = true;
+                }
+                const SkeletalAnimClip& idleBase = importedRig.clips[static_cast<size_t>(AnimClipState::Idle)];
+                const i32 rootJointBone = importedRig.findBoneByName("_rootJoint");
+                const i32 weaponBone    = importedRig.findBoneByName("weapon_050");
+                const i32 boltBone      = importedRig.findBoneByName("bolt_051");
+
+                if (!importedRig.hasClip[static_cast<size_t>(AnimClipState::Fire)] && rootJointBone >= 0) {
+                    SkeletalAnimClip fireClip;
+                    fireClip.name = "AKM_Fire_Synth";
+                    fireClip.looping = false;
+                    fireClip.durationSec = 0.14f;
+                    const glm::vec3 baseT = importedRig.restPose[static_cast<u32>(rootJointBone)].t;
+                    const glm::quat baseR = importedRig.restPose[static_cast<u32>(rootJointBone)].r;
+
+                    for (const BoneAnimChannel& ic : idleBase.channels) {
+                        BoneAnimChannel c = ic;
+                        if (ic.boneIndex == boltBone) {
+                            // Reciprocate bolt carrier crisply without rotating 360
+                            const glm::vec3 bPos = importedRig.restPose[static_cast<u32>(boltBone)].t;
+                            c.translation.times = {0.0f, 0.03f, 0.09f, 0.14f};
+                            c.translation.interp = AnimInterp::Linear;
+                            c.translation.values = {
+                                bPos,
+                                bPos + glm::vec3(0.0f, 0.0f, 0.085f),
+                                bPos + glm::vec3(0.0f, 0.0f, 0.015f),
+                                bPos
+                            };
+                        }
+                        fireClip.channels.push_back(std::move(c));
+                    }
+                    BoneAnimChannel kickCh;
+                    kickCh.boneIndex = rootJointBone;
+                    kickCh.translation.times = {0.0f, 0.025f, 0.075f, 0.14f};
+                    kickCh.translation.interp = AnimInterp::Linear;
+                    kickCh.translation.values = {
+                        baseT,
+                        baseT + glm::vec3(0.0f, 0.35f, -1.60f),
+                        baseT + glm::vec3(0.0f, 0.12f, -0.45f),
+                        baseT
+                    };
+                    kickCh.rotation.times = {0.0f, 0.025f, 0.085f, 0.14f};
+                    kickCh.rotation.interp = AnimInterp::Linear;
+                    kickCh.rotation.values = {
+                        baseR,
+                        baseR * glm::quat(glm::vec3(glm::radians(2.8f), 0.0f, glm::radians(-0.8f))),
+                        baseR * glm::quat(glm::vec3(glm::radians(0.9f), 0.0f, 0.0f)),
+                        baseR
+                    };
+                    fireClip.channels.push_back(std::move(kickCh));
+                    importedRig.clips[static_cast<size_t>(AnimClipState::Fire)] = std::move(fireClip);
+                    importedRig.hasClip[static_cast<size_t>(AnimClipState::Fire)] = true;
+                    platform.logInfo("GltfLoader", "  [%s] Synthesized crisp 'AKM_Fire_Synth' -> Fire (0.14s)",
+                                     relativePath.c_str());
+                }
+
+                if (!importedRig.hasClip[static_cast<size_t>(AnimClipState::Inspect)] && rootJointBone >= 0) {
+                    SkeletalAnimClip inspClip;
+                    inspClip.name = "AKM_Inspect_Synth";
+                    inspClip.looping = false;
+                    inspClip.durationSec = 3.60f;
+                    const glm::vec3 baseT = importedRig.restPose[static_cast<u32>(rootJointBone)].t;
+                    const glm::quat baseR = importedRig.restPose[static_cast<u32>(rootJointBone)].r;
+
+                    for (const BoneAnimChannel& ic : idleBase.channels) {
+                        BoneAnimChannel c = ic;
+                        if (ic.boneIndex == boltBone) {
+                            const glm::vec3 bPos = importedRig.restPose[static_cast<u32>(boltBone)].t;
+                            c.translation.times = {0.0f, 1.35f, 1.55f, 1.95f, 2.15f, 3.60f};
+                            c.translation.interp = AnimInterp::Linear;
+                            c.translation.values = {
+                                bPos, bPos,
+                                bPos + glm::vec3(0.0f, 0.0f, 0.065f),
+                                bPos + glm::vec3(0.0f, 0.0f, 0.065f),
+                                bPos, bPos
+                            };
+                        }
+                        inspClip.channels.push_back(std::move(c));
+                    }
+                    BoneAnimChannel inspCh;
+                    inspCh.boneIndex = rootJointBone;
+                    inspCh.translation.times = {0.0f, 0.55f, 1.40f, 2.35f, 3.05f, 3.60f};
+                    inspCh.translation.interp = AnimInterp::Linear;
+                    inspCh.translation.values = {
+                        baseT,
+                        baseT + glm::vec3(-1.2f, 0.9f,  0.6f),
+                        baseT + glm::vec3(-0.6f, 0.4f,  1.2f),
+                        baseT + glm::vec3( 1.5f, 0.8f,  0.5f),
+                        baseT + glm::vec3( 0.4f, 0.2f,  0.1f),
+                        baseT
+                    };
+                    inspCh.rotation.times = {0.0f, 0.55f, 1.40f, 2.35f, 3.05f, 3.60f};
+                    inspCh.rotation.interp = AnimInterp::Linear;
+                    inspCh.rotation.values = {
+                        baseR,
+                        baseR * glm::quat(glm::vec3(glm::radians(8.0f), glm::radians(26.0f), glm::radians(24.0f))),
+                        baseR * glm::quat(glm::vec3(glm::radians(5.0f), glm::radians(18.0f), glm::radians(30.0f))),
+                        baseR * glm::quat(glm::vec3(glm::radians(7.0f), glm::radians(-24.0f), glm::radians(-22.0f))),
+                        baseR * glm::quat(glm::vec3(glm::radians(2.0f), glm::radians(-6.0f), glm::radians(-5.0f))),
+                        baseR
+                    };
+                    inspClip.channels.push_back(std::move(inspCh));
+                    importedRig.clips[static_cast<size_t>(AnimClipState::Inspect)] = std::move(inspClip);
+                    importedRig.hasClip[static_cast<size_t>(AnimClipState::Inspect)] = true;
+                    platform.logInfo("GltfLoader", "  [%s] Synthesized Warzone 'AKM_Inspect_Synth' -> Inspect (3.60s)",
+                                     relativePath.c_str());
+                }
+                (void)weaponBone;
             }
 
             // Locate root motion node (for riding attached hands cleanly on handless node-animated GLBs)
@@ -2446,6 +2645,16 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
                     opRig.restPose[bi].t = {trs->translation.x(), trs->translation.y(), trs->translation.z()};
                     opRig.restPose[bi].r = glm::quat(trs->rotation.w(), trs->rotation.x(), trs->rotation.y(), trs->rotation.z());
                     opRig.restPose[bi].s = {trs->scale.x(), trs->scale.y(), trs->scale.z()};
+                    opRig.hasRestMatrix[bi] = 0u;
+                } else if (const auto* mat4x4 = std::get_if<fastgltf::math::fmat4x4>(&node.transform)) {
+                    glm::mat4 gm(1.0f);
+                    for (int c = 0; c < 4; ++c) {
+                        for (int r = 0; r < 4; ++r) {
+                            gm[c][r] = (*mat4x4)[c][r];
+                        }
+                    }
+                    opRig.restMatrix[bi] = gm;
+                    opRig.hasRestMatrix[bi] = 1u;
                 }
             }
         }
@@ -2710,13 +2919,24 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
         bm.skinnedBodySub  = commitMeshBuf(skinnedBodyVerts, skinnedBodyIdx, bm.skinnedBodyMat);
         bm.skinnedVisorSub = commitMeshBuf(skinnedVisorVerts, skinnedVisorIdx, bm.skinnedVisorMat);
         bm.armatureToModel = faceNegZMat;
-        bm.hipsBoneIdx      = opRig.findBoneByName("Hips");
-        bm.spineBoneIdx     = opRig.findBoneByName("Spine2");
-        bm.headBoneIdx      = opRig.findBoneByName("Head");
-        bm.leftHandBoneIdx  = opRig.findBoneByName("LeftHand");
-        bm.rightHandBoneIdx = opRig.findBoneByName("RightHand");
-        bm.leftFootBoneIdx  = opRig.findBoneByName("LeftFoot");
-        bm.rightFootBoneIdx = opRig.findBoneByName("RightFoot");
+        bm.hipsBoneIdx          = opRig.findBoneByName("Hips");
+        bm.lowerSpineBoneIdx    = opRig.findBoneByName("Spine");
+        bm.spineBoneIdx         = opRig.findBoneByName("Spine2");
+        bm.headBoneIdx          = opRig.findBoneByName("Head");
+        bm.leftShoulderBoneIdx  = opRig.findBoneByName("LeftShoulder");
+        bm.rightShoulderBoneIdx = opRig.findBoneByName("RightShoulder");
+        bm.leftArmBoneIdx       = opRig.findBoneByName("LeftArm");
+        bm.rightArmBoneIdx      = opRig.findBoneByName("RightArm");
+        bm.leftForeArmBoneIdx   = opRig.findBoneByName("LeftForeArm");
+        bm.rightForeArmBoneIdx  = opRig.findBoneByName("RightForeArm");
+        bm.leftHandBoneIdx      = opRig.findBoneByName("LeftHand");
+        bm.rightHandBoneIdx     = opRig.findBoneByName("RightHand");
+        bm.leftUpLegBoneIdx     = opRig.findBoneByName("LeftUpLeg");
+        bm.rightUpLegBoneIdx    = opRig.findBoneByName("RightUpLeg");
+        bm.leftLegBoneIdx       = opRig.findBoneByName("LeftLeg");
+        bm.rightLegBoneIdx      = opRig.findBoneByName("RightLeg");
+        bm.leftFootBoneIdx      = opRig.findBoneByName("LeftFoot");
+        bm.rightFootBoneIdx     = opRig.findBoneByName("RightFoot");
         bm.operatorRig = std::move(opRig);
         bm.hasSkinnedRig = (bm.skinnedBodySub != 0u);
     } else {

@@ -69,7 +69,9 @@ android {
             cmake {
                 val cmakeArgs = mutableListOf(
                     "-DANDROID_STL=c++_shared",
-                    "-DANDROID_PLATFORM=android-28"
+                    "-DANDROID_PLATFORM=android-28",
+                    "-DCMAKE_C_FLAGS_DEBUG=-O2 -g",
+                    "-DCMAKE_CXX_FLAGS_DEBUG=-O2 -g"
                 )
                 if (localGameActivityPrefabDir != null) {
                     cmakeArgs += "-DG68_GAME_ACTIVITY_PREFAB=$localGameActivityPrefabDir"

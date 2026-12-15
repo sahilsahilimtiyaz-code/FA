@@ -13,7 +13,7 @@ static constexpr u32 kMaxHudVertices = 24576;
 static constexpr u32 kMaxHudIndices = 36864;
 static constexpr u32 kMaxDynamicLights = 64;
 static constexpr u32 kMaxSkinnedCharacters = 24;
-static constexpr u32 kBonesPerCharacter = 64;
+static constexpr u32 kBonesPerCharacter = 96;
 static constexpr u32 kMaxBonePaletteMatrices = kMaxSkinnedCharacters * kBonesPerCharacter;
 
 struct GPUFrameUBO {

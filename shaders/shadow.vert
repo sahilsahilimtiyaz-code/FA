@@ -30,7 +30,7 @@ void main() {
     if (boneFlag != 0u && wSum > 0.001) {
         uint boneBase = boneFlag - 1u;
         vec4 w = inWeights / wSum;
-        uvec4 j = min(inJoints, uvec4(63u));
+        uvec4 j = min(inJoints, uvec4(95u));
         mat4 skinMat =
             w.x * boneBuf.bones[boneBase + j.x] +
             w.y * boneBuf.bones[boneBase + j.y] +

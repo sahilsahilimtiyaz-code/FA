@@ -995,21 +995,25 @@ bool ForwardRenderer::uploadSceneTexturesAndMaterials(const LoadedSceneData& sce
     const bool needHdrUpload = !m_envCubemapLoaded;
     if (needHdrUpload) {
         envCube = m_platform
-            ? TextureLoader::loadPrefilteredEnvCubemapFromHdr(*m_platform, "env/sky.hdr", 256, 0.678f)
+            ? TextureLoader::loadPrefilteredEnvCubemapFromHdr(*m_platform, "env/sky.hdr", 128, 0.678f)
             : TextureLoader::makePrefilteredEnvCubemap(64);
     }
 
-    // Pre-allocate one reusable staging buffer sized to the largest texture upload
-    size_t maxBytes = needHdrUpload ? envCube.bytes.size() : size_t(64);
+    // Batch 2D texture uploads through a single reusable staging buffer (up to 16 MB per submit)
+    // to eliminate ~105 separate vkQueueWaitIdle GPU pipeline stalls on mobile startup.
+    size_t maxSingleBytes = needHdrUpload ? envCube.bytes.size() : size_t(64);
+    size_t total2dBytes = 0;
     for (const ImageData& img : sceneData.textures) {
-        maxBytes = std::max(maxBytes, img.pixels.size());
+        maxSingleBytes = std::max(maxSingleBytes, img.pixels.size());
+        total2dBytes += (img.pixels.size() + 15u) & ~size_t(15u);
     }
-    maxBytes = std::max<size_t>(maxBytes, 64);
+    constexpr size_t kTargetBatchBytes = 16u * 1024u * 1024u;
+    const size_t stagingCapacity = std::max<size_t>(maxSingleBytes, std::min<size_t>(total2dBytes, kTargetBatchBytes));
 
     VkBuffer stagingBuf = VK_NULL_HANDLE;
     VmaAllocation stagingAlloc = VK_NULL_HANDLE;
     VkBufferCreateInfo sbInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    sbInfo.size = maxBytes;
+    sbInfo.size = std::max<size_t>(stagingCapacity, 64u);
     sbInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
     VmaAllocationCreateInfo saInfo{};
     saInfo.usage = VMA_MEMORY_USAGE_AUTO;
@@ -1019,61 +1023,89 @@ bool ForwardRenderer::uploadSceneTexturesAndMaterials(const LoadedSceneData& sce
         return false;
     }
 
-    auto uploadImage = [&](const ImageData& imgData, GpuTexture& outTex) -> bool {
-        const VkFormat vkFmt = toVkFormat(imgData.format);
-        const u32 mipLevels = std::max<u32>(1u, static_cast<u32>(imgData.mips.size()));
+    auto uploadTexturesBatched = [&](const std::vector<ImageData>& imgs, std::vector<GpuTexture>& outTexs) -> bool {
+        outTexs.resize(imgs.size());
+        size_t idx = 0;
+        while (idx < imgs.size()) {
+            VkCommandBuffer cmd = m_frames.slot(0).cmd;
+            vkResetCommandPool(m_ctx.device(), m_frames.slot(0).cmdPool, 0);
+            VkCommandBufferBeginInfo bInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            bInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            vkBeginCommandBuffer(cmd, &bInfo);
 
-        VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-        imgInfo.imageType = VK_IMAGE_TYPE_2D;
-        imgInfo.format = vkFmt;
-        imgInfo.extent = {imgData.width, imgData.height, 1};
-        imgInfo.mipLevels = mipLevels;
-        imgInfo.arrayLayers = 1;
-        imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-        imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
-        imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-        imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+            size_t usedStaging = 0;
+            size_t batchStart = idx;
+            std::vector<VkBufferImageCopy> regions;
+            while (idx < imgs.size()) {
+                const ImageData& imgData = imgs[idx];
+                const size_t alignedOffset = (usedStaging + 15u) & ~size_t(15u);
+                if (idx > batchStart && alignedOffset + imgData.pixels.size() > stagingCapacity) {
+                    break;
+                }
 
-        VmaAllocationCreateInfo allocInfo{};
-        allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-        if (vmaCreateImage(m_ctx.allocator(), &imgInfo, &allocInfo, &outTex.image, &outTex.alloc, nullptr) != VK_SUCCESS) {
-            return false;
+                GpuTexture& outTex = outTexs[idx];
+                const VkFormat vkFmt = toVkFormat(imgData.format);
+                const u32 mipLevels = std::max<u32>(1u, static_cast<u32>(imgData.mips.size()));
+
+                VkImageCreateInfo imgInfo{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+                imgInfo.imageType = VK_IMAGE_TYPE_2D;
+                imgInfo.format = vkFmt;
+                imgInfo.extent = {imgData.width, imgData.height, 1};
+                imgInfo.mipLevels = mipLevels;
+                imgInfo.arrayLayers = 1;
+                imgInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+                imgInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+                imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+                imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+                VmaAllocationCreateInfo allocInfo{};
+                allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+                if (vmaCreateImage(m_ctx.allocator(), &imgInfo, &allocInfo, &outTex.image, &outTex.alloc, nullptr) != VK_SUCCESS) {
+                    vkEndCommandBuffer(cmd);
+                    return false;
+                }
+
+                std::memcpy(static_cast<u8*>(sRes.pMappedData) + alignedOffset,
+                            imgData.pixels.data(), imgData.pixels.size());
+                usedStaging = alignedOffset + imgData.pixels.size();
+
+                regions.resize(mipLevels);
+                for (u32 m = 0; m < mipLevels; ++m) {
+                    regions[m].bufferOffset = static_cast<VkDeviceSize>(alignedOffset) + imgData.mips[m].offset;
+                    regions[m].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, 1};
+                    regions[m].imageExtent = {imgData.mips[m].width, imgData.mips[m].height, 1};
+                }
+
+                transitionImageLayout(cmd, outTex.image, VK_IMAGE_LAYOUT_UNDEFINED,
+                                      VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels, 1);
+                vkCmdCopyBufferToImage(cmd, stagingBuf, outTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                       mipLevels, regions.data());
+                transitionImageLayout(cmd, outTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels, 1);
+                ++idx;
+            }
+
+            vkEndCommandBuffer(cmd);
+            VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+            sub.commandBufferCount = 1;
+            sub.pCommandBuffers = &cmd;
+            vkQueueSubmit(m_ctx.graphicsQueue(), 1, &sub, VK_NULL_HANDLE);
+            vkQueueWaitIdle(m_ctx.graphicsQueue());
+
+            for (size_t j = batchStart; j < idx; ++j) {
+                const ImageData& imgData = imgs[j];
+                const u32 mipLevels = std::max<u32>(1u, static_cast<u32>(imgData.mips.size()));
+                VkImageViewCreateInfo ivInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                ivInfo.image = outTexs[j].image;
+                ivInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                ivInfo.format = toVkFormat(imgData.format);
+                ivInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
+                if (vkCreateImageView(m_ctx.device(), &ivInfo, nullptr, &outTexs[j].view) != VK_SUCCESS) {
+                    return false;
+                }
+            }
         }
-
-        std::memcpy(sRes.pMappedData, imgData.pixels.data(), imgData.pixels.size());
-
-        std::vector<VkBufferImageCopy> regions(mipLevels);
-        for (u32 m = 0; m < mipLevels; ++m) {
-            regions[m].bufferOffset = imgData.mips[m].offset;
-            regions[m].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, m, 0, 1};
-            regions[m].imageExtent = {imgData.mips[m].width, imgData.mips[m].height, 1};
-        }
-
-        VkCommandBuffer cmd = m_frames.slot(0).cmd;
-        vkResetCommandPool(m_ctx.device(), m_frames.slot(0).cmdPool, 0);
-        VkCommandBufferBeginInfo bInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        bInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(cmd, &bInfo);
-        transitionImageLayout(cmd, outTex.image, VK_IMAGE_LAYOUT_UNDEFINED,
-                              VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels, 1);
-        vkCmdCopyBufferToImage(cmd, stagingBuf, outTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               mipLevels, regions.data());
-        transitionImageLayout(cmd, outTex.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT, mipLevels, 1);
-        vkEndCommandBuffer(cmd);
-
-        VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        sub.commandBufferCount = 1;
-        sub.pCommandBuffers = &cmd;
-        vkQueueSubmit(m_ctx.graphicsQueue(), 1, &sub, VK_NULL_HANDLE);
-        vkQueueWaitIdle(m_ctx.graphicsQueue());
-
-        VkImageViewCreateInfo ivInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        ivInfo.image = outTex.image;
-        ivInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        ivInfo.format = vkFmt;
-        ivInfo.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, mipLevels, 0, 1};
-        return vkCreateImageView(m_ctx.device(), &ivInfo, nullptr, &outTex.view) == VK_SUCCESS;
+        return true;
     };
 
     auto uploadCubemap = [&](const CubemapData& cube, GpuTexture& outTex) -> bool {
@@ -1142,14 +1174,7 @@ bool ForwardRenderer::uploadSceneTexturesAndMaterials(const LoadedSceneData& sce
         return vkCreateImageView(m_ctx.device(), &ivInfo, nullptr, &outTex.view) == VK_SUCCESS;
     };
 
-    m_textures.resize(sceneData.textures.size());
-    bool ok = true;
-    for (size_t i = 0; i < sceneData.textures.size(); ++i) {
-        if (!uploadImage(sceneData.textures[i], m_textures[i])) {
-            ok = false;
-            break;
-        }
-    }
+    bool ok = uploadTexturesBatched(sceneData.textures, m_textures);
     if (ok && needHdrUpload) {
         destroyGpuTexture(m_envCubemap);
         if (uploadCubemap(envCube, m_envCubemap)) {

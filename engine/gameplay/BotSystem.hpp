@@ -73,7 +73,9 @@ struct BotEntity {
     f32 deathBlend = 0.0f;
     f32 flinchTimer = 0.0f;
     f32 stunTimer = 0.0f;
+    f32 recoilTimer = 0.0f;
     f32 aimBlend = 0.0f;
+    f32 aimPitch = 0.0f;
     glm::vec3 deathKnockbackVel{0.0f};
 
     f32 aiTimer = 0.0f;

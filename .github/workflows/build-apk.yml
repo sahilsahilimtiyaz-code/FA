@@ -156,8 +156,8 @@ jobs:
           "$BUILD_TOOLS/aapt2" dump badging "$FINAL_APK" | head -n 40
 
           echo "=== 5. Verify native libs, shaders & 6 weapon GLBs inside APK ==="
-          unzip -l "$FINAL_APK" | grep -E 'libg68_android\.so|libc\+\+_shared\.so|\.spv|M5K_SMG\.glb|P50_Heavy_Pistol\.glb|animated_pistol\.glb|stalker_aks-74_reanimation\.glb|uzi_2026_remake\.glb|p9_manny_fps_animations\.glb|\.wav|sky\.hdr|concrete_barrier\.glb'
-          for w in M5K_SMG.glb P50_Heavy_Pistol.glb animated_pistol.glb stalker_aks-74_reanimation.glb uzi_2026_remake.glb p9_manny_fps_animations.glb; do
+          unzip -l "$FINAL_APK" | grep -E 'libg68_android\.so|libc\+\+_shared\.so|\.spv|M5K_SMG\.glb|P50_Heavy_Pistol\.glb|animated_pistol\.glb|akm_reload_animation\.glb|uzi_2026_remake\.glb|p9_manny_fps_animations\.glb|\.wav|sky\.hdr|concrete_barrier\.glb'
+          for w in M5K_SMG.glb P50_Heavy_Pistol.glb animated_pistol.glb akm_reload_animation.glb uzi_2026_remake.glb p9_manny_fps_animations.glb; do
             unzip -l "$FINAL_APK" | grep -q "assets/weapons/${w}" || { echo "MISSING weapon in APK: ${w}"; exit 1; }
           done
 

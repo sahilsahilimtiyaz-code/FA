@@ -18,13 +18,13 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::SmgShot,
         62u, 82u, 48u, 86u
     },
-    // 1: AKS-74U (5.45x39mm suppressed carbine + 1P arms — 5 skinned clips)
+    // 1: AKM RIFLE (7.62x39mm assault rifle + character arms — skinned reload + procedural Fire/Inspect)
     {
         WarzoneWeaponId::Aks74, WeaponClass::AssaultRifle, WeaponFireMode::FullAuto,
-        "AKS-74U", "AK74", "5.45x39", "weapons/stalker_aks-74_reanimation.glb", 0.86f, false, false, false,
-        650u, 30u, 150u, 2.82f, 3.73f,
-        96.0f, 38.0f, 28.0f, 40.0f, 92.0f, 1u, 0.0f, 5u, 760.0f,
-        1.14f, 1.16f, 1.08f, 0.19f, 50.0f, 0.25f, 2u,
+        "AKM RIFLE", "AKM", "7.62x39", "weapons/akm_reload_animation.glb", 0.86f, false, false, false,
+        600u, 30u, 150u, 3.10f, 4.35f,
+        98.0f, 39.0f, 29.0f, 42.0f, 95.0f, 1u, 0.0f, 5u, 735.0f,
+        1.16f, 1.18f, 1.10f, 0.19f, 50.0f, 0.25f, 2u,
         {0.16f, 0.16f, 0.17f}, {0.34f, 0.22f, 0.13f},
         SoundId::ShotKastov762,
         82u, 68u, 76u, 66u

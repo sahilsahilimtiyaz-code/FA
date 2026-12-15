@@ -10,7 +10,7 @@
 
 namespace g68 {
 
-static constexpr u32 kMaxSkeletonBones = 64;
+static constexpr u32 kMaxSkeletonBones = 96;
 
 // Canonical bone slots in the unified FPS weapon + arms + camera rig
 enum class CanonicalBone : u32 {
