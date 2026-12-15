@@ -297,7 +297,13 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
     std::vector<bool> imageDecodeOk(asset.images.size(), false);
     for (size_t i = 0; i < asset.images.size(); ++i) {
         bool ok = false;
-        outScene.textures.push_back(decodeImage(asset.images[i], imageIsSrgb[i], ok));
+        ImageData decoded = decodeImage(asset.images[i], imageIsSrgb[i], ok);
+        if (ok && decoded.width <= 1u && decoded.height <= 1u && decoded.pixels.size() >= 4u &&
+            decoded.pixels[0] == 0u && decoded.pixels[1] == 0u && decoded.pixels[2] == 0u && decoded.pixels[3] == 0u) {
+            ok = false;
+            decoded = TextureLoader::makeSolidColor(255, 255, 255, 255, imageIsSrgb[i]);
+        }
+        outScene.textures.push_back(std::move(decoded));
         imageDecodeOk[i] = ok;
     }
 

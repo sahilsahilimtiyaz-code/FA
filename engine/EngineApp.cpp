@@ -235,14 +235,14 @@ void EngineApp::stepLoadingStage(f32 dt) {
             m_pendingLightmapIdx = -1;
             ProceduralArena::buildEnvironment(false, false, *m_pendingScene, m_pendingLightmapIdx);
             m_loadStage = 1u;
+            m_loadWeaponCursor = 0u;
             m_loadTargetProgress = 0.30f;
-            m_loadStageText = "LOADING PBR WEAPONRY & OPERATORS...";
+            m_loadStageText = "LOADING PBR WEAPONRY...";
             break;
         }
         case 1u: {
-            // Pass 1: Load each unique .glb weapon once and clone+rescale shared hulls across caliber variants
-            // so all 12 Warzone weapons get genuine PBR .glb models with half the texture VRAM footprint.
-            for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
+            if (m_loadWeaponCursor < kWarzoneArsenalCount) {
+                const u32 i = m_loadWeaponCursor;
                 const WarzoneWeaponDef& def = WarzoneArsenal::getByIndex(i);
                 i32 reusedSrc = -1;
                 if (!def.preferProceduralSilhouette && def.glbAssetPath && def.glbAssetPath[0] != '\0') {
@@ -297,8 +297,13 @@ void EngineApp::stepLoadingStage(f32 dt) {
                     }
                 }
                 m_pendingScene->weaponSlots[i].displayName = def.displayName;
+                ++m_loadWeaponCursor;
+                m_loadTargetProgress = 0.30f + 0.22f * (static_cast<f32>(m_loadWeaponCursor) / static_cast<f32>(std::max(1u, kWarzoneArsenalCount)));
+                m_loadStageText = "LOADING PBR WEAPONRY...";
+                break;
             }
-            // Pass 2: Attach custom-fitted gloved operator hands & combat sleeves to every weapon slot
+
+            // Pass 2: Attach custom-fitted gloved operator hands & combat sleeves where needed
             for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
                 ProceduralArena::buildWeaponAttachments(*m_pendingScene, i);
             }

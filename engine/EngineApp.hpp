@@ -67,6 +67,7 @@ private:
     GameMapId m_loadedMapId = GameMapId::ArborValeBr;
     GameMapId m_pendingMapId = GameMapId::ArborValeBr;
     u32 m_loadStage = 0;
+    u32 m_loadWeaponCursor = 0;
     i32 m_pendingLightmapIdx = -1;
     f32 m_loadTargetProgress = 0.08f;
     f32 m_loadVisualProgress = 0.04f;
