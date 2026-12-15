@@ -391,6 +391,8 @@ void SkeletalAnimator::setRig(const SkeletalRig& rig) noexcept {
     if (m_rig.boneNames.size() < n) m_rig.boneNames.resize(n);
     if (m_rig.parentIndices.size() < n) m_rig.parentIndices.resize(n, -1);
     if (m_rig.restPose.size() < n) m_rig.restPose.resize(n, BoneTRS{});
+    if (m_rig.restMatrix.size() < n) m_rig.restMatrix.resize(n, glm::mat4(1.0f));
+    if (m_rig.hasRestMatrix.size() < n) m_rig.hasRestMatrix.resize(n, 0u);
 
     m_fromPose = m_rig.restPose;
     m_currPose = m_rig.restPose;
@@ -873,7 +875,9 @@ void SkeletalAnimator::update(f32 dt) noexcept {
     // Hierarchical forward kinematics in precomputed parent-before-child topological order (O(N), zero alloc)
     for (const u32 i : m_topoOrder) {
         if (i >= count) continue;
-        const glm::mat4 localM = trsToMat4(m_blendedPose[i]);
+        const glm::mat4 localM = (i < m_rig.hasRestMatrix.size() && m_rig.hasRestMatrix[i] != 0u)
+            ? m_rig.restMatrix[i]
+            : trsToMat4(m_blendedPose[i]);
         const i32 parent = m_rig.parentIndices[i];
         if (parent >= 0 && static_cast<u32>(parent) < count) {
             m_globalMatrices[i] = m_globalMatrices[static_cast<u32>(parent)] * localM;

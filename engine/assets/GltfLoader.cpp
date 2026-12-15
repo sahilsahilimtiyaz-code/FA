@@ -578,6 +578,10 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         origJointToCompact.assign(totalSkinJoints, -1);
         for (size_t mIdx = 0; mIdx < asset.meshes.size(); ++mIdx) {
             for (const auto& prim : asset.meshes[mIdx].primitives) {
+                if (prim.materialIndex.has_value() && *prim.materialIndex < matHidden.size() &&
+                    matHidden[*prim.materialIndex]) {
+                    continue;
+                }
                 const auto jIt = prim.findAttribute("JOINTS_0");
                 const auto wIt = prim.findAttribute("WEIGHTS_0");
                 if (jIt == prim.attributes.end()) continue;
@@ -653,10 +657,34 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     localVerts[idx].pos = {p.x(), p.y(), p.z()};
                 });
 
+            const bool isUziAsset = asViewmodel && (relLower.find("uzi") != std::string::npos);
+            constexpr glm::vec3 kUziFixScale(-0.00022723f, -0.00104918f, -0.00100602f);
+            constexpr glm::vec3 kUziFixOffset(-0.000282f, 0.014332f, -0.002572f);
+            bool applyUziVertFix = false;
+            if (isUziAsset) {
+                for (const auto& lv : localVerts) {
+                    if (std::abs(lv.pos.x) > 10.0f || std::abs(lv.pos.y) > 10.0f || std::abs(lv.pos.z) > 10.0f) {
+                        applyUziVertFix = true;
+                        break;
+                    }
+                }
+                if (applyUziVertFix) {
+                    for (auto& lv : localVerts) {
+                        lv.pos = lv.pos * kUziFixScale + kUziFixOffset;
+                    }
+                }
+            }
+
             if (const auto normIt = prim.findAttribute("NORMAL"); normIt != prim.attributes.end()) {
                 fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
                     asset, asset.accessors[normIt->accessorIndex], [&](fastgltf::math::fvec3 n, size_t idx) {
-                        localVerts[idx].normal = {n.x(), n.y(), n.z()};
+                        glm::vec3 nv(n.x(), n.y(), n.z());
+                        if (applyUziVertFix) {
+                            nv /= kUziFixScale;
+                            const f32 len = glm::length(nv);
+                            if (len > 1e-6f) nv /= len;
+                        }
+                        localVerts[idx].normal = nv;
                     });
             }
             if (const auto uvIt = prim.findAttribute("TEXCOORD_0"); uvIt != prim.attributes.end()) {
@@ -793,7 +821,15 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             if (const auto tanIt = prim.findAttribute("TANGENT"); tanIt != prim.attributes.end()) {
                 fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
                     asset, asset.accessors[tanIt->accessorIndex], [&](fastgltf::math::fvec4 t, size_t idx) {
-                        localVerts[idx].tangent = {t.x(), t.y(), t.z(), t.w()};
+                        glm::vec3 tv(t.x(), t.y(), t.z());
+                        f32 tw = t.w();
+                        if (applyUziVertFix) {
+                            tv *= kUziFixScale;
+                            const f32 len = glm::length(tv);
+                            if (len > 1e-6f) tv /= len;
+                            tw = -tw;
+                        }
+                        localVerts[idx].tangent = {tv.x, tv.y, tv.z, tw};
                     });
             } else {
                 computeFallbackTangents(localVerts, localIndices, 0, static_cast<u32>(localIndices.size()));
@@ -1082,12 +1118,12 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         } else if (isAks74) {
             fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.020f, -0.220f, 0.060f));
         } else if (isUzi) {
-            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.455f, 0.0f)) *
+            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.462f, 0.0f)) *
                            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         } else if (isP9Manny) {
-            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.032f, -1.535f, 0.145f)) *
+            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.735f, 0.060f)) *
                            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f)) *
-                           glm::scale(glm::mat4(1.0f), glm::vec3(0.01f));
+                           glm::scale(glm::mat4(1.0f), glm::vec3(0.36f));
         } else if (rawAnchors.isCanonicalSpace) {
             const f32 canonLen = std::max(ext.z, 0.05f);
             normScale = targetLen / canonLen;
@@ -1511,23 +1547,23 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         } else if (isUzi) {
             slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = true;
-            slot.hipPose = {0.000f, 0.000f, 0.000f};
+            slot.hipPose = {0.030f, -0.032f, -0.020f};
             slot.hasCustomHipPose = true;
-            slot.adsPose = {0.000f, 0.000f, 0.000f};
+            slot.adsPose = {0.000f, 0.002f, -0.035f};
             slot.hasCustomAdsPose = true;
             slot.adsFovDeg = 56.0f;
-            slot.muzzleLocalPos = {0.050f, -0.055f, -0.520f};
-            slot.ejectionPortLocalPos = {0.075f, -0.045f, -0.380f};
+            slot.muzzleLocalPos = {0.074f, -0.060f, -0.660f};
+            slot.ejectionPortLocalPos = {0.095f, -0.055f, -0.340f};
         } else if (isP9Manny) {
             slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = false;
-            slot.hipPose = {0.075f, -0.045f, -0.110f};
+            slot.hipPose = {0.025f, 0.035f, -0.085f};
             slot.hasCustomHipPose = true;
-            slot.adsPose = {0.000f, 0.005f, -0.040f};
+            slot.adsPose = {-0.034f, 0.060f, -0.055f};
             slot.hasCustomAdsPose = true;
             slot.adsFovDeg = 58.0f;
-            slot.muzzleLocalPos = {0.075f, -0.035f, -0.350f};
-            slot.ejectionPortLocalPos = {0.092f, -0.030f, -0.260f};
+            slot.muzzleLocalPos = {0.059f, -0.035f, -0.420f};
+            slot.ejectionPortLocalPos = {0.078f, -0.030f, -0.305f};
         }
 
         // Import full glTF 2.0 node-hierarchy + skin skeleton & animation clips
@@ -1546,6 +1582,13 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     importedRig.restPose[ni].t = {trs->translation.x(), trs->translation.y(), trs->translation.z()};
                     importedRig.restPose[ni].r = glm::normalize(glm::quat(trs->rotation.w(), trs->rotation.x(), trs->rotation.y(), trs->rotation.z()));
                     importedRig.restPose[ni].s = {trs->scale.x(), trs->scale.y(), trs->scale.z()};
+                } else if (const auto* mat = std::get_if<fastgltf::math::fmat4x4>(&node.transform)) {
+                    glm::mat4 gm(1.0f);
+                    for (int c = 0; c < 4; ++c) {
+                        for (int r = 0; r < 4; ++r) gm[c][r] = (*mat)[c][r];
+                    }
+                    importedRig.restMatrix[ni] = gm;
+                    importedRig.hasRestMatrix[ni] = 1u;
                 }
                 for (const size_t childIdx : node.children) {
                     if (childIdx < nodeCount) {

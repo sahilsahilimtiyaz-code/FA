@@ -110,6 +110,8 @@ struct SkeletalRig {
     std::vector<std::string> boneNames;
     std::vector<i32> parentIndices;
     std::vector<BoneTRS> restPose;
+    std::vector<glm::mat4> restMatrix;
+    std::vector<u8> hasRestMatrix;
     std::array<glm::mat4, kMaxSkeletonBones> inverseBindMatrices{};
     std::array<i32, kMaxSkeletonBones> skinJointNodeIndices{};
     i32 cameraBoneIndex = -1;
@@ -130,6 +132,8 @@ struct SkeletalRig {
         boneNames.resize(n);
         parentIndices.assign(n, -1);
         restPose.assign(n, BoneTRS{});
+        restMatrix.assign(n, glm::mat4(1.0f));
+        hasRestMatrix.assign(n, 0u);
     }
 
     i32 findBoneByName(const char* needle) const noexcept;
