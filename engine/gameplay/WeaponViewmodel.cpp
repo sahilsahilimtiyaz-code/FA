@@ -144,6 +144,10 @@ void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelDat
     s.hasExternalNodeAnim = modelData.hasExternalNodeAnim || (modelData.hasExternalRig && modelData.rig.hasNodeAnimations);
     s.hasBuiltInArms = modelData.hasBuiltInArms;
     s.hasRootMotionAds = modelData.hasRootMotionAds;
+    s.rootMotionNodeIndex = modelData.rootMotionNodeIndex;
+    s.invRestRootNodeMatrix = (modelData.rootMotionNodeIndex >= 0)
+        ? glm::inverse(modelData.restRootNodeMatrix)
+        : glm::mat4(1.0f);
     if (modelData.hasExternalRig) {
         m_animators[slotIdx].setRig(modelData.rig);
         if (s.hasExternalNodeAnim && modelData.rig.hasClip[static_cast<size_t>(AnimClipState::Inspect)]) {
@@ -156,6 +160,15 @@ void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelDat
         m_animators[slotIdx].setRig(SkeletalRig::buildUnifiedFpsWeaponRig(
             s.usesSmgInspectRig, s.spec.magAnchor, s.spec.leftHandAnchor, s.spec.rightHandAnchor, s.spec.chargingHandleAnchor));
     }
+}
+
+glm::mat4 WeaponViewmodel::attachedRootDeltaMatrix() const noexcept {
+    const auto& s = m_slots[m_activeSlot];
+    if (!s.hasExternalNodeAnim || s.rootMotionNodeIndex < 0) {
+        return glm::mat4(1.0f);
+    }
+    const glm::mat4& animG = m_animators[m_activeSlot].nodeGlobalMatrix(s.rootMotionNodeIndex);
+    return s.fitTransform * animG * s.invRestRootNodeMatrix * glm::inverse(s.fitTransform);
 }
 
 void WeaponViewmodel::configureArsenalSlot(u32 arsenalIdx, const WarzoneWeaponDef& def, const WeaponModelData& modelData) noexcept {
@@ -674,8 +687,8 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
                     anim.transitionTo(fireClip, 0.05f, true);
                 }
 
-                // Warzone-authentic smoke throttling: never choke the sightline every frame
-                m_spawnShotSmokeThisFrame = (m_shotCounter == 1u) || ((m_shotCounter % cur.smokeEveryNShots) == 0u);
+                // Warzone PC calibrated gunsmoke on every shot (ADS shifts & thins plume out of sightline)
+                m_spawnShotSmokeThisFrame = true;
 
                 // Barrel heat builds gradually during sustained automatic fire; thin heat wisps only after 5+ consecutive rounds
                 m_barrelHeat = std::min(1.0f, m_barrelHeat + 0.11f);
@@ -739,7 +752,8 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
                     if (st != AnimClipState::Sprint) {
                         anim.transitionTo(AnimClipState::Sprint, 0.12f);
                     }
-                } else if (fps.speedNormalized() > 0.25f && anim.hasClip(AnimClipState::Walk)) {
+                } else if (fps.speedNormalized() > ((st == AnimClipState::Walk) ? 0.25f : 0.40f) &&
+                           anim.hasClip(AnimClipState::Walk)) {
                     if (st != AnimClipState::Walk) {
                         anim.transitionTo(AnimClipState::Walk, 0.12f);
                     }

@@ -111,12 +111,15 @@ struct WeaponModelData {
     bool hasCustomAdsPose = false;
     bool hasAuthoredScope = false;
     bool hasBuiltInArms = false;
+    bool useWhitePistolHands = false;
     bool hasRootMotionAds = false;
     bool hasExternalNodeAnim = false;
     bool isProceduralFallback = false;
     bool hasTexturedPbr = false;
     bool hasExternalRig = false;
     f32 adsFovDeg = 52.0f;
+    i32 rootMotionNodeIndex = -1;
+    glm::mat4 restRootNodeMatrix{1.0f};
     SkeletalRig rig{};
 };
 
@@ -196,7 +199,7 @@ struct RangeTargetMeshIndices {
 };
 
 struct LoadedSceneData {
-    static constexpr u32 kMaxWeaponSlots = 5;
+    static constexpr u32 kMaxWeaponSlots = 6;
 
     std::vector<Vertex> vertices;
     std::vector<u32> indices;

@@ -734,7 +734,8 @@ void ProceduralArena::buildWarzoneWeaponSilhouette(u32 slotIdx, const WarzoneWea
             break;
         }
         case WarzoneWeaponId::P50Heavy:
-        case WarzoneWeaponId::BerettaM9: {
+        case WarzoneWeaponId::BerettaM9:
+        case WarzoneWeaponId::P9Manny: {
             addViewmodelBox(outScene, slotIdx, {0.0f, 0.014f, -0.05f}, {0.015f, 0.017f, 0.115f}, matReceiver, WeaponPartRole::Bolt);
             addViewmodelBox(outScene, slotIdx, {0.0f, -0.004f, -0.04f}, {0.014f, 0.012f, 0.105f}, matFurniture, WeaponPartRole::Body);
             addViewmodelBox(outScene, slotIdx, {0.0f, -0.056f, 0.035f}, {0.014f, 0.050f, 0.021f}, matFurniture, WeaponPartRole::Body, gripTilt);
@@ -786,8 +787,8 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
     if (slot.parts.empty() || outScene.textures.size() < 3) {
         return;
     }
-    // User-added GLB models with built-in arms or authored node/skeletal animations manage their own hands & optics.
-    if (slot.hasBuiltInArms || slot.hasExternalNodeAnim || slot.hasExternalRig) {
+    // Skip procedural hand attachment ONLY if the GLB already embeds 1P arms; attach unified hands on handless GLBs!
+    if (slot.hasBuiltInArms) {
         return;
     }
 
@@ -870,21 +871,39 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
     const u32 matReticleRed   = makeAttachMat({1.0f, 0.10f, 0.06f, 1.0f}, 0.0f, 0.1f, 8.5f, {1.0f, 0.09f, 0.05f},
                                               4u, 0.0f, 0.0f, 1.0f);
 
-    // Realistic Operator Hand Materials (PBR textured skin + fingernails + Mechanix fingerless glove + 2x2 carbon armor + Crye sleeve)
-    const u32 matSkin         = makeTexturedAttachMat({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.96f,
-                                                      ht.skinAlbedo, ht.skinNormal, ht.skinORM, ht.skinORM,
-                                                      0.0f, {0, 0, 0}, 0u, 0.12f, 0.0f, 260.0f);
-    const u32 matFingernail   = makeAttachMat({0.84f, 0.70f, 0.62f, 1.0f}, 0.0f, 0.26f, 0.0f, {0, 0, 0},
-                                              0u, 0.0f, 0.0f, 120.0f);
-    const u32 matGloveLeather = makeTexturedAttachMat({1.0f, 1.0f, 1.0f, 1.0f}, 0.04f, 1.0f,
-                                                      ht.gloveAlbedo, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
-                                                      0.0f, {0, 0, 0}, 3u, 0.65f, 0.20f, 310.0f);
-    const u32 matGloveArmor   = makeTexturedAttachMat({0.105f, 0.112f, 0.122f, 1.0f}, 0.22f, 0.95f,
-                                                      whiteTex, ht.carbonNormal, ht.carbonORM, ht.carbonORM,
-                                                      0.0f, {0, 0, 0}, 2u, 0.45f, 0.40f, 280.0f);
-    const u32 matSleeve       = makeTexturedAttachMat({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.90f,
-                                                      ht.sleeveAlbedo, ht.sleeveNormal, whiteTex, whiteTex,
-                                                      0.0f, {0, 0, 0}, 3u, 0.55f, 0.12f, 210.0f);
+    // Operator Hand Materials:
+    // - Pistol-type guns: White Manny tactical hands (pearlescent white sleeves + white armored gloves)
+    // - Primary guns: Black tactical Mechanix gloves + dark Crye combat sleeves + watch
+    const bool whitePistol = slot.useWhitePistolHands;
+    const u32 matSkin         = whitePistol
+        ? makeAttachMat({0.84f, 0.86f, 0.89f, 1.0f}, 0.14f, 0.44f, 0.0f, {0, 0, 0}, 2u, 0.25f, 0.08f, 220.0f)
+        : makeTexturedAttachMat({1.0f, 1.0f, 1.0f, 1.0f}, 0.0f, 0.96f,
+                                ht.skinAlbedo, ht.skinNormal, ht.skinORM, ht.skinORM,
+                                0.0f, {0, 0, 0}, 0u, 0.12f, 0.0f, 260.0f);
+    const u32 matFingernail   = whitePistol
+        ? makeAttachMat({0.78f, 0.80f, 0.84f, 1.0f}, 0.16f, 0.32f, 0.0f, {0, 0, 0}, 2u, 0.10f, 0.05f, 180.0f)
+        : makeAttachMat({0.84f, 0.70f, 0.62f, 1.0f}, 0.0f, 0.26f, 0.0f, {0, 0, 0}, 0u, 0.0f, 0.0f, 120.0f);
+    const u32 matGloveLeather = whitePistol
+        ? makeTexturedAttachMat({0.90f, 0.91f, 0.94f, 1.0f}, 0.12f, 0.42f,
+                                whiteTex, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
+                                0.0f, {0, 0, 0}, 2u, 0.35f, 0.12f, 260.0f)
+        : makeTexturedAttachMat({0.72f, 0.74f, 0.76f, 1.0f}, 0.04f, 1.0f,
+                                ht.gloveAlbedo, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
+                                0.0f, {0, 0, 0}, 3u, 0.65f, 0.20f, 310.0f);
+    const u32 matGloveArmor   = whitePistol
+        ? makeTexturedAttachMat({0.58f, 0.61f, 0.66f, 1.0f}, 0.34f, 0.38f,
+                                whiteTex, ht.carbonNormal, ht.carbonORM, ht.carbonORM,
+                                0.0f, {0, 0, 0}, 2u, 0.35f, 0.25f, 240.0f)
+        : makeTexturedAttachMat({0.105f, 0.112f, 0.122f, 1.0f}, 0.22f, 0.95f,
+                                whiteTex, ht.carbonNormal, ht.carbonORM, ht.carbonORM,
+                                0.0f, {0, 0, 0}, 2u, 0.45f, 0.40f, 280.0f);
+    const u32 matSleeve       = whitePistol
+        ? makeTexturedAttachMat({0.88f, 0.90f, 0.93f, 1.0f}, 0.12f, 0.46f,
+                                whiteTex, ht.sleeveNormal, whiteTex, whiteTex,
+                                0.0f, {0, 0, 0}, 2u, 0.30f, 0.10f, 210.0f)
+        : makeTexturedAttachMat({0.76f, 0.78f, 0.80f, 1.0f}, 0.0f, 0.90f,
+                                ht.sleeveAlbedo, ht.sleeveNormal, whiteTex, whiteTex,
+                                0.0f, {0, 0, 0}, 3u, 0.55f, 0.12f, 210.0f);
     const u32 matWatchFace    = makeAttachMat({0.035f, 0.045f, 0.055f, 1.0f}, 0.18f, 0.10f, 0.0f, {0, 0, 0},
                                               1u, 0.0f, 0.0f, 100.0f);
     const u32 matWatchDial    = makeAttachMat({0.25f, 0.98f, 0.62f, 1.0f}, 0.0f, 0.18f, 2.2f, {0.22f, 0.98f, 0.58f},

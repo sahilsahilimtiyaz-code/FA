@@ -2778,7 +2778,7 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                             model = weaponRoot * fitMat * anim.nodeGlobalMatrix(part.rigNodeIndex);
                         }
                     } else if (useNodeAnim) {
-                        model = weaponRoot * fitMat * viewmodel.partLocalTransform(part.partRole) * part.model;
+                        model = weaponRoot * viewmodel.attachedRootDeltaMatrix() * viewmodel.partLocalTransform(part.partRole) * part.model;
                     } else {
                         model = weaponRoot * viewmodel.partLocalTransform(part.partRole) * part.model;
                     }

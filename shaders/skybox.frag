@@ -1,6 +1,6 @@
 #version 450
 
-precision mediump float;
+precision highp float;
 
 layout(std140, set = 0, binding = 0) uniform FrameUBO {
     highp mat4 viewProj;
@@ -29,67 +29,117 @@ layout(set = 0, binding = 3) uniform mediump samplerCube envCubemap;
 layout(location = 0) in highp vec3 inWorldDir;
 layout(location = 0) out mediump vec4 outColor;
 
-float hash21(highp vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+float hash21(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
 }
 
-float cloudNoise(highp vec2 p) {
-    highp vec2 i = floor(p);
-    highp vec2 f = fract(p);
-    highp vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-        mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-        mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-        u.y);
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 5-octave billowy FBM with subtle domain rotation between octaves for crisp cumulus detail
+float fbmCumulus(vec2 p) {
+    float val = 0.0;
+    float amp = 0.52;
+    const mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 5; ++i) {
+        val += amp * valueNoise(p);
+        p = rot * (p * 2.07) + vec2(13.7, 7.3);
+        amp *= 0.50;
+    }
+    return val;
+}
+
+// Ridged puff density helper for sculpted cauliflower cumulus shapes
+float evalCloudDensity(vec2 uv, float coverage) {
+    vec2 warp = vec2(fbmCumulus(uv * 0.45 + vec2(1.9, 4.1)),
+                     fbmCumulus(uv * 0.45 + vec2(8.3, 2.7))) * 0.65;
+    float base = fbmCumulus(uv + warp * 0.38);
+    float billow = 1.0 - abs(valueNoise(uv * 2.1 + warp) * 2.0 - 1.0);
+    float d = mix(base, base * 0.65 + billow * 0.35, 0.42);
+    return smoothstep(coverage, coverage + 0.28, d);
 }
 
 void main() {
-    vec3 dir = normalize(vec3(inWorldDir));
-    // Sample base mip of prefiltered coastal HDRI skybox cubemap
-    vec3 sky = textureLod(envCubemap, dir, 0.0).rgb;
+    vec3 dir = normalize(inWorldDir);
+    vec3 envSky = textureLod(envCubemap, dir, 0.0).rgb;
 
-    // Vibrant coastal midday Rayleigh zenith-to-horizon gradient (Rebirth Island azure clarity)
+    // Rich deep azure-sapphire zenith -> crisp cerulean mid-sky -> bright Rayleigh horizon
     float up = clamp(dir.y, 0.0, 1.0);
-    vec3 coastalZenith = mix(frame.shCoeffs[0].rgb, vec3(0.06, 0.32, 0.82), 0.38);
-    vec3 coastalMidSky = mix(frame.shCoeffs[2].rgb, vec3(0.32, 0.64, 0.94), 0.42);
-    vec3 rayleighGrad = mix(coastalMidSky * 1.12, coastalZenith * 1.04, pow(up, 0.52));
-    sky = mix(sky, rayleighGrad, 0.36);
+    vec3 deepZenith   = vec3(0.022, 0.145, 0.620);
+    vec3 azureMidSky  = vec3(0.115, 0.435, 0.885);
+    vec3 horizonBlue  = vec3(0.450, 0.720, 0.960);
 
-    // Bright midday solar disc + warm coastal atmospheric corona
-    vec3 sunDir = frame.sunDir.xyz;
+    vec3 richSky = mix(horizonBlue, azureMidSky, smoothstep(0.00, 0.26, up));
+    richSky = mix(richSky, deepZenith, pow(up, 0.56));
+
+    // Preserve upper HDRI specular/sun highlights while anchoring sky chromaticity in rich deep blue
+    vec3 sunDir = normalize(frame.sunDir.xyz);
     float sunDot = max(dot(dir, sunDir), 0.0);
-    float sunDisc = smoothstep(0.99930, 0.99985, sunDot);
-    float sunCorona = pow(sunDot, 140.0) * 0.78 + pow(sunDot, 18.0) * 0.16 + pow(sunDot, 3.5) * 0.05;
-    sky += frame.sunColor.rgb * (sunDisc * 15.0 + sunCorona * 1.45);
+    vec3 sky = mix(envSky, richSky, 0.72);
+    // Warm forward Mie atmospheric glow near solar azimuth
+    sky += vec3(0.32, 0.42, 0.60) * pow(sunDot, 4.0) * (1.0 - smoothstep(0.15, 0.85, up)) * 0.28;
 
-    // Soft coastal cumulus clouds (3-octave FBM with sunlit tops & cool azure undersides, zero extra texture fetches)
-    if (dir.y > 0.025) {
-        highp vec2 drift = vec2(frame.cameraPos.w * 0.011, frame.cameraPos.w * 0.004);
-        highp vec2 cloudUv = dir.xz / (dir.y + 0.22) * 1.28 + drift;
-        float c1 = cloudNoise(cloudUv);
-        float c2 = cloudNoise(cloudUv * 2.15 + vec2(3.7, 1.9));
-        float c3 = cloudNoise(cloudUv * 4.40 + vec2(7.1, 4.3));
-        float fbm = c1 * 0.56 + c2 * 0.30 + c3 * 0.14;
+    // Bright midday solar disc + crisp atmospheric corona
+    float sunDisc = smoothstep(0.99935, 0.99988, sunDot);
+    float sunCorona = pow(sunDot, 150.0) * 0.85 + pow(sunDot, 22.0) * 0.18 + pow(sunDot, 4.0) * 0.05;
+    sky += frame.sunColor.rgb * (sunDisc * 16.0 + sunCorona * 1.40);
 
-        // Cheap sunward density step for crisp cumulus self-shadowing (warm top, cool blue base)
-        highp vec2 sunOff = normalize(sunDir.xz + vec2(0.0001)) * 0.22;
-        float cSun = cloudNoise(cloudUv + sunOff) * 0.65 + cloudNoise((cloudUv + sunOff) * 2.15 + vec2(3.7, 1.9)) * 0.35;
-        float litFactor = clamp((fbm - cSun) * 2.8 + 0.62, 0.0, 1.0);
+    // High-resolution procedural dual-layer clouds (cumulus deck + wispy upper cirrus streaks)
+    if (dir.y > 0.015) {
+        // Curved atmospheric projection prevents flat UV stretching near horizon
+        float domeT = 1.0 / (dir.y + 0.14);
+        vec2 drift = vec2(frame.cameraPos.w * 0.0085, frame.cameraPos.w * 0.0032);
+        vec2 cloudUv = dir.xz * domeT * 0.78 + drift;
 
-        float cloudMask = smoothstep(0.49, 0.80, fbm) * smoothstep(0.025, 0.22, dir.y) * 0.76;
-        vec3 cloudUnder = mix(vec3(0.46, 0.59, 0.76), frame.shCoeffs[2].rgb * 0.95, 0.45);
-        vec3 cloudLit = mix(vec3(0.98, 0.98, 0.97), frame.sunColor.rgb * 1.28, 0.42) +
-                        frame.sunColor.rgb * pow(sunDot, 10.0) * 0.95;
-        vec3 cloudCol = mix(cloudUnder, cloudLit, litFactor);
-        sky = mix(sky, cloudCol, cloudMask);
+        // 1. High-altitude wispy cirrus veil
+        vec2 cirrusUv = dir.xz * domeT * 1.45 + drift * 0.55;
+        float cirrusFbm = fbmCumulus(vec2(cirrusUv.x * 0.55 + cirrusUv.y * 0.25, cirrusUv.y * 2.2));
+        float cirrusMask = smoothstep(0.56, 0.82, cirrusFbm) * smoothstep(0.03, 0.24, dir.y) * 0.34;
+        vec3 cirrusCol = mix(vec3(0.86, 0.92, 0.99), vec3(1.0, 0.97, 0.92), pow(sunDot, 5.0));
+        sky = mix(sky, cirrusCol, cirrusMask);
+
+        // 2. Main sculpted cumulus deck with 3-tap sunward ray shadow & Beer-Powder silver lining
+        float dens = evalCloudDensity(cloudUv, 0.49);
+        if (dens > 0.002) {
+            vec2 sunStep = normalize(sunDir.xz + vec2(1e-4)) * 0.14;
+            float s1 = evalCloudDensity(cloudUv + sunStep, 0.49);
+            float s2 = evalCloudDensity(cloudUv + sunStep * 2.4, 0.49);
+            float opticalDepth = s1 * 0.60 + s2 * 0.40;
+
+            float transmittance = exp(-opticalDepth * 2.15);
+            float powder = 1.0 - exp(-dens * 3.8);
+            float lightEnergy = mix(0.28, 1.0, transmittance * mix(0.65, 1.35, powder));
+
+            // Henyey-Greenstein solar forward scattering (crisp bright silver rim near sun)
+            float hg = 0.09 / pow(max(0.06, 1.49 - 1.40 * sunDot), 1.5);
+            float rimScatter = clamp(hg * (1.0 - dens * 0.55), 0.0, 2.2);
+
+            vec3 cloudShadowCol = mix(vec3(0.32, 0.46, 0.68), richSky * 1.15, 0.32);
+            vec3 cloudSunCol = mix(vec3(0.99, 0.99, 1.00), frame.sunColor.rgb * 1.18, 0.28);
+            vec3 cloudFinal = mix(cloudShadowCol, cloudSunCol, clamp(lightEnergy, 0.0, 1.0));
+            cloudFinal += frame.sunColor.rgb * rimScatter * 0.52;
+
+            float edgeSoft = smoothstep(0.0, 0.18, dens);
+            float horizonFade = smoothstep(0.015, 0.18, dir.y);
+            float alpha = clamp(edgeSoft * horizonFade * 0.92, 0.0, 0.92);
+            sky = mix(sky, cloudFinal, alpha);
+        }
     }
 
-    // Subtle coastal sea-mist horizon band seamlessly matching pbr_forward.frag distance haze
-    float horizon = pow(1.0 - abs(dir.y), 5.0);
-    vec3 coastalHaze = mix(frame.shCoeffs[3].rgb, vec3(0.60, 0.78, 0.92), 0.35);
-    sky = mix(sky, coastalHaze, horizon * 0.46);
+    // Crisp coastal horizon blend matching atmospheric distance haze
+    float horizon = pow(1.0 - abs(dir.y), 6.0);
+    vec3 coastalHaze = mix(frame.shCoeffs[3].rgb, vec3(0.46, 0.72, 0.94), 0.58);
+    sky = mix(sky, coastalHaze, horizon * 0.48);
 
     outColor = vec4(sky, 0.0);
 }

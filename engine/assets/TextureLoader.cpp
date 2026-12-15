@@ -36,14 +36,31 @@ u8 clampU8(i32 v) noexcept {
 }
 
 f32 srgbByteToLinear(u8 c) noexcept {
-    const f32 x = static_cast<f32>(c) / 255.0f;
-    return (x <= 0.04045f) ? (x / 12.92f) : std::pow((x + 0.055f) / 1.055f, 2.4f);
+    static const struct Lut {
+        f32 v[256]{};
+        Lut() noexcept {
+            for (u32 i = 0; i < 256u; ++i) {
+                const f32 x = static_cast<f32>(i) / 255.0f;
+                v[i] = (x <= 0.04045f) ? (x / 12.92f) : std::pow((x + 0.055f) / 1.055f, 2.4f);
+            }
+        }
+    } kLut;
+    return kLut.v[c];
 }
 
 u8 linearToSrgbByte(f32 x) noexcept {
-    x = std::clamp(x, 0.0f, 1.0f);
-    const f32 s = (x <= 0.0031308f) ? (x * 12.92f) : (1.055f * std::pow(x, 1.0f / 2.4f) - 0.055f);
-    return clampU8(static_cast<i32>(s * 255.0f + 0.5f));
+    static const struct InvLut {
+        u8 v[4096]{};
+        InvLut() noexcept {
+            for (u32 i = 0; i < 4096u; ++i) {
+                const f32 lx = static_cast<f32>(i) / 4095.0f;
+                const f32 s = (lx <= 0.0031308f) ? (lx * 12.92f) : (1.055f * std::pow(lx, 1.0f / 2.4f) - 0.055f);
+                v[i] = clampU8(static_cast<i32>(s * 255.0f + 0.5f));
+            }
+        }
+    } kInvLut;
+    const i32 idx = std::clamp(static_cast<i32>(x * 4095.0f + 0.5f), 0, 4095);
+    return kInvLut.v[idx];
 }
 
 // IEEE-754 float32 -> float16 converter for HDR RGBA16F IBL cubemap upload
@@ -98,9 +115,9 @@ glm::vec3 evalTacticalUrbanEnv(glm::vec3 dir) noexcept {
     const f32 up = dir.y;
     const f32 mu = std::max(glm::dot(dir, sunDir), 0.0f);
 
-    const glm::vec3 zenithCol(0.08f, 0.34f, 0.86f);      // Vibrant coastal midday azure
-    const glm::vec3 midSkyCol(0.28f, 0.62f, 0.94f);      // Bright sunlit marine sky
-    const glm::vec3 horizonCoastal(0.62f, 0.80f, 0.94f); // Crisp sea-mist horizon
+    const glm::vec3 zenithCol(0.025f, 0.16f, 0.64f);      // Rich deep coastal cobalt azure
+    const glm::vec3 midSkyCol(0.130f, 0.46f, 0.90f);      // Vibrant sunlit cerulean sky
+    const glm::vec3 horizonCoastal(0.46f, 0.72f, 0.96f);  // Bright atmospheric horizon
     const glm::vec3 horizonWarm(1.00f, 0.88f, 0.68f);    // Warm solar scatter
     const glm::vec3 seaBounce(0.09f, 0.24f, 0.34f);      // Reflective coastal ocean bounce
     const glm::vec3 groundSunlit(0.22f, 0.21f, 0.19f);   // Sun-baked concrete deck

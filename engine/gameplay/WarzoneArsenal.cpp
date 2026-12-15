@@ -5,7 +5,7 @@ namespace g68 {
 
 namespace {
 
-// 5-weapon animated GLB arsenal (M5K SMG, AKS-74U, Micro UZI, P50 Heavy Pistol, M9 Beretta)
+// 6-weapon animated GLB arsenal (M5K SMG, AKS-74U, Micro UZI, P50 Heavy, M9 Beretta, P9 Tactical)
 constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
     // 0: M5K SMG (9x19mm roller-delayed compact SMG — 11 node-TRS mechanical clips)
     {
@@ -51,16 +51,27 @@ constexpr std::array<WarzoneWeaponDef, kWarzoneArsenalCount> kArsenal = {{
         SoundId::ShotCor45,
         90u, 46u, 52u, 64u
     },
-    // 4: M9 BERETTA (9mm service pistol + 1P arms — 5 sliced clips)
+    // 4: M9 BERETTA (9mm service pistol + white 1P arms — 5 sliced clips)
     {
         WarzoneWeaponId::BerettaM9, WeaponClass::Pistol, WeaponFireMode::SemiAuto,
         "M9 BERETTA", "M9", "9MM PARA", "weapons/animated_pistol.glb", 0.22f, false, true, false,
         480u, 15u, 75u, 1.88f, 2.50f,
         74.0f, 32.0f, 24.0f, 16.0f, 42.0f, 1u, 0.0f, 2u, 380.0f,
-        0.72f, 0.78f, 0.65f, 0.13f, 58.0f, 0.15f, 3u,
+        0.72f, 0.78f, 0.65f, 0.13f, 58.0f, 0.22f, 1u,
         {0.16f, 0.17f, 0.19f}, {0.11f, 0.11f, 0.12f},
         SoundId::ShotRenetti,
         56u, 66u, 36u, 88u
+    },
+    // 5: P9 TACTICAL (.45 ACP sidearm + white Manny 1P arms — 6 skinned clips)
+    {
+        WarzoneWeaponId::P9Manny, WeaponClass::Pistol, WeaponFireMode::SemiAuto,
+        "P9 TACTICAL", "P9", ".45 ACP", "weapons/p9_manny_fps_animations.glb", 0.23f, false, true, false,
+        420u, 10u, 70u, 2.15f, 2.67f,
+        88.0f, 38.0f, 28.0f, 18.0f, 48.0f, 1u, 0.0f, 3u, 405.0f,
+        0.86f, 0.90f, 0.78f, 0.15f, 58.0f, 0.24f, 1u,
+        {0.15f, 0.16f, 0.18f}, {0.10f, 0.10f, 0.12f},
+        SoundId::ShotMcw,
+        68u, 60u, 42u, 82u
     },
 }};
 

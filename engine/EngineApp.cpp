@@ -1356,20 +1356,34 @@ void EngineApp::tick(f32 dt, InputState& input) {
         if (m_viewmodel.shouldSpawnShotSmoke()) {
             const f32 adsBlend = m_viewmodel.adsBlend();
             const f32 sideSign = ((m_viewmodel.shotsFiredInBurst() & 1u) != 0u) ? 1.0f : -1.0f;
-            const f32 adsOpacityScale = 1.0f - adsBlend * 0.72f;
-            const f32 lateralPush = (adsBlend > 0.35f) ? 0.088f : 0.036f;
-            const f32 sideSpeed = 1.85f + (pitchJitter - 0.95f) * 2.8f;
+            const f32 adsOpacityScale = 1.0f - adsBlend * 0.58f;
+            const f32 lateralPush = (adsBlend > 0.35f) ? 0.072f : 0.032f;
+            const f32 sideSpeed = 2.05f + (pitchJitter - 0.95f) * 3.1f;
             const f32 smokeHeat = std::clamp(
-                (0.24f + m_viewmodel.barrelHeat() * 0.30f) * wdef.smokeIntensity * 2.4f * adsOpacityScale,
-                0.10f, 0.52f);
-            m_physics.spawnGunSmoke(muzzlePos + rightDir * (sideSign * lateralPush),
-                                    rightDir * (sideSign * sideSpeed) + camDir * 0.34f - upDir * 0.02f,
-                                    0.032f + wdef.smokeIntensity * 0.024f, smokeHeat);
+                (0.38f + m_viewmodel.barrelHeat() * 0.44f) * wdef.smokeIntensity * 2.8f * adsOpacityScale,
+                0.18f, 0.95f);
 
-            if (adsBlend < 0.35f && ((m_viewmodel.shotsFiredInBurst() & 3u) == 0u)) {
-                m_physics.spawnGunSmoke(portPos + rightDir * 0.026f,
-                                        rightDir * 1.15f - camDir * 0.12f + upDir * 0.01f,
-                                        0.024f, smokeHeat * 0.72f);
+            // Primary asymmetric compensator / muzzle baffle gas jet
+            m_physics.spawnGunSmoke(muzzlePos + rightDir * (sideSign * lateralPush),
+                                    rightDir * (sideSign * sideSpeed) + camDir * 0.56f + upDir * 0.04f,
+                                    0.036f + wdef.smokeIntensity * 0.030f, smokeHeat);
+
+            // Secondary opposing port jet + forward barrel propellant bloom (warmer core on first expansion)
+            m_physics.spawnGunSmoke(muzzlePos - rightDir * (sideSign * lateralPush * 0.75f) + upDir * 0.008f,
+                                    -rightDir * (sideSign * sideSpeed * 0.72f) + camDir * 0.72f + upDir * 0.07f,
+                                    0.028f + wdef.smokeIntensity * 0.024f, smokeHeat * 0.84f);
+
+            if (adsBlend < 0.55f) {
+                m_physics.spawnGunSmoke(muzzlePos + camDir * 0.045f,
+                                        camDir * (1.35f - adsBlend * 0.55f) + upDir * 0.12f + rightDir * (sideSign * 0.25f),
+                                        0.042f + wdef.smokeIntensity * 0.034f, smokeHeat * 1.05f);
+            }
+
+            // Chamber / ejection-port gas wisp on hipfire & semi-auto shots
+            if (adsBlend < 0.45f) {
+                m_physics.spawnGunSmoke(portPos + rightDir * 0.028f + upDir * 0.006f,
+                                        rightDir * 1.15f - camDir * 0.08f + upDir * 0.14f,
+                                        0.026f + wdef.smokeIntensity * 0.014f, smokeHeat * 0.72f);
             }
         }
         m_physics.spawnEjectedShell(portPos, camDir, rightDir, upDir);
@@ -1517,7 +1531,7 @@ void EngineApp::tick(f32 dt, InputState& input) {
         }
     }
 
-    // Subtle lingering barrel heat wisp ONLY after sustained automatic bursts (5+ rounds) and suppressed while ADSing
+    // Lingering barrel heat wisps after firing or when barrel is warm (suppressed cleanly during ADS)
     {
         u32 lingerCount = 0;
         f32 lingerHeat = 0.0f;
@@ -1526,9 +1540,9 @@ void EngineApp::tick(f32 dt, InputState& input) {
             for (u32 w = 0; w < lingerCount; ++w) {
                 m_audioRng = m_audioRng * 1664525u + 1013904223u;
                 const f32 sideSign = ((m_audioRng & 1u) != 0u) ? 1.0f : -1.0f;
-                const f32 latSpeed = 0.48f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.26f;
-                const glm::vec3 driftVel = rightDir * (sideSign * latSpeed) + camDir * 0.14f + upDir * 0.02f;
-                m_physics.spawnGunSmoke(muzzlePos + rightDir * (sideSign * 0.024f), driftVel, 0.020f, lingerHeat * 0.55f);
+                const f32 latSpeed = 0.24f + static_cast<f32>((m_audioRng >> 8) & 0xFFu) / 255.0f * 0.22f;
+                const glm::vec3 driftVel = rightDir * (sideSign * latSpeed) + camDir * 0.10f + upDir * 0.18f;
+                m_physics.spawnGunSmoke(muzzlePos + rightDir * (sideSign * 0.014f), driftVel, 0.024f, std::max(0.32f, lingerHeat * 0.85f));
             }
         }
     }

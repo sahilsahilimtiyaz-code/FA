@@ -23,14 +23,15 @@ enum class WeaponFireMode : u8 {
     PumpAction = 3,
 };
 
-// Complete 5-gun real animated GLB arsenal
+// Complete 6-gun real animated GLB arsenal
 enum class WarzoneWeaponId : u8 {
-    M5kSmg = 0,       // SMG - 9x19mm Roller-Delayed Submachine Gun (M5K_SMG.glb, 11 node-TRS clips)
-    Aks74 = 1,        // AR  - 5.45x39mm Folding-Stock Carbine + 1P Arms (stalker_aks-74_reanimation.glb, 5 skinned clips)
-    MicroUzi = 2,     // SMG - 9mm Open-Bolt Machine Pistol + 1P Arms (uzi_2026_remake.glb, 13 skinned clips)
-    P50Heavy = 3,     // PISTOL - .50 AE Stainless Heavy Pistol (P50_Heavy_Pistol.glb, 13 node-TRS clips)
-    BerettaM9 = 4,    // PISTOL - 9mm Tactical Service Pistol + 1P Arms (animated_pistol.glb, 5 sliced clips)
-    Count = 5,
+    M5kSmg = 0,       // SMG    - 9x19mm Roller-Delayed Submachine Gun (M5K_SMG.glb, primary black hands)
+    Aks74 = 1,        // AR     - 5.45x39mm Folding-Stock Carbine + 1P Arms (stalker_aks-74_reanimation.glb, primary black hands)
+    MicroUzi = 2,     // SMG    - 9mm Open-Bolt Machine Pistol + 1P Arms (uzi_2026_remake.glb, primary black hands)
+    P50Heavy = 3,     // PISTOL - .50 AE Stainless Heavy Pistol (P50_Heavy_Pistol.glb, white pistol hands)
+    BerettaM9 = 4,    // PISTOL - 9mm Tactical Service Pistol + 1P Arms (animated_pistol.glb, white pistol hands)
+    P9Manny = 5,      // PISTOL - .45 ACP Tactical Sidearm + White Manny 1P Arms (p9_manny_fps_animations.glb)
+    Count = 6,
 };
 
 static constexpr u32 kWarzoneArsenalCount = static_cast<u32>(WarzoneWeaponId::Count);

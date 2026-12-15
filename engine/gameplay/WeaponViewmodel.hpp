@@ -149,6 +149,7 @@ public:
     bool hasExternalNodeAnim() const noexcept { return m_slots[m_activeSlot].hasExternalNodeAnim; }
     bool hasBuiltInArms() const noexcept { return m_slots[m_activeSlot].hasBuiltInArms; }
     const glm::mat4& fitTransform() const noexcept { return m_slots[m_activeSlot].fitTransform; }
+    glm::mat4 attachedRootDeltaMatrix() const noexcept;
     const SkeletalAnimator& activeAnimator() const noexcept { return m_animators[m_activeSlot]; }
     const std::array<glm::mat4, kMaxSkeletonBones>& activeSkinMatrices() const noexcept {
         return m_animators[m_activeSlot].skinMatrices();
@@ -196,6 +197,8 @@ private:
         u32 magAmmo = 30;
         u32 reserveAmmo = 150;
         glm::mat4 fitTransform{1.0f};
+        i32 rootMotionNodeIndex = -1;
+        glm::mat4 invRestRootNodeMatrix{1.0f};
         bool hasExternalSkin = false;
         bool hasExternalNodeAnim = false;
         bool hasBuiltInArms = false;

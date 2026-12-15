@@ -598,7 +598,6 @@ AnimClipState SkeletalAnimator::resolveClip(AnimClipState requested) const noexc
             if (hasClip(AnimClipState::Fire)) return AnimClipState::Fire;
             break;
         case AnimClipState::Idle:
-            if (hasClip(AnimClipState::Walk)) return AnimClipState::Walk;
             break;
         default:
             break;

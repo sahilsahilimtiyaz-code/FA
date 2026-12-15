@@ -41,6 +41,32 @@ layout(set = 1, binding = 0) uniform highp sampler2D worldDepthTex;
 
 layout(location = 0) out vec4 outColor;
 
+float hash21p(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+float noise2p(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21p(i), hash21p(i + vec2(1.0, 0.0)), u.x),
+               mix(hash21p(i + vec2(0.0, 1.0)), hash21p(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+
+float smokeFbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.54;
+    const mat2 r = mat2(0.8, -0.6, 0.6, 0.8);
+    for (int i = 0; i < 4; ++i) {
+        v += a * noise2p(p);
+        p = r * (p * 2.12) + vec2(5.2, 9.1);
+        a *= 0.50;
+    }
+    return v;
+}
+
 void main() {
     vec2 p = inUv * 2.0 - 1.0;
     float r = length(p);
@@ -97,40 +123,51 @@ void main() {
         col = mix(col, coreCol, core);
         outColor = vec4(col, alpha);
     } else {
-        // Tactical smoke plume & muzzle gas curl (mode = 0), dynamically lit by Sun + LightBuffer
-        float angle = atan(p.y, p.x);
-        float tPhase = frame.cameraPos.w * 1.85;
-        vec2 swirl = vec2(
-            sin(p.y * 4.4 + inWorldPos.x * 7.0 + tPhase) * 0.16,
-            cos(p.x * 4.1 - inWorldPos.z * 7.6 - tPhase * 0.85) * 0.16);
-        float warpedR = length(p + swirl);
-        float wisp = 0.68 + 0.16 * sin(angle * 3.0 + inWorldPos.x * 8.5 + tPhase * 0.7)
-                          + 0.10 * cos(angle * 5.0 - inWorldPos.z * 11.0 - tPhase)
-                          + 0.06 * sin(angle * 7.0 + inWorldPos.y * 12.5);
-        float radial = clamp(1.0 - warpedR / max(wisp, 0.22), 0.0, 1.0);
-        float billow = 0.72 + 0.28 * sin(p.x * 6.0 + inWorldPos.z * 9.5) * cos(p.y * 6.0 - inWorldPos.x * 9.5);
-        float feather = pow(radial * radial * (3.0 - 2.0 * radial), 1.35) * billow;
+        // Warzone-PC realistic volumetric gunsmoke curl & propellant plume (mode = 0)
+        float seed = fract(sin(dot(floor(inWorldPos.xy * 13.0), vec2(12.9898, 78.233))) * 43758.5453) * 6.28318;
+        float cR = cos(seed), sR = sin(seed);
+        vec2 pr = vec2(cR * p.x - sR * p.y, sR * p.x + cR * p.y);
+        float tPhase = frame.cameraPos.w * 1.45;
 
-        float topScatter = clamp(p.y * 0.5 + 0.55, 0.25, 1.15);
-        vec3 skyAmb = mix(frame.shCoeffs[1].rgb, frame.shCoeffs[0].rgb, 0.72) * 0.88;
-        vec3 sunLit = frame.sunColor.rgb * (0.62 * topScatter);
-        vec3 smokeLit = inColor.rgb * (skyAmb + sunLit);
+        // Domain-warped 4-octave FBM curl breakup for wispy organic smoke tendrils
+        vec2 nUv = pr * 1.75 + vec2(seed * 0.7, -tPhase * 0.35);
+        vec2 curl = vec2(smokeFbm(nUv + vec2(1.4, 3.2)) - 0.5,
+                         smokeFbm(nUv + vec2(6.8, 1.9)) - 0.5) * 0.48;
+        float billowN = smokeFbm(nUv * 1.65 + curl);
+        float fineWisp = smokeFbm(nUv * 3.6 - curl * 1.2);
 
-        // Multi-light volumetric scatter from muzzle flashes & explosions
+        float edgeWarp = clamp(1.0 - length(p + curl * 0.55) / (0.64 + billowN * 0.44), 0.0, 1.0);
+        float density = pow(edgeWarp, 1.35) * mix(0.45, 1.25, billowN) * mix(0.70, 1.18, fineWisp);
+        // Hollow wispy ring structure so smoke never looks like a solid opaque blob
+        density = clamp(density * 1.28, 0.0, 1.0);
+
+        float topScatter = clamp(p.y * 0.45 + 0.58, 0.24, 1.15);
+        vec3 skyAmb = mix(frame.shCoeffs[1].rgb, frame.shCoeffs[0].rgb, 0.72) * 0.85;
+        vec3 sunLit = frame.sunColor.rgb * (0.68 * topScatter);
+        // Sunlit warm top rim scatter through thin vapor edges
+        vec3 smokeLit = inColor.rgb * (skyAmb + sunLit + vec3(0.08, 0.09, 0.11) * (1.0 - edgeWarp));
+
+        // Hot muzzle-flash scatter illuminating early cordite smoke near barrel tip
+        if (frame.muzzleLightColorInt.w > 0.01) {
+            float mDist = length(inWorldPos - frame.muzzleLightPosRadius.xyz);
+            float mRad = max(frame.muzzleLightPosRadius.w * 0.55, 0.35);
+            float mAtt = clamp(1.0 - mDist / mRad, 0.0, 1.0);
+            smokeLit += frame.muzzleLightColorInt.rgb * (mAtt * mAtt * frame.muzzleLightColorInt.w * 0.52);
+        }
+
         uint lightCount = min(frame.lightingFlags.x, 16u);
         for (uint li = 0u; li < lightCount; ++li) {
-            PointLight pl = lightBuf.lights[li];
-            vec3 dVec = pl.posRadius.xyz - inWorldPos;
-            float rad = max(pl.posRadius.w, 0.5);
-            float d2 = dot(dVec, dVec);
-            if (d2 < rad * rad) {
-                float dist = sqrt(max(d2, 0.01));
-                float att = clamp(1.0 - dist / rad, 0.0, 1.0);
-                att = (att * att) / (1.0 + d2 * 1.4);
-                smokeLit += pl.colorIntensity.rgb * (pl.colorIntensity.w * att * 0.42);
+            vec3 lPos = lightBuf.lights[li].posRadius.xyz;
+            float lRad = max(lightBuf.lights[li].posRadius.w, 0.05);
+            float lDist = length(lPos - inWorldPos);
+            if (lDist < lRad) {
+                float u = 1.0 - (lDist / lRad);
+                float atten = (u * u) / (1.0 + lDist * lDist * 0.35);
+                smokeLit += inColor.rgb * lightBuf.lights[li].colorIntensity.rgb * (atten * lightBuf.lights[li].colorIntensity.w * 0.65);
             }
         }
 
-        outColor = vec4(smokeLit, clamp(inColor.a * feather * softDepthFade, 0.0, 0.88));
+        float finalAlpha = clamp(density * inColor.a * softDepthFade, 0.0, 0.62);
+        outColor = vec4(smokeLit, finalAlpha);
     }
 }

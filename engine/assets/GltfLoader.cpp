@@ -369,15 +369,38 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         }
 
         const std::string mname = toLowerAscii(std::string(mat.name.begin(), mat.name.end()));
+        const bool isP9MannyMat = (relLower.find("p9_manny") != std::string::npos || relLower.find("manny") != std::string::npos);
         if (asViewmodel && ((mat.alphaMode == fastgltf::AlphaMode::Blend && md.baseColorFactor.a < 0.05f) ||
-                            mname == "background" || mname == "aim_aim" || mname == "aimbottom")) {
+                            mname == "background" || mname == "aim_aim" || mname == "aimbottom" ||
+                            (isP9MannyMat && mname == "mi_manny_01"))) {
             matHidden[matLocalIdx] = true;
         }
 
         if (asViewmodel) {
             const bool isUntexturedFlat = (md.albedoTexIndex < 0 && md.mrTexIndex < 0);
+            const bool isAksMat = (relLower.find("aks-74") != std::string::npos || relLower.find("stalker") != std::string::npos);
+            const bool isBerettaMat = (relLower.find("animated_pistol") != std::string::npos);
 
-            if (isUntexturedFlat) {
+            if (isAksMat && mname.find("act_arm") != std::string::npos) {
+                // Match AKS-74U arms to consistent dark black tactical primary hands
+                md.baseColorFactor = {0.20f, 0.21f, 0.23f, 1.0f};
+                md.metallicFactor = 0.04f;
+                md.roughnessFactor = 0.78f;
+                md.surfaceClass = 3;
+                md.detailStrength = 0.55f;
+                md.edgeWear = 0.06f;
+                md.grainScale = 240.0f;
+            } else if (isBerettaMat && mname == "arms") {
+                // Match M9 Beretta pistol arms to clean white Manny tactical pistol hands
+                md.albedoTexIndex = 0; // white texture
+                md.baseColorFactor = {0.88f, 0.89f, 0.91f, 1.0f};
+                md.metallicFactor = 0.14f;
+                md.roughnessFactor = 0.42f;
+                md.surfaceClass = 2;
+                md.detailStrength = 0.25f;
+                md.edgeWear = 0.08f;
+                md.grainScale = 220.0f;
+            } else if (isUntexturedFlat) {
                 if (mname.find("arm") != std::string::npos || mname.find("body") != std::string::npos ||
                     mname.find("glove") != std::string::npos || mname.find("cloth") != std::string::npos) {
                     md.baseColorFactor = {0.17f, 0.18f, 0.16f, 1.0f};
@@ -1047,6 +1070,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         const bool isBeretta = (relLower.find("animated_pistol") != std::string::npos);
         const bool isAks74 = (relLower.find("aks-74") != std::string::npos || relLower.find("stalker") != std::string::npos);
         const bool isUzi = (relLower.find("uzi") != std::string::npos);
+        const bool isP9Manny = (relLower.find("p9_manny") != std::string::npos || relLower.find("manny") != std::string::npos);
 
         f32 normScale = 1.0f;
         glm::mat4 fitTransform(1.0f);
@@ -1060,6 +1084,10 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         } else if (isUzi) {
             fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.455f, 0.0f)) *
                            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        } else if (isP9Manny) {
+            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.032f, -1.535f, 0.145f)) *
+                           glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f)) *
+                           glm::scale(glm::mat4(1.0f), glm::vec3(0.01f));
         } else if (rawAnchors.isCanonicalSpace) {
             const f32 canonLen = std::max(ext.z, 0.05f);
             normScale = targetLen / canonLen;
@@ -1435,6 +1463,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         }
 
         // Weapon-specific poses, muzzle/ejection anchors, and built-in arms metadata
+        slot.useWhitePistolHands = (isP50Pistol || isBeretta || isP9Manny);
         if (isM5kSmg) {
             slot.hasBuiltInArms = false;
             slot.hasRootMotionAds = true;
@@ -1445,6 +1474,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.adsFovDeg = 56.0f;
             slot.muzzleLocalPos = {0.130f, -0.083f, -0.724f};
             slot.ejectionPortLocalPos = {0.155f, -0.062f, -0.505f};
+            slot.rightHandAnchor = {0.130f, -0.195f, -0.348f};
+            slot.leftHandAnchor = {0.127f, -0.114f, -0.565f};
         } else if (isP50Pistol) {
             slot.hasBuiltInArms = false;
             slot.hasRootMotionAds = true;
@@ -1455,6 +1486,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.adsFovDeg = 60.0f;
             slot.muzzleLocalPos = {0.082f, -0.070f, -0.484f};
             slot.ejectionPortLocalPos = {0.102f, -0.066f, -0.284f};
+            slot.rightHandAnchor = {0.000f, -0.058f, 0.056f};
+            slot.leftHandAnchor = {-0.012f, -0.056f, 0.044f};
         } else if (isBeretta) {
             slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = false;
@@ -1485,6 +1518,16 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.adsFovDeg = 56.0f;
             slot.muzzleLocalPos = {0.050f, -0.055f, -0.520f};
             slot.ejectionPortLocalPos = {0.075f, -0.045f, -0.380f};
+        } else if (isP9Manny) {
+            slot.hasBuiltInArms = true;
+            slot.hasRootMotionAds = false;
+            slot.hipPose = {0.075f, -0.045f, -0.110f};
+            slot.hasCustomHipPose = true;
+            slot.adsPose = {0.000f, 0.005f, -0.040f};
+            slot.hasCustomAdsPose = true;
+            slot.adsFovDeg = 58.0f;
+            slot.muzzleLocalPos = {0.075f, -0.035f, -0.350f};
+            slot.ejectionPortLocalPos = {0.092f, -0.030f, -0.260f};
         }
 
         // Import full glTF 2.0 node-hierarchy + skin skeleton & animation clips
@@ -1697,7 +1740,35 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     setSliced(AnimClipState::ReloadTactical, "Reload",       0.42f, 2.30f, false);
                     setSliced(AnimClipState::ReloadEmpty,    "Reload_Empty", 2.80f, 5.30f, false);
                     setSliced(AnimClipState::Inspect,        "Inspect",      5.35f, 7.45f, false);
-                    setSliced(AnimClipState::Idle,           "Idle",         7.50f, 8.80f, true);
+                    // Build a calm stationary frame-0 Idle hold from Fire[0] so pistol never loops arm swings
+                    {
+                        SkeletalAnimClip idleHold;
+                        idleHold.name = "Idle_Static";
+                        idleHold.looping = true;
+                        idleHold.durationSec = 2.0f;
+                        const SkeletalAnimClip& fireSrc = importedRig.clips[static_cast<size_t>(AnimClipState::Fire)];
+                        for (const BoneAnimChannel& sc : fireSrc.channels) {
+                            BoneAnimChannel dc;
+                            dc.boneIndex = sc.boneIndex;
+                            if (!sc.translation.values.empty()) {
+                                dc.translation.times = {0.0f, 2.0f};
+                                dc.translation.values = {sc.translation.values.front(), sc.translation.values.front()};
+                            }
+                            if (!sc.rotation.values.empty()) {
+                                dc.rotation.times = {0.0f, 2.0f};
+                                dc.rotation.values = {sc.rotation.values.front(), sc.rotation.values.front()};
+                            }
+                            if (!sc.scale.values.empty()) {
+                                dc.scale.times = {0.0f, 2.0f};
+                                dc.scale.values = {sc.scale.values.front(), sc.scale.values.front()};
+                            }
+                            idleHold.channels.push_back(std::move(dc));
+                        }
+                        importedRig.clips[static_cast<size_t>(AnimClipState::Idle)] = std::move(idleHold);
+                        importedRig.hasClip[static_cast<size_t>(AnimClipState::Idle)] = true;
+                        platform.logInfo("GltfLoader", "  [%s] Synthesized calm stationary 'Idle_Static' -> Idle (2.00s)",
+                                         relativePath.c_str());
+                    }
                     continue;
                 }
 
@@ -1742,7 +1813,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     targetState = AnimClipState::Inspect;
                 } else if (aName.find("unequip") != std::string::npos || aName.find("holster") != std::string::npos) {
                     targetState = AnimClipState::SwapOut;
-                } else if (aName.find("equip") != std::string::npos) {
+                } else if (aName.find("equip") != std::string::npos || aName.find("draw") != std::string::npos) {
                     targetState = AnimClipState::SwapIn;
                 } else if (aName.find("cock") != std::string::npos) {
                     targetState = AnimClipState::Cock;
@@ -1759,6 +1830,52 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                                  clip.durationSec, looping ? 1 : 0, clip.channels.size());
                 importedRig.clips[static_cast<size_t>(targetState)] = std::move(clip);
                 importedRig.hasClip[static_cast<size_t>(targetState)] = true;
+            }
+
+            // Guarantee a stationary Idle pose when GLB lacks one (e.g. AKS-74U) so Walk never loops nonstop when standing still
+            if (!importedRig.hasClip[static_cast<size_t>(AnimClipState::Idle)]) {
+                const AnimClipState srcState = importedRig.hasClip[static_cast<size_t>(AnimClipState::Fire)]
+                    ? AnimClipState::Fire
+                    : AnimClipState::Walk;
+                if (importedRig.hasClip[static_cast<size_t>(srcState)]) {
+                    SkeletalAnimClip idleHold;
+                    idleHold.name = "Idle_Static";
+                    idleHold.looping = true;
+                    idleHold.durationSec = 2.0f;
+                    const SkeletalAnimClip& srcClip = importedRig.clips[static_cast<size_t>(srcState)];
+                    for (const BoneAnimChannel& sc : srcClip.channels) {
+                        BoneAnimChannel dc;
+                        dc.boneIndex = sc.boneIndex;
+                        if (!sc.translation.values.empty()) {
+                            dc.translation.times = {0.0f, 2.0f};
+                            dc.translation.values = {sc.translation.values.front(), sc.translation.values.front()};
+                        }
+                        if (!sc.rotation.values.empty()) {
+                            dc.rotation.times = {0.0f, 2.0f};
+                            dc.rotation.values = {sc.rotation.values.front(), sc.rotation.values.front()};
+                        }
+                        if (!sc.scale.values.empty()) {
+                            dc.scale.times = {0.0f, 2.0f};
+                            dc.scale.values = {sc.scale.values.front(), sc.scale.values.front()};
+                        }
+                        idleHold.channels.push_back(std::move(dc));
+                    }
+                    importedRig.clips[static_cast<size_t>(AnimClipState::Idle)] = std::move(idleHold);
+                    importedRig.hasClip[static_cast<size_t>(AnimClipState::Idle)] = true;
+                    platform.logInfo("GltfLoader", "  [%s] Synthesized calm stationary 'Idle_Static' -> Idle (2.00s)",
+                                     relativePath.c_str());
+                }
+            }
+
+            // Locate root motion node (for riding attached hands cleanly on handless node-animated GLBs)
+            slot.rootMotionNodeIndex = importedRig.findBoneByName("piv_weaponroot");
+            if (slot.rootMotionNodeIndex < 0) {
+                slot.rootMotionNodeIndex = importedRig.findBoneByName("anim_weaponmotion");
+            }
+            if (slot.rootMotionNodeIndex >= 0) {
+                SkeletalAnimator restEval;
+                restEval.setRig(importedRig);
+                slot.restRootNodeMatrix = restEval.nodeGlobalMatrix(slot.rootMotionNodeIndex);
             }
 
             if (importedRig.boneCount > 0) {
