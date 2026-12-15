@@ -1,5 +1,38 @@
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import javax.inject.Inject
+
 plugins {
     id("com.android.application")
+}
+
+abstract class SyncWeaponAssetsTask : DefaultTask() {
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDir: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    @get:Inject
+    abstract val fs: FileSystemOperations
+
+    @TaskAction
+    fun sync() {
+        fs.sync {
+            from(sourceDir) {
+                include("*.glb", "*.gltf", "*.bin", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.ktx2")
+                exclude("*.blend", "*.blend1", "*.fbx")
+            }
+            into(outputDir.dir("weapons"))
+        }
+    }
 }
 
 val isTermuxHost = System.getProperty("user.home")?.contains("com.agy") == true ||
@@ -13,16 +46,6 @@ val localGameActivityPrefabDir: String? = if (isTermuxHost) {
         ?.absolutePath
 } else {
     null
-}
-
-val generatedWeaponAssetsDir = layout.buildDirectory.dir("generated/weaponAssets")
-
-val syncWeaponAssets by tasks.registering(Sync::class) {
-    from(file("../../assets/weapons")) {
-        include("*.glb", "*.gltf", "*.bin", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.ktx2")
-        exclude("*.blend", "*.blend1", "*.fbx")
-    }
-    into(generatedWeaponAssetsDir.map { it.dir("weapons") })
 }
 
 android {
@@ -88,12 +111,6 @@ android {
         prefab = !isTermuxHost || localGameActivityPrefabDir == null
     }
 
-    sourceSets {
-        getByName("main") {
-            assets.srcDir(generatedWeaponAssetsDir)
-        }
-    }
-
     externalNativeBuild {
         cmake {
             path = file("../../CMakeLists.txt")
@@ -101,8 +118,17 @@ android {
     }
 }
 
-tasks.named("preBuild").configure {
-    dependsOn(syncWeaponAssets)
+androidComponents {
+    onVariants { variant ->
+        val capName = variant.name.replaceFirstChar { it.uppercase() }
+        val syncTask = tasks.register<SyncWeaponAssetsTask>("syncWeaponAssets$capName") {
+            sourceDir.set(layout.projectDirectory.dir("../../assets/weapons"))
+        }
+        variant.sources.assets?.addGeneratedSourceDirectory(
+            syncTask,
+            SyncWeaponAssetsTask::outputDir
+        )
+    }
 }
 
 dependencies {
