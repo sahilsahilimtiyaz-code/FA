@@ -89,6 +89,7 @@ void BotSystem::init(const MapManifest& manifest,
     m_navGraph = manifest.navGraph;
     m_drydockData = manifest.drydockData;
     m_isTeamSkirmish = manifest.isTeamSkirmish;
+    m_isFiringRange = manifest.isFiringRange;
     m_worldHalfExtent = std::max(manifest.worldHalfExtent - 8.0f, 30.0f);
     m_activeBotCount = static_cast<u32>(std::min(activeBotCount, kMaxBots));
 
@@ -541,40 +542,16 @@ void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& ph
             if (m_meshes.rightHandBoneIdx >= 0 &&
                 static_cast<u32>(m_meshes.rightHandBoneIdx) < kMaxSkeletonBones) {
                 const glm::mat4 handWorld = armatureWorld * gMats[static_cast<u32>(m_meshes.rightHandBoneIdx)];
-                glm::vec3 hx = glm::vec3(handWorld[0]);
-                glm::vec3 hy = glm::vec3(handWorld[1]);
-                glm::vec3 hz = glm::vec3(handWorld[2]);
-                const f32 lx = glm::length(hx);
-                const f32 ly = glm::length(hy);
-                const f32 lz = glm::length(hz);
-                if (lx > 1e-5f && ly > 1e-5f && lz > 1e-5f) {
-                    hx /= lx;
-                    hy = glm::normalize(hy - hx * glm::dot(hy, hx));
-                    hz = glm::normalize(glm::cross(hx, hy));
-                    // Construct palm-attached rifle socket basis: weapon barrel is -Z, up is +Y
-                    glm::mat4 handSocket(1.0f);
-                    handSocket[0] = glm::vec4(-hx, 0.0f);
-                    handSocket[1] = glm::vec4(hy, 0.0f);
-                    handSocket[2] = glm::vec4(-hz, 0.0f);
-                    handSocket[3] = handWorld[3];
-
-                    // While alive & engaging, softly align carbine toward target pitch + recoil while staying pinned in palm
-                    glm::mat4 aimAligned(1.0f);
-                    aimAligned = glm::translate(aimAligned, glm::vec3(handWorld[3]));
-                    aimAligned = glm::rotate(aimAligned, bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
-                    aimAligned = glm::rotate(aimAligned, bot.aimPitch * bot.aimBlend, glm::vec3(1.0f, 0.0f, 0.0f));
-                    aimAligned = glm::rotate(aimAligned, glm::mix(glm::radians(22.0f), glm::radians(3.0f), bot.aimBlend),
-                                             glm::vec3(0.0f, 1.0f, 0.0f));
-                    aimAligned = glm::rotate(aimAligned, glm::mix(glm::radians(-14.0f), 0.0f, bot.aimBlend),
-                                             glm::vec3(1.0f, 0.0f, 0.0f));
-
-                    const f32 socketAlpha = alive ? glm::mix(0.45f, 0.85f, bot.aimBlend) : 0.0f;
-                    const glm::quat qHand = glm::quat_cast(glm::mat3(handSocket));
-                    const glm::quat qAim  = glm::quat_cast(glm::mat3(aimAligned));
-                    const glm::quat qBlend = glm::slerp(qHand, qAim, socketAlpha);
-
-                    rifleM = glm::translate(glm::mat4(1.0f), glm::vec3(handWorld[3])) * glm::mat4_cast(qBlend);
-                    // Seat pistol grip inside RightHand palm and shift barrel forward (-Z)
+                const glm::vec3 handPos(handWorld[3]);
+                if (alive) {
+                    // Snap pistol grip cleanly into RightHand bone world socket while orienting barrel along bot aim vector
+                    rifleM = glm::translate(glm::mat4(1.0f), handPos);
+                    rifleM = glm::rotate(rifleM, bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+                    rifleM = glm::rotate(rifleM, bot.aimPitch * bot.aimBlend, glm::vec3(1.0f, 0.0f, 0.0f));
+                    rifleM = glm::rotate(rifleM, glm::mix(glm::radians(16.0f), glm::radians(2.0f), bot.aimBlend),
+                                         glm::vec3(0.0f, 1.0f, 0.0f));
+                    rifleM = glm::rotate(rifleM, glm::mix(glm::radians(-10.0f), 0.0f, bot.aimBlend),
+                                         glm::vec3(1.0f, 0.0f, 0.0f));
                     rifleM = glm::translate(rifleM, glm::vec3(-0.015f, 0.032f, -0.175f));
                     if (bot.recoilTimer > 0.0f) {
                         const f32 rk = bot.recoilTimer / 0.095f;
@@ -582,9 +559,24 @@ void BotSystem::emitBotVisualsAndHitboxes(const BotEntity& bot, PhysicsWorld& ph
                         rifleM = glm::rotate(rifleM, rk * 0.14f, glm::vec3(1.0f, 0.0f, 0.0f));
                     }
                 } else {
-                    const glm::vec3 rHand = boneWorldPos(m_meshes.rightHandBoneIdx, {0.16f, 1.18f, -0.22f});
-                    rifleM = glm::translate(glm::mat4(1.0f), rHand + glm::vec3(0.0f, 0.04f, -0.18f)) *
-                             glm::rotate(glm::mat4(1.0f), bot.yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+                    // During death fall, follow full 3D bone matrix so weapon tumbles with the ragdoll palm
+                    glm::vec3 hx = glm::vec3(handWorld[0]);
+                    glm::vec3 hy = glm::vec3(handWorld[1]);
+                    const f32 lx = glm::length(hx);
+                    const f32 ly = glm::length(hy);
+                    if (lx > 1e-5f && ly > 1e-5f) {
+                        hx /= lx;
+                        hy = glm::normalize(hy - hx * glm::dot(hy, hx));
+                        const glm::vec3 hz = glm::normalize(glm::cross(hx, hy));
+                        glm::mat4 sock(1.0f);
+                        sock[0] = glm::vec4(hx, 0.0f);
+                        sock[1] = glm::vec4(hy, 0.0f);
+                        sock[2] = glm::vec4(hz, 0.0f);
+                        sock[3] = handWorld[3];
+                        rifleM = sock * glm::translate(glm::mat4(1.0f), glm::vec3(-0.015f, 0.032f, -0.175f));
+                    } else {
+                        rifleM = glm::translate(glm::mat4(1.0f), handPos);
+                    }
                 }
             } else {
                 const glm::vec3 rHand = boneWorldPos(m_meshes.rightHandBoneIdx, {0.16f, 1.18f, -0.22f});
@@ -974,9 +966,9 @@ void BotSystem::update(f32 dt,
                 moveSpeed = 2.5f;
             }
 
-            // Reaction delay & controlled 3-5 round burst fire (suppressed while stunned by flashbang)
-            if (bot.stunTimer > 0.0f) {
-                targetAim = 0.0f;
+            // Reaction delay & controlled 3-5 round burst fire (skipped on Firing Range so player can test weapons undisturbed)
+            if (m_isFiringRange || bot.stunTimer > 0.0f) {
+                targetAim = m_isFiringRange ? 0.5f : 0.0f;
             } else if (bot.reactionTimer > 0.0f) {
                 bot.reactionTimer -= dt;
             } else if (playerAlive && bot.reloadTimer <= 0.0f && bot.magAmmo > 0) {

@@ -7,6 +7,9 @@ namespace g68 {
 
 class ProceduralArena {
 public:
+    // Generates shared dark tactical glove, carbon knuckle & Ripstop sleeve textures once in outScene.handTextures.
+    static void ensureHandTextures(LoadedSceneData& outScene);
+
     // Builds default PBR textures + procedural lightmap + shared brass shell casing mesh.
     // Optionally builds fallback weapon slots (0 = carbine, 1 = compact SMG).
     static void buildEnvironment(bool buildFallbackMap,

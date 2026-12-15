@@ -210,6 +210,7 @@ private:
     std::vector<NavGraphNode> m_navGraph;
     std::shared_ptr<const drydock7::DrydockMapData> m_drydockData;
     bool m_isTeamSkirmish = false;
+    bool m_isFiringRange = false;
     f32 m_worldHalfExtent = 152.0f;
 
     BotMeshIndices m_meshes{};

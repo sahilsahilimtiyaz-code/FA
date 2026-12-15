@@ -342,6 +342,27 @@ void addWorldInstance(LoadedSceneData& scene, u32 submeshIdx, const glm::mat4& m
 
 } // namespace
 
+void ProceduralArena::ensureHandTextures(LoadedSceneData& outScene) {
+    if (outScene.handTextures.skinAlbedo >= 0) {
+        return;
+    }
+    auto pushTex = [&](ImageData img) -> i32 {
+        const i32 idx = static_cast<i32>(outScene.textures.size());
+        outScene.textures.push_back(std::move(img));
+        return idx;
+    };
+    outScene.handTextures.skinAlbedo    = pushTex(TextureLoader::makeSkinAlbedo(256));
+    outScene.handTextures.skinNormal    = pushTex(TextureLoader::makeSkinNormal(256));
+    outScene.handTextures.skinORM       = pushTex(TextureLoader::makeSkinORM(256));
+    outScene.handTextures.gloveAlbedo   = pushTex(TextureLoader::makeTacticalGloveAlbedo(256));
+    outScene.handTextures.gloveNormal   = pushTex(TextureLoader::makeTacticalGloveNormal(256));
+    outScene.handTextures.gloveORM      = pushTex(TextureLoader::makeTacticalGloveORM(256));
+    outScene.handTextures.carbonNormal  = pushTex(TextureLoader::makeCarbonKnuckleNormal(256));
+    outScene.handTextures.carbonORM     = pushTex(TextureLoader::makeCarbonKnuckleORM(256));
+    outScene.handTextures.sleeveAlbedo  = pushTex(TextureLoader::makeCombatSleeveAlbedo(256));
+    outScene.handTextures.sleeveNormal  = pushTex(TextureLoader::makeCombatSleeveNormal(256));
+}
+
 void ProceduralArena::buildEnvironment(bool buildFallbackMap,
                                        bool buildFallbackWeapon,
                                        LoadedSceneData& outScene,
@@ -363,6 +384,7 @@ void ProceduralArena::buildEnvironment(bool buildFallbackMap,
         outScene.textures.push_back(TextureLoader::makeConcreteMR(64, 122, 212));              // 12: matte gunmetal rough=0.48 metal=0.83
         outScene.textures.push_back(TextureLoader::makeSolidColor(255, 64, 48, 255, true));    // 13: optic reticle red
     }
+    ensureHandTextures(outScene);
 
     constexpr u32 whiteTex = 0;
     constexpr u32 flatNormalTex = 1;
@@ -819,24 +841,8 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
         return static_cast<u32>(outScene.materials.size() - 1);
     };
 
-    // Generate shared realistic PBR textures for operator skin, stitched gloves, carbon knuckles & ripstop sleeve once
-    if (outScene.handTextures.skinAlbedo < 0) {
-        auto pushTex = [&](ImageData img) -> i32 {
-            const i32 idx = static_cast<i32>(outScene.textures.size());
-            outScene.textures.push_back(std::move(img));
-            return idx;
-        };
-        outScene.handTextures.skinAlbedo    = pushTex(TextureLoader::makeSkinAlbedo(256));
-        outScene.handTextures.skinNormal    = pushTex(TextureLoader::makeSkinNormal(256));
-        outScene.handTextures.skinORM       = pushTex(TextureLoader::makeSkinORM(256));
-        outScene.handTextures.gloveAlbedo   = pushTex(TextureLoader::makeTacticalGloveAlbedo(256));
-        outScene.handTextures.gloveNormal   = pushTex(TextureLoader::makeTacticalGloveNormal(256));
-        outScene.handTextures.gloveORM      = pushTex(TextureLoader::makeTacticalGloveORM(256));
-        outScene.handTextures.carbonNormal  = pushTex(TextureLoader::makeCarbonKnuckleNormal(256));
-        outScene.handTextures.carbonORM     = pushTex(TextureLoader::makeCarbonKnuckleORM(256));
-        outScene.handTextures.sleeveAlbedo  = pushTex(TextureLoader::makeCombatSleeveAlbedo(256));
-        outScene.handTextures.sleeveNormal  = pushTex(TextureLoader::makeCombatSleeveNormal(256));
-    }
+    // Generate shared realistic PBR textures for stitched gloves, carbon knuckles & ripstop sleeve once
+    ensureHandTextures(outScene);
     const auto& ht = outScene.handTextures;
 
     auto makeTexturedAttachMat = [&](glm::vec4 color, f32 metal, f32 rough,
@@ -872,20 +878,22 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
                                               4u, 0.0f, 0.0f, 1.0f);
 
     // Unified Vanguard Operator Hand Materials across ALL viewmodels:
-    // Dark tactical matte carbon-black gloves + dark charcoal-olive combat sleeves.
-    const u32 matSkin         = makeTexturedAttachMat({0.095f, 0.100f, 0.106f, 1.0f}, 0.08f, 0.72f,
-                                                      whiteTex, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
-                                                      0.0f, {0, 0, 0}, 3u, 0.55f, 0.16f, 290.0f);
-    const u32 matFingernail   = makeAttachMat({0.090f, 0.095f, 0.102f, 1.0f}, 0.10f, 0.62f, 0.0f, {0, 0, 0},
-                                              3u, 0.40f, 0.12f, 240.0f);
-    const u32 matGloveLeather = makeTexturedAttachMat({0.092f, 0.096f, 0.102f, 1.0f}, 0.12f, 0.64f,
-                                                      whiteTex, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
-                                                      0.0f, {0, 0, 0}, 3u, 0.60f, 0.20f, 310.0f);
-    const u32 matGloveArmor   = makeTexturedAttachMat({0.105f, 0.112f, 0.122f, 1.0f}, 0.22f, 0.52f,
+    // Full dark stitched tactical Mechanix gloves + matte carbon knuckles + dark olive-charcoal Ripstop sleeves.
+    // Factors multiply over sRGB gloveAlbedo (~0.025 linear) & sleeveAlbedo (~0.038 linear) so hands stay deep tactical under bright sun.
+    const u32 matSkin         = makeTexturedAttachMat({0.42f, 0.43f, 0.44f, 1.0f}, 0.04f, 0.90f,
+                                                      ht.gloveAlbedo, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
+                                                      0.0f, {0, 0, 0}, 3u, 0.55f, 0.14f, 290.0f);
+    const u32 matFingernail   = makeTexturedAttachMat({0.36f, 0.37f, 0.39f, 1.0f}, 0.08f, 0.78f,
+                                                      ht.gloveAlbedo, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
+                                                      0.0f, {0, 0, 0}, 3u, 0.40f, 0.12f, 240.0f);
+    const u32 matGloveLeather = makeTexturedAttachMat({0.46f, 0.47f, 0.46f, 1.0f}, 0.04f, 0.92f,
+                                                      ht.gloveAlbedo, ht.gloveNormal, ht.gloveORM, ht.gloveORM,
+                                                      0.0f, {0, 0, 0}, 3u, 0.65f, 0.18f, 310.0f);
+    const u32 matGloveArmor   = makeTexturedAttachMat({0.022f, 0.024f, 0.026f, 1.0f}, 0.16f, 0.64f,
                                                       whiteTex, ht.carbonNormal, ht.carbonORM, ht.carbonORM,
-                                                      0.0f, {0, 0, 0}, 2u, 0.45f, 0.35f, 280.0f);
-    const u32 matSleeve       = makeTexturedAttachMat({0.142f, 0.150f, 0.132f, 1.0f}, 0.04f, 0.78f,
-                                                      whiteTex, ht.sleeveNormal, whiteTex, whiteTex,
+                                                      0.0f, {0, 0, 0}, 2u, 0.45f, 0.30f, 280.0f);
+    const u32 matSleeve       = makeTexturedAttachMat({0.52f, 0.54f, 0.48f, 1.0f}, 0.02f, 0.92f,
+                                                      ht.sleeveAlbedo, ht.sleeveNormal, ht.gloveORM, ht.gloveORM,
                                                       0.0f, {0, 0, 0}, 3u, 0.55f, 0.12f, 220.0f);
     const u32 matWatchFace    = makeAttachMat({0.035f, 0.045f, 0.055f, 1.0f}, 0.18f, 0.10f, 0.0f, {0, 0, 0},
                                               1u, 0.0f, 0.0f, 100.0f);

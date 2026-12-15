@@ -1689,7 +1689,18 @@ void MapLoader::populateDeltaRangeManifest(MapManifest& outManifest) {
     outManifest.isFiringRange = true;
     outManifest.initialZoneCenter = {0.0f, -45.0f};
     outManifest.initialZoneRadius = 140.0f;
-    outManifest.recommendedBotCount = 0u;
+    outManifest.recommendedBotCount = 2u;
+    outManifest.isTeamSkirmish = true; // Auto-respawn range tactical operators after elimination
+    outManifest.botSpawns = {
+        {-8.5f, 0.05f, -15.0f},
+        { 8.5f, 0.05f, -18.5f},
+    };
+    outManifest.patrolWaypoints = {
+        {-8.5f, 0.05f, -15.0f},
+        {-5.5f, 0.05f, -20.0f},
+        { 5.5f, 0.05f, -20.0f},
+        { 8.5f, 0.05f, -15.0f},
+    };
     outManifest.playerSpawn = {0.0f, 0.05f, 3.0f};
     outManifest.playerSpawnYaw = 0.0f; // Faces -Z directly downrange toward 10m-100m lanes
 

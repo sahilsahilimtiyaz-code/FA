@@ -383,20 +383,31 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         if (asViewmodel) {
             const bool isUntexturedFlat = (md.albedoTexIndex < 0 && md.mrTexIndex < 0);
 
+            const auto& ht = outScene.handTextures;
+            const bool hasHandTex = (ht.gloveAlbedo >= 0 && ht.sleeveAlbedo >= 0);
+
             if ((isP9MannyMat && mname == "mi_manny_02") ||
                 (isAkmMat && mname == "arms") ||
                 (isBerettaMat && mname == "arms")) {
-                // Unify ALL viewmodel arms/hands to Vanguard dark tactical charcoal-olive & carbon-black gloves
-                md.albedoTexIndex = 0;
-                md.mrTexIndex = -1;
-                md.baseColorFactor = isAkmMat
-                    ? glm::vec4(0.125f, 0.132f, 0.118f, 1.0f)
-                    : glm::vec4(0.095f, 0.100f, 0.105f, 1.0f);
-                md.metallicFactor = 0.10f;
-                md.roughnessFactor = 0.65f;
+                // Unify ALL viewmodel arms/hands to textured Vanguard dark Mechanix tactical gloves & charcoal-olive sleeves
+                if (hasHandTex) {
+                    md.albedoTexIndex = isAkmMat ? ht.sleeveAlbedo : ht.gloveAlbedo;
+                    md.normalTexIndex = isAkmMat ? ht.sleeveNormal : ht.gloveNormal;
+                    md.mrTexIndex = ht.gloveORM;
+                    md.occlusionTexIndex = ht.gloveORM;
+                    md.baseColorFactor = isAkmMat
+                        ? glm::vec4(0.50f, 0.52f, 0.47f, 1.0f)
+                        : glm::vec4(0.46f, 0.47f, 0.46f, 1.0f);
+                } else {
+                    md.albedoTexIndex = 0;
+                    md.mrTexIndex = -1;
+                    md.baseColorFactor = glm::vec4(0.015f, 0.016f, 0.017f, 1.0f);
+                }
+                md.metallicFactor = 0.04f;
+                md.roughnessFactor = 0.90f;
                 md.surfaceClass = 3;
                 md.detailStrength = 0.55f;
-                md.edgeWear = 0.18f;
+                md.edgeWear = 0.14f;
                 md.grainScale = 270.0f;
             } else if (isUziMat && (mname == "cloths" || mname == "body" || mname == "gloves" ||
                                     mname == "watch" || mname == "watch_emission")) {
@@ -405,17 +416,35 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                     md.emissiveFactor = {0.18f, 0.72f, 0.45f};
                     md.emissiveStrength = 1.6f;
                     md.surfaceClass = 4;
-                } else {
+                } else if (mname == "watch") {
                     md.albedoTexIndex = 0;
                     md.mrTexIndex = -1;
-                    md.baseColorFactor = (mname == "cloths")
-                        ? glm::vec4(0.142f, 0.150f, 0.132f, 1.0f)
-                        : glm::vec4(0.092f, 0.096f, 0.102f, 1.0f);
-                    md.metallicFactor = (mname == "watch") ? 0.22f : 0.10f;
-                    md.roughnessFactor = (mname == "cloths") ? 0.78f : 0.62f;
+                    md.baseColorFactor = {0.022f, 0.024f, 0.028f, 1.0f};
+                    md.metallicFactor = 0.26f;
+                    md.roughnessFactor = 0.52f;
+                    md.surfaceClass = 2;
+                    md.detailStrength = 0.35f;
+                    md.edgeWear = 0.18f;
+                } else {
+                    const bool isCloth = (mname == "cloths");
+                    if (hasHandTex) {
+                        md.albedoTexIndex = isCloth ? ht.sleeveAlbedo : ht.gloveAlbedo;
+                        md.normalTexIndex = isCloth ? ht.sleeveNormal : ht.gloveNormal;
+                        md.mrTexIndex = ht.gloveORM;
+                        md.occlusionTexIndex = ht.gloveORM;
+                        md.baseColorFactor = isCloth
+                            ? glm::vec4(0.52f, 0.54f, 0.48f, 1.0f)
+                            : glm::vec4(0.46f, 0.47f, 0.46f, 1.0f);
+                    } else {
+                        md.albedoTexIndex = 0;
+                        md.mrTexIndex = -1;
+                        md.baseColorFactor = {0.016f, 0.017f, 0.018f, 1.0f};
+                    }
+                    md.metallicFactor = 0.04f;
+                    md.roughnessFactor = 0.90f;
                     md.surfaceClass = 3;
                     md.detailStrength = 0.55f;
-                    md.edgeWear = 0.16f;
+                    md.edgeWear = 0.14f;
                     md.grainScale = 260.0f;
                 }
             } else if (isUntexturedFlat) {
@@ -1193,9 +1222,9 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.145f, 0.0f)) *
                            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
         } else if (isAkm) {
-            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.075f, 0.065f, 0.165f)) *
+            fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(-0.075f, 0.165f, -0.145f)) *
                            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f)) *
-                           glm::scale(glm::mat4(1.0f), glm::vec3(0.0185f));
+                           glm::scale(glm::mat4(1.0f), glm::vec3(0.0245f));
         } else if (isUzi) {
             fitTransform = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.462f, 0.0f)) *
                            glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
@@ -1616,13 +1645,13 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         } else if (isAkm) {
             slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = false;
-            slot.hipPose = {0.105f, -0.220f, -0.055f};
+            slot.hipPose = {0.085f, -0.125f, -0.045f};
             slot.hasCustomHipPose = true;
-            slot.adsPose = {0.040f, -0.085f, -0.015f};
+            slot.adsPose = {-0.032f, -0.034f, -0.020f};
             slot.hasCustomAdsPose = true;
             slot.adsFovDeg = 52.0f;
-            slot.muzzleLocalPos = {0.000f, 0.000f, -0.610f};
-            slot.ejectionPortLocalPos = {0.028f, 0.005f, -0.180f};
+            slot.muzzleLocalPos = {0.010f, -0.025f, -0.760f};
+            slot.ejectionPortLocalPos = {0.038f, -0.015f, -0.240f};
         } else if (isUzi) {
             slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = true;
