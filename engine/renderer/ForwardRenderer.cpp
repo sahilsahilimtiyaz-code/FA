@@ -2753,19 +2753,41 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             const auto& activeParts = m_weaponSlotParts[activeSlot];
             if (!activeParts.empty()) {
                 const glm::mat4 weaponRoot = viewmodel.weaponRootMatrix(fps);
-                const bool useSkin = viewmodel.hasExternalSkin();
+                const bool useNodeAnim = viewmodel.hasExternalNodeAnim();
+                const glm::mat4 fitMat = viewmodel.fitTransform();
+                const SkeletalAnimator& anim = viewmodel.activeAnimator();
+                const bool slotHasSkin = viewmodel.hasExternalSkin();
                 for (const SceneInstance& part : activeParts) {
                     if (gpuInstCount >= kMaxVisibleInstances) {
                         break;
                     }
+                    if (useNodeAnim && part.rigNodeIndex >= 0) {
+                        const glm::vec3 sc = anim.nodeScale(part.rigNodeIndex);
+                        if (sc.x < 1e-4f || sc.y < 1e-4f || sc.z < 1e-4f) {
+                            continue;
+                        }
+                    }
                     const MeshSubmesh& sub = m_submeshes[part.submeshIndex];
-                    const glm::mat4 model = weaponRoot * viewmodel.partLocalTransform(part.partRole) * part.model;
+                    glm::mat4 model(1.0f);
+                    if (useNodeAnim && part.rigNodeIndex >= 0) {
+                        if (part.isSkinned) {
+                            // GPU vertex skinning outputs mesh-local coordinates; place mesh node via animated nodeGlobalMatrix
+                            model = weaponRoot * fitMat * anim.nodeGlobalMatrix(part.rigNodeIndex);
+                        } else {
+                            // Rigid node-animated or attachment mesh: animated nodeGlobalMatrix replaces static part.model
+                            model = weaponRoot * fitMat * anim.nodeGlobalMatrix(part.rigNodeIndex);
+                        }
+                    } else if (useNodeAnim) {
+                        model = weaponRoot * fitMat * viewmodel.partLocalTransform(part.partRole) * part.model;
+                    } else {
+                        model = weaponRoot * viewmodel.partLocalTransform(part.partRole) * part.model;
+                    }
                     const u32 slotIdx = gpuInstCount++;
                     std::memcpy(gpuInstances[slotIdx].model, &model[0][0], sizeof(f32) * 16);
                     gpuInstances[slotIdx].materialAndFlags[0] = part.materialIndex;
                     gpuInstances[slotIdx].materialAndFlags[1] = 0;
                     gpuInstances[slotIdx].materialAndFlags[2] = 1; // isViewmodel
-                    gpuInstances[slotIdx].materialAndFlags[3] = useSkin ? 1u : 0u;
+                    gpuInstances[slotIdx].materialAndFlags[3] = (part.isSkinned && slotHasSkin) ? 1u : 0u;
                     m_viewmodelBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, part.materialIndex, slotIdx, 1});
                 }
             }

@@ -79,6 +79,8 @@ struct SceneInstance {
     bool castsShadow = true;
     bool useLightmap = false;
     bool isViewmodel = false;
+    bool isSkinned = false;
+    i32 rigNodeIndex = -1;
     WeaponPartRole partRole = WeaponPartRole::Body;
     u32 hlodClusterId = UINT32_MAX;
     bool isHlodProxy = false;
@@ -93,7 +95,9 @@ struct CollisionTriangle {
 
 struct WeaponModelData {
     std::vector<SceneInstance> parts;
-    std::string displayName = "M4A1";
+    std::string displayName = "M5K SMG";
+    glm::mat4 fitTransform{1.0f};
+    glm::vec3 hipPose{0.0f, 0.0f, 0.0f};
     glm::vec3 muzzleLocalPos{0.0f, 0.012f, -0.45f};
     glm::vec3 ejectionPortLocalPos{0.024f, 0.014f, -0.02f};
     glm::vec3 opticMountLocalPos{0.0f, 0.044f, -0.02f};
@@ -103,8 +107,12 @@ struct WeaponModelData {
     glm::vec3 chargingHandleAnchor{0.0f, 0.040f, 0.10f};
     glm::vec3 adsPose{0.0f, -0.125f, -0.25f};
     bool hasOpticMount = false;
+    bool hasCustomHipPose = false;
     bool hasCustomAdsPose = false;
     bool hasAuthoredScope = false;
+    bool hasBuiltInArms = false;
+    bool hasRootMotionAds = false;
+    bool hasExternalNodeAnim = false;
     bool isProceduralFallback = false;
     bool hasTexturedPbr = false;
     bool hasExternalRig = false;
@@ -188,7 +196,7 @@ struct RangeTargetMeshIndices {
 };
 
 struct LoadedSceneData {
-    static constexpr u32 kMaxWeaponSlots = 12;
+    static constexpr u32 kMaxWeaponSlots = 5;
 
     std::vector<Vertex> vertices;
     std::vector<u32> indices;

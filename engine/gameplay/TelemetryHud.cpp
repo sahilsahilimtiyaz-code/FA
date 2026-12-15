@@ -683,7 +683,7 @@ HudLayout TelemetryHud::computeLayout(f32 width, f32 height,
         const f32 gridBot = L.armoryModal.y + L.armoryModal.h - 24.0f * L.uiScale;
         const f32 gridAvailH = std::max(140.0f, gridBot - gridTop);
         constexpr u32 kCols = 2u;
-        constexpr u32 kRows = 6u;
+        constexpr u32 kRows = 3u;
         const f32 colGap = 10.0f * L.uiScale;
         const f32 rowGapG = 6.0f * L.uiScale;
         const f32 cardW = (L.armoryModal.w - aPad * 2.0f - colGap) / static_cast<f32>(kCols);
@@ -1876,7 +1876,7 @@ void TelemetryHud::buildFrame(const TelemetrySnapshot& stats, const InputState& 
         const f32 dotSz = 3.2f * uiScale;
         pushSolidRect(cx - dotSz * 0.5f, cy - dotSz * 0.5f, dotSz, dotSz, {1.00f, 0.14f, 0.10f, sa});
         const WarzoneWeaponId activeId = (stats.weaponSlot == 0u) ? stats.primaryWeaponId : stats.secondaryWeaponId;
-        const char* magLbl = (activeId == WarzoneWeaponId::KattAmr) ? "6.0X" : "4.0X";
+        const char* magLbl = (activeId == WarzoneWeaponId::Aks74) ? "4.0X" : "2.0X";
         pushText(cx + scopeR * 0.46f, cy + scopeR * 0.56f, textScale * 0.68f, {0.42f, 0.96f, 0.82f, 0.86f * sa}, magLbl);
     }
 

@@ -48,7 +48,15 @@ enum class AnimClipState : u8 {
     WalkBack = 10,
     Death1 = 11,
     Death2 = 12,
-    Count = 13,
+    AdsIdle = 13,
+    AdsFire = 14,
+    AimIn = 15,
+    AimOut = 16,
+    Sprint = 17,
+    DryFire = 18,
+    Cock = 19,
+    SlideLock = 20,
+    Count = 21,
 };
 
 struct BoneTRS {
@@ -97,19 +105,31 @@ struct SkeletalAnimClip {
 
 struct SkeletalRig {
     u32 boneCount = 0;
-    std::array<std::string, kMaxSkeletonBones> boneNames{};
-    std::array<i32, kMaxSkeletonBones> parentIndices{};
+    u32 skinJointCount = 0;
+    i32 skinnedMeshNodeIndex = -1;
+    std::vector<std::string> boneNames;
+    std::vector<i32> parentIndices;
+    std::vector<BoneTRS> restPose;
     std::array<glm::mat4, kMaxSkeletonBones> inverseBindMatrices{};
-    std::array<BoneTRS, kMaxSkeletonBones> restPose{};
+    std::array<i32, kMaxSkeletonBones> skinJointNodeIndices{};
     i32 cameraBoneIndex = -1;
     bool hasExternalSkin = false;
+    bool hasNodeAnimations = false;
 
     std::array<SkeletalAnimClip, static_cast<size_t>(AnimClipState::Count)> clips{};
     std::array<bool, static_cast<size_t>(AnimClipState::Count)> hasClip{};
 
     SkeletalRig() noexcept {
-        parentIndices.fill(-1);
+        resizeNodes(kMaxSkeletonBones);
         inverseBindMatrices.fill(glm::mat4(1.0f));
+        skinJointNodeIndices.fill(-1);
+    }
+
+    void resizeNodes(u32 count) {
+        const u32 n = std::max(count, 1u);
+        boneNames.resize(n);
+        parentIndices.assign(n, -1);
+        restPose.assign(n, BoneTRS{});
     }
 
     i32 findBoneByName(const char* needle) const noexcept;
@@ -149,7 +169,10 @@ public:
     static bool parseNotetracksJson(const std::string& jsonText, std::vector<FoleyNotetrackEvent>& outEvents);
     void applyNotetracks(AnimClipState clipState, const std::vector<FoleyNotetrackEvent>& events);
 
-    // State transitions with smooth 0.10-0.15s quaternion slerp cross-fade
+    // State transitions with smooth 0.08-0.15s quaternion slerp cross-fade (with graceful clip fallback)
+    bool hasClip(AnimClipState state) const noexcept;
+    AnimClipState resolveClip(AnimClipState requested) const noexcept;
+    static const char* clipStateName(AnimClipState state) noexcept;
     void transitionTo(AnimClipState nextState, f32 blendDurationSec = 0.12f, bool restartIfSame = false) noexcept;
 
     // Instant low-priority inspect cancellation: stops all inspect foley immediately and cross-fades to combat pose
@@ -164,13 +187,35 @@ public:
 
     AnimClipState currentState() const noexcept { return m_state; }
     f32 currentTimeSec() const noexcept { return m_timeSec; }
+    f32 currentClipDurationSec() const noexcept {
+        const size_t idx = static_cast<size_t>(m_state);
+        if (idx < static_cast<size_t>(AnimClipState::Count) && m_rig.hasClip[idx]) {
+            return m_rig.clips[idx].durationSec;
+        }
+        return 0.0f;
+    }
     f32 normalizedProgress() const noexcept;
     bool isCrossFading() const noexcept { return m_blendDuration > 0.0f && m_blendTimer < m_blendDuration; }
     bool clipFinished() const noexcept { return m_clipFinished; }
 
     const std::array<glm::mat4, kMaxSkeletonBones>& skinMatrices() const noexcept { return m_skinMatrices; }
-    const std::array<glm::mat4, kMaxSkeletonBones>& globalMatrices() const noexcept { return m_globalMatrices; }
-    const BoneTRS& boneLocalPose(u32 boneIdx) const noexcept { return m_blendedPose[boneIdx < kMaxSkeletonBones ? boneIdx : 0]; }
+    const std::vector<glm::mat4>& globalMatrices() const noexcept { return m_globalMatrices; }
+    const glm::mat4& nodeGlobalMatrix(i32 nodeIdx) const noexcept {
+        static const glm::mat4 kIdentity(1.0f);
+        if (nodeIdx >= 0 && static_cast<size_t>(nodeIdx) < m_globalMatrices.size()) {
+            return m_globalMatrices[static_cast<size_t>(nodeIdx)];
+        }
+        return kIdentity;
+    }
+    glm::vec3 nodeScale(i32 nodeIdx) const noexcept {
+        if (nodeIdx >= 0 && static_cast<size_t>(nodeIdx) < m_blendedPose.size()) {
+            return m_blendedPose[static_cast<size_t>(nodeIdx)].s;
+        }
+        return glm::vec3(1.0f);
+    }
+    const BoneTRS& boneLocalPose(u32 boneIdx) const noexcept {
+        return m_blendedPose[(boneIdx < m_blendedPose.size()) ? boneIdx : 0u];
+    }
     const CameraBoneDelta& cameraBoneDelta() const noexcept { return m_cameraDelta; }
 
     u32 triggeredFoleyCount() const noexcept { return m_triggerCount; }
@@ -183,7 +228,7 @@ private:
     static glm::mat4 trsToMat4(const BoneTRS& trs) noexcept;
     static glm::vec3 quatToEulerXYZ(const glm::quat& q) noexcept;
 
-    void evaluateClipPose(AnimClipState state, f32 timeSec, std::array<BoneTRS, kMaxSkeletonBones>& outPose) const noexcept;
+    void evaluateClipPose(AnimClipState state, f32 timeSec, std::vector<BoneTRS>& outPose) const noexcept;
     void pushTrigger(SoundId sound, f32 gain, f32 pitch) noexcept;
 
     SkeletalRig m_rig{};
@@ -197,12 +242,13 @@ private:
     bool m_clipFinished = false;
     bool m_notetracksSuppressed = false;
 
-    std::array<BoneTRS, kMaxSkeletonBones> m_fromPose{};
-    std::array<BoneTRS, kMaxSkeletonBones> m_currPose{};
-    std::array<BoneTRS, kMaxSkeletonBones> m_blendedPose{};
-    std::array<glm::quat, kMaxSkeletonBones> m_additiveRotations{};
+    std::vector<BoneTRS> m_fromPose;
+    std::vector<BoneTRS> m_currPose;
+    std::vector<BoneTRS> m_blendedPose;
+    std::vector<glm::quat> m_additiveRotations;
+    std::vector<u32> m_topoOrder;
     bool m_hasAdditiveRotations = false;
-    std::array<glm::mat4, kMaxSkeletonBones> m_globalMatrices{};
+    std::vector<glm::mat4> m_globalMatrices;
     std::array<glm::mat4, kMaxSkeletonBones> m_skinMatrices{};
     CameraBoneDelta m_cameraDelta{};
 

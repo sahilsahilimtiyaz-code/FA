@@ -75,8 +75,8 @@ private:
     f32 m_loadReadyHoldTimer = 0.0f;
     std::unique_ptr<LoadedSceneData> m_pendingScene;
 
-    char m_primaryWeaponName[24] = "MCW";
-    char m_secondaryWeaponName[24] = "LACHMANN SUB";
+    char m_primaryWeaponName[24] = "M5K SMG";
+    char m_secondaryWeaponName[24] = "P50 PISTOL";
     i32 m_frontendFlashBtn = -1;
     f32 m_frontendFlashTimer = 0.0f;
 

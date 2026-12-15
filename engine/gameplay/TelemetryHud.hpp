@@ -145,10 +145,10 @@ struct TelemetrySnapshot {
     bool loadReady = true;
     GameMapId selectedMapId = GameMapId::ArborValeBr;
     GameMapId loadedMapId = GameMapId::ArborValeBr;
-    const char* primaryWeaponName = "MCW";
-    const char* secondaryWeaponName = "LACHMANN SUB";
-    WarzoneWeaponId primaryWeaponId = WarzoneWeaponId::Mcw;
-    WarzoneWeaponId secondaryWeaponId = WarzoneWeaponId::LachmannSub;
+    const char* primaryWeaponName = "M5K SMG";
+    const char* secondaryWeaponName = "P50 PISTOL";
+    WarzoneWeaponId primaryWeaponId = WarzoneWeaponId::M5kSmg;
+    WarzoneWeaponId secondaryWeaponId = WarzoneWeaponId::P50Heavy;
     u32 primaryMagAmmo = 30;
     u32 primaryReserveAmmo = 150;
     u32 secondaryMagAmmo = 30;
@@ -169,7 +169,7 @@ struct TelemetrySnapshot {
     f32 lastHitDist = 0.0f;
     const char* audioStatus = "OFF";
     const char* mapName = "URBAN_DISTRICT_3LANE";
-    const char* weaponName = "MCW";
+    const char* weaponName = "M5K SMG";
     u32 weaponSlot = 0; // Active loadout slot: 0 = Primary, 1 = Secondary
     u32 magAmmo = 30;
     u32 magCapacity = 30;

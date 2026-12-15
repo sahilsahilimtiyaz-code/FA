@@ -99,6 +99,11 @@ void WeaponViewmodel::applyArsenalDef(u32 arsenalIdx, const WarzoneWeaponDef& de
     s.spec.hipPose = compact ? glm::vec3{0.17f, -0.165f, -0.30f} : glm::vec3{0.19f, -0.175f, -0.33f};
     s.spec.adsPose = compact ? glm::vec3{0.0f, -0.155f, -0.09f} : glm::vec3{0.0f, -0.165f, -0.10f};
     s.spec.inspectDurationSec = def.usesSmgInspectRig ? kSmgInspectDurationSec : kRifleInspectDurationSec;
+    s.fitTransform = glm::mat4(1.0f);
+    s.hasExternalSkin = false;
+    s.hasExternalNodeAnim = false;
+    s.hasBuiltInArms = false;
+    s.hasRootMotionAds = false;
     s.usesSmgInspectRig = def.usesSmgInspectRig;
     s.hasSniperScopeOverlay = def.hasSniperScopeOverlay;
     s.fireMode = def.fireMode;
@@ -125,15 +130,28 @@ void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelDat
     s.spec.magAnchor = modelData.magAnchor;
     s.spec.chargingHandleAnchor = modelData.chargingHandleAnchor;
     s.spec.adsFovDeg = modelData.adsFovDeg;
+    if (modelData.hasCustomHipPose) {
+        s.spec.hipPose = modelData.hipPose;
+    }
     if (modelData.hasCustomAdsPose) {
         s.spec.adsPose = modelData.adsPose;
     }
     if (!modelData.displayName.empty()) {
         std::snprintf(s.nameBuf, sizeof(s.nameBuf), "%.20s", modelData.displayName.c_str());
     }
+    s.fitTransform = modelData.fitTransform;
     s.hasExternalSkin = modelData.hasExternalRig && modelData.rig.hasExternalSkin;
+    s.hasExternalNodeAnim = modelData.hasExternalNodeAnim || (modelData.hasExternalRig && modelData.rig.hasNodeAnimations);
+    s.hasBuiltInArms = modelData.hasBuiltInArms;
+    s.hasRootMotionAds = modelData.hasRootMotionAds;
     if (modelData.hasExternalRig) {
         m_animators[slotIdx].setRig(modelData.rig);
+        if (s.hasExternalNodeAnim && modelData.rig.hasClip[static_cast<size_t>(AnimClipState::Inspect)]) {
+            const f32 clipDur = modelData.rig.clips[static_cast<size_t>(AnimClipState::Inspect)].durationSec;
+            if (clipDur > 0.2f) {
+                s.spec.inspectDurationSec = clipDur;
+            }
+        }
     } else {
         m_animators[slotIdx].setRig(SkeletalRig::buildUnifiedFpsWeaponRig(
             s.usesSmgInspectRig, s.spec.magAnchor, s.spec.leftHandAnchor, s.spec.rightHandAnchor, s.spec.chargingHandleAnchor));
@@ -238,7 +256,12 @@ void WeaponViewmodel::requestSwap(u32 targetLoadoutSlot) noexcept {
     m_reloadTimer = 0.0f;
     m_inspectTimer = 0.0f;
     m_weaponSwapTriggered = true;
-    m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.10f);
+    auto& anim = m_animators[m_activeSlot];
+    if (anim.hasClip(AnimClipState::SwapOut)) {
+        anim.transitionTo(AnimClipState::SwapOut, 0.08f, true);
+    } else {
+        anim.interruptInspect(AnimClipState::Idle, 0.10f);
+    }
 }
 
 f32 WeaponViewmodel::sniperScopeBlend() const noexcept {
@@ -284,7 +307,26 @@ void WeaponViewmodel::beginReload(bool emptyReload) noexcept {
     m_cueOutPlayed = false;
     m_cueInPlayed = false;
     m_cueBoltPlayed = false;
-    m_animators[m_activeSlot].interruptInspect(AnimClipState::Idle, 0.11f);
+    auto& anim = m_animators[m_activeSlot];
+    const AnimClipState relClip = emptyReload ? AnimClipState::ReloadEmpty : AnimClipState::ReloadTactical;
+    if (anim.hasClip(relClip)) {
+        anim.transitionTo(relClip, 0.10f, true);
+        const f32 d = anim.currentClipDurationSec();
+        if (d > 0.25f) {
+            m_reloadDuration = d;
+        }
+    } else {
+        const AnimClipState resolved = anim.resolveClip(relClip);
+        if (resolved != AnimClipState::Idle && anim.hasClip(resolved)) {
+            anim.transitionTo(resolved, 0.10f, true);
+            const f32 d = anim.currentClipDurationSec();
+            if (d > 0.25f) {
+                m_reloadDuration = d;
+            }
+        } else {
+            anim.interruptInspect(AnimClipState::Idle, 0.11f);
+        }
+    }
 }
 
 void WeaponViewmodel::beginInspect() noexcept {
@@ -300,15 +342,24 @@ void WeaponViewmodel::beginInspect() noexcept {
     m_cueInspectBoltPlayed = false;
     m_cueInspectSlapPlayed = false;
     m_cueInspectSettlePlayed = false;
-    m_animators[m_activeSlot].transitionTo(AnimClipState::Inspect, 0.12f, true);
-    if (!m_slots[m_activeSlot].usesSmgInspectRig) {
-        // Weighty tactical rifle / sniper / LMG lift
-        m_posSpring.impulse({-0.07f, 0.14f, 0.09f});
-        m_rotSpring.impulse({0.16f, -0.22f, -0.32f});
-    } else {
-        // Snappy agile CQB SMG / pistol raise
-        m_posSpring.impulse({-0.09f, 0.17f, 0.12f});
-        m_rotSpring.impulse({0.22f, -0.28f, -0.40f});
+    auto& anim = m_animators[m_activeSlot];
+    anim.transitionTo(AnimClipState::Inspect, 0.12f, true);
+    if (m_slots[m_activeSlot].hasExternalNodeAnim && anim.currentState() == AnimClipState::Inspect) {
+        const f32 d = anim.currentClipDurationSec();
+        if (d > 0.25f) {
+            m_inspectDuration = d;
+        }
+    }
+    if (!m_slots[m_activeSlot].hasExternalNodeAnim) {
+        if (!m_slots[m_activeSlot].usesSmgInspectRig) {
+            // Weighty tactical rifle / sniper / LMG lift
+            m_posSpring.impulse({-0.07f, 0.14f, 0.09f});
+            m_rotSpring.impulse({0.16f, -0.22f, -0.32f});
+        } else {
+            // Snappy agile CQB SMG / pistol raise
+            m_posSpring.impulse({-0.09f, 0.17f, 0.12f});
+            m_rotSpring.impulse({0.22f, -0.28f, -0.40f});
+        }
     }
 }
 
@@ -362,12 +413,18 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
             m_shotCounter = 0;
             m_posSpring.impulse({0.0f, 0.24f, -0.05f});
             m_rotSpring.impulse({-0.25f, 0.0f, 0.14f});
+            if (m_animators[m_activeSlot].hasClip(AnimClipState::SwapIn)) {
+                m_animators[m_activeSlot].transitionTo(AnimClipState::SwapIn, 0.08f, true);
+            } else {
+                m_animators[m_activeSlot].transitionTo(AnimClipState::Idle, 0.10f, true);
+            }
         }
     } else if (m_state == WeaponState::SwappingIn) {
         m_swapTimer += dt;
         if (m_swapTimer >= kSwapHalfDurationSec) {
             m_state = WeaponState::Ready;
             m_swapTimer = 0.0f;
+            m_animators[m_activeSlot].transitionTo(AnimClipState::Idle, 0.12f);
         }
     }
 
@@ -441,6 +498,8 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
             }
             m_state = WeaponState::Ready;
             m_reloadTimer = 0.0f;
+            const AnimClipState nextIdle = input.adsHeld ? AnimClipState::AdsIdle : AnimClipState::Idle;
+            m_animators[m_activeSlot].transitionTo(nextIdle, 0.12f);
         }
     } else if (isInspecting()) {
         m_inspectTimer += dt;
@@ -546,9 +605,16 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
         }
     }
 
+    // Subtle continuous breathing phase for idle life even when standing still
+    m_breathPhase += dt * (input.adsHeld ? 1.55f : 2.15f);
+    if (m_breathPhase > 62.831853f) {
+        m_breathPhase -= 62.831853f;
+    }
+
     // ADS, tactical sprint, omni-sprint, slide, and dive/mantle pose blends
     const f32 targetAds = (input.adsHeld && !isReloading() && !isSwapping() && !isInspecting() && !isPlating() && !fps.isSprinting()) ? 1.0f : 0.0f;
     m_adsBlend = glm::mix(m_adsBlend, targetAds, 1.0f - std::exp(-16.0f * dt));
+    const bool adsTargetNow = (targetAds > 0.5f);
 
     const f32 targetSprint = (fps.isSprinting() && !fps.isTacSprinting() && !isReloading() && !isSwapping() && !isInspecting() && !isPlating()) ? 1.0f : 0.0f;
     m_sprintBlend = glm::mix(m_sprintBlend, targetSprint, 1.0f - std::exp(-12.0f * dt));
@@ -564,10 +630,13 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
 
     m_plateBlend = glm::mix(m_plateBlend, isPlating() ? 1.0f : 0.0f, 1.0f - std::exp(-14.0f * dt));
 
-    // Look inertia sway + Figure-8 movement bob
+    // Look inertia sway + Figure-8 movement bob + breathing sway
     const f32 swayScale = glm::mix(1.0f, 0.20f, m_adsBlend);
-    m_swayX = glm::mix(m_swayX, std::clamp(-input.lookDeltaX * 1.45f * swayScale, -0.042f, 0.042f), 1.0f - std::exp(-14.0f * dt));
-    m_swayY = glm::mix(m_swayY, std::clamp(-input.lookDeltaY * 1.45f * swayScale, -0.042f, 0.042f), 1.0f - std::exp(-14.0f * dt));
+    const f32 breathScale = glm::mix(1.0f, 0.22f, m_adsBlend);
+    const f32 breathX = std::sin(m_breathPhase * 0.5f) * 0.0014f * breathScale;
+    const f32 breathY = std::sin(m_breathPhase) * 0.0018f * breathScale;
+    m_swayX = glm::mix(m_swayX, std::clamp(-input.lookDeltaX * 1.45f * swayScale, -0.042f, 0.042f) + breathX, 1.0f - std::exp(-14.0f * dt));
+    m_swayY = glm::mix(m_swayY, std::clamp(-input.lookDeltaY * 1.45f * swayScale, -0.042f, 0.042f) + breathY, 1.0f - std::exp(-14.0f * dt));
 
     const f32 phase = fps.walkCyclePhase();
     const f32 bobAmp = fps.speedNormalized() * glm::mix(1.0f, 0.18f, m_adsBlend) * (1.0f - m_slideBlend * 0.7f);
@@ -596,6 +665,15 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
                 m_triggerPull = 1.0f;
                 m_firedThisFrame = true;
 
+                // Restart Fire/AdsFire clip from frame 0 on every shot trigger
+                auto& anim = m_animators[m_activeSlot];
+                const AnimClipState fireClip = (adsTargetNow && anim.hasClip(AnimClipState::AdsFire))
+                    ? AnimClipState::AdsFire
+                    : AnimClipState::Fire;
+                if (anim.hasClip(fireClip)) {
+                    anim.transitionTo(fireClip, 0.05f, true);
+                }
+
                 // Warzone-authentic smoke throttling: never choke the sightline every frame
                 m_spawnShotSmokeThisFrame = (m_shotCounter == 1u) || ((m_shotCounter % cur.smokeEveryNShots) == 0u);
 
@@ -620,6 +698,9 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
             } else if (input.fireJustPressed) {
                 m_dryFireTriggered = true;
                 m_fireCooldown = 0.25f;
+                if (m_animators[m_activeSlot].hasClip(AnimClipState::DryFire)) {
+                    m_animators[m_activeSlot].transitionTo(AnimClipState::DryFire, 0.06f, true);
+                }
                 m_posSpring.impulse({0.0f, -0.06f, 0.08f});
                 if (cur.reserveAmmo > 0 || m_unlimitedReserve) {
                     beginReload(true);
@@ -634,6 +715,43 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
             }
         }
     }
+
+    // Autonomous glTF locomotion / ADS / Idle clip transitions when Ready or returning after non-looping one-shot
+    {
+        auto& anim = m_animators[m_activeSlot];
+        const AnimClipState st = anim.currentState();
+        const bool fireJustEnded = ((st == AnimClipState::Fire || st == AnimClipState::AdsFire ||
+                                     st == AnimClipState::DryFire || st == AnimClipState::SwapIn) &&
+                                    anim.clipFinished());
+        const bool aimOneShotEnded = ((st == AnimClipState::AimIn || st == AnimClipState::AimOut) && anim.clipFinished());
+
+        if (m_state == WeaponState::Ready || fireJustEnded) {
+            if (adsTargetNow && !m_prevAdsTarget && anim.hasClip(AnimClipState::AimIn)) {
+                anim.transitionTo(AnimClipState::AimIn, 0.09f, true);
+            } else if (!adsTargetNow && m_prevAdsTarget && anim.hasClip(AnimClipState::AimOut)) {
+                anim.transitionTo(AnimClipState::AimOut, 0.09f, true);
+            } else if ((st != AnimClipState::AimIn && st != AnimClipState::AimOut) || aimOneShotEnded || fireJustEnded) {
+                if (adsTargetNow && anim.hasClip(AnimClipState::AdsIdle)) {
+                    if (st != AnimClipState::AdsIdle) {
+                        anim.transitionTo(AnimClipState::AdsIdle, 0.11f);
+                    }
+                } else if ((fps.isSprinting() || fps.isTacSprinting()) && anim.hasClip(AnimClipState::Sprint)) {
+                    if (st != AnimClipState::Sprint) {
+                        anim.transitionTo(AnimClipState::Sprint, 0.12f);
+                    }
+                } else if (fps.speedNormalized() > 0.25f && anim.hasClip(AnimClipState::Walk)) {
+                    if (st != AnimClipState::Walk) {
+                        anim.transitionTo(AnimClipState::Walk, 0.12f);
+                    }
+                } else if (st != AnimClipState::Idle && (st != AnimClipState::Fire || fireJustEnded) &&
+                           (st != AnimClipState::AdsFire || fireJustEnded) &&
+                           (st != AnimClipState::DryFire || fireJustEnded)) {
+                    anim.transitionTo(AnimClipState::Idle, 0.12f);
+                }
+            }
+        }
+    }
+    m_prevAdsTarget = adsTargetNow;
 
     m_emptyLockOpen = (cur.magAmmo == 0u);
 
@@ -706,9 +824,15 @@ f32 WeaponViewmodel::plateProgress() const noexcept {
 }
 
 glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noexcept {
-    const WeaponSpec& spec = m_slots[m_activeSlot].spec;
+    const auto& slotRt = m_slots[m_activeSlot];
+    const WeaponSpec& spec = slotRt.spec;
     const glm::mat4 camWorld = glm::inverse(fps.viewMatrix());
-    glm::vec3 localPos = glm::mix(spec.hipPose, spec.adsPose, m_adsBlend);
+    const AnimClipState activeClip = m_animators[m_activeSlot].currentState();
+    const bool clipDrivesAds = slotRt.hasRootMotionAds &&
+        (activeClip == AnimClipState::AdsIdle || activeClip == AnimClipState::AdsFire ||
+         activeClip == AnimClipState::AimIn || activeClip == AnimClipState::AimOut);
+    const f32 effectiveAds = clipDrivesAds ? 0.0f : m_adsBlend;
+    glm::vec3 localPos = glm::mix(spec.hipPose, spec.adsPose, effectiveAds);
     // Layer drydock7 spring-damper Z kickback delta without disturbing GLB optic sight alignment
     const f32 feelRestZ = drydock7::lerpf(m_feelCtrl.spec().hipOffset.z, m_feelCtrl.spec().adsOffset.z, m_feelOut.adsBlend);
     const f32 feelZKick = std::clamp(m_feelOut.viewmodelPosition.z - feelRestZ, -0.02f, 0.08f);
@@ -756,8 +880,12 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
         rollRad += glm::radians(16.0f) * drop;
     }
 
-    // Smooth tactical / empty reload keyframe pose
-    if (isReloading()) {
+    // Smooth tactical / empty reload keyframe pose (skipped when GLB has authored reload animation)
+    const auto& anim = m_animators[m_activeSlot];
+    const bool extReloading = slotRt.hasExternalNodeAnim &&
+        (anim.currentState() == AnimClipState::ReloadTactical || anim.currentState() == AnimClipState::ReloadEmpty);
+    const bool extInspecting = slotRt.hasExternalNodeAnim && (anim.currentState() == AnimClipState::Inspect);
+    if (isReloading() && !extReloading) {
         const f32 p = reloadProgress();
         const f32 tiltEnvelope = smoothBell(p, 0.0f, 0.92f);
         const f32 slamBump = smoothBell(p, 0.56f, 0.72f);
@@ -767,7 +895,7 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
         rollRad += glm::radians(28.0f) * tiltEnvelope - glm::radians(10.0f) * boltRack;
         pitchRad += glm::radians(16.0f) * tiltEnvelope + glm::radians(6.0f) * slamBump;
         yawRad += glm::radians(18.0f) * tiltEnvelope;
-    } else if (isInspecting()) {
+    } else if (isInspecting() && !extInspecting) {
         // Distinct Warzone Mobile weapon inspection choreography per firearm
         const f32 p = inspectProgress();
         struct Kf { f32 t; glm::vec3 pos; glm::vec3 deg; }; // deg = (pitch, yaw, roll)

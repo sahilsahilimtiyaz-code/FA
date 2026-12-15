@@ -15,6 +15,16 @@ val localGameActivityPrefabDir: String? = if (isTermuxHost) {
     null
 }
 
+val generatedWeaponAssetsDir = layout.buildDirectory.dir("generated/weaponAssets")
+
+val syncWeaponAssets by tasks.registering(Sync::class) {
+    from(file("../../assets/weapons")) {
+        include("*.glb", "*.gltf", "*.bin", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.ktx2")
+        exclude("*.blend", "*.blend1", "*.fbx")
+    }
+    into(generatedWeaponAssetsDir.map { it.dir("weapons") })
+}
+
 android {
     namespace = "com.g68.engine"
     compileSdk = 36
@@ -78,11 +88,21 @@ android {
         prefab = !isTermuxHost || localGameActivityPrefabDir == null
     }
 
+    sourceSets {
+        getByName("main") {
+            assets.srcDir(generatedWeaponAssetsDir)
+        }
+    }
+
     externalNativeBuild {
         cmake {
             path = file("../../CMakeLists.txt")
         }
     }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(syncWeaponAssets)
 }
 
 dependencies {

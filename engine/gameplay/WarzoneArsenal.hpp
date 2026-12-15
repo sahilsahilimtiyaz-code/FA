@@ -23,36 +23,29 @@ enum class WeaponFireMode : u8 {
     PumpAction = 3,
 };
 
-// Complete 12-gun iconic Call of Duty: Warzone Mobile arsenal spanning all 6 weapon classes
+// Complete 5-gun real animated GLB arsenal
 enum class WarzoneWeaponId : u8 {
-    Mcw = 0,          // AR  - 5.56 ACR (laser low-recoil meta AR)
-    M4A1 = 1,         // AR  - 5.56 Classic Carbine (balanced all-rounder)
-    Kastov762 = 2,    // AR  - 7.62x39 AK (heavy punch & armor shred)
-    Ram7 = 3,         // AR  - 5.56 Bullpup (835 RPM aggressive CQB AR)
-    Hrm9 = 4,         // SMG - 9mm Compact Meta SMG (900 RPM shredder)
-    LachmannSub = 5,  // SMG - 9mm MP5 Classic (HK slap inspect)
-    Striker = 6,      // SMG - .45 ACP Heavy SMG (hard-hitting CQB)
-    KattAmr = 7,      // SNIPER - .50 BMG Anti-Materiel (1-shot HS, 6x optic)
-    Kar98k = 8,       // SNIPER - 7.92mm Marksman (fast ADS quickscope, 4x optic)
-    BruenMk9 = 9,     // LMG - 5.56 SAW (60-round box mag suppression)
-    Lockwood680 = 10, // SG  - 12GA Pump Shotgun (8-pellet devastating close burst)
-    Renetti = 11,     // PISTOL - 9mm Tactical Sidearm (instant ADS & swap)
-    Count = 12,
+    M5kSmg = 0,       // SMG - 9x19mm Roller-Delayed Submachine Gun (M5K_SMG.glb, 11 node-TRS clips)
+    Aks74 = 1,        // AR  - 5.45x39mm Folding-Stock Carbine + 1P Arms (stalker_aks-74_reanimation.glb, 5 skinned clips)
+    MicroUzi = 2,     // SMG - 9mm Open-Bolt Machine Pistol + 1P Arms (uzi_2026_remake.glb, 13 skinned clips)
+    P50Heavy = 3,     // PISTOL - .50 AE Stainless Heavy Pistol (P50_Heavy_Pistol.glb, 13 node-TRS clips)
+    BerettaM9 = 4,    // PISTOL - 9mm Tactical Service Pistol + 1P Arms (animated_pistol.glb, 5 sliced clips)
+    Count = 5,
 };
 
 static constexpr u32 kWarzoneArsenalCount = static_cast<u32>(WarzoneWeaponId::Count);
 
 struct WarzoneWeaponDef {
-    WarzoneWeaponId id = WarzoneWeaponId::M4A1;
-    WeaponClass weaponClass = WeaponClass::AssaultRifle;
+    WarzoneWeaponId id = WarzoneWeaponId::M5kSmg;
+    WeaponClass weaponClass = WeaponClass::Smg;
     WeaponFireMode fireMode = WeaponFireMode::FullAuto;
-    const char* displayName = "M4A1";
-    const char* shortCode = "M4";
-    const char* caliberLabel = "5.56 NATO";
-    const char* glbAssetPath = "weapons/rifle.glb";
-    f32 targetLengthMeters = 0.80f;
-    bool preferProceduralSilhouette = false; // True for bespoke silhouettes (KATT-AMR, Kar98k, Bruen, RAM-7, etc.)
-    bool usesSmgInspectRig = false;
+    const char* displayName = "M5K SMG";
+    const char* shortCode = "M5K";
+    const char* caliberLabel = "9MM PARA";
+    const char* glbAssetPath = "weapons/M5K_SMG.glb";
+    f32 targetLengthMeters = 0.68f;
+    bool preferProceduralSilhouette = false;
+    bool usesSmgInspectRig = true;
     bool hasSniperScopeOverlay = false;
 
     // Authentic Warzone Mobile ballistic stats
@@ -101,8 +94,8 @@ public:
     static const char* classLabel(WeaponClass cls) noexcept;
     static const char* classShortTag(WeaponClass cls) noexcept;
     static const char* fireModeLabel(WeaponFireMode mode) noexcept;
-    static u32 defaultPrimaryIndex() noexcept { return static_cast<u32>(WarzoneWeaponId::Mcw); }
-    static u32 defaultSecondaryIndex() noexcept { return static_cast<u32>(WarzoneWeaponId::LachmannSub); }
+    static u32 defaultPrimaryIndex() noexcept { return static_cast<u32>(WarzoneWeaponId::M5kSmg); }
+    static u32 defaultSecondaryIndex() noexcept { return static_cast<u32>(WarzoneWeaponId::P50Heavy); }
 };
 
 } // namespace g68

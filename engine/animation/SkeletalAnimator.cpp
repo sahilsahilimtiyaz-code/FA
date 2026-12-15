@@ -66,7 +66,8 @@ void pushKey(BoneAnimChannel& ch, f32 timeSec, glm::vec3 pos, glm::vec3 eulerDeg
 } // namespace
 
 i32 SkeletalRig::findBoneByName(const char* needle) const noexcept {
-    for (u32 i = 0; i < boneCount && i < kMaxSkeletonBones; ++i) {
+    const u32 limit = std::min<u32>(boneCount, static_cast<u32>(boneNames.size()));
+    for (u32 i = 0; i < limit; ++i) {
         if (containsCaseInsensitive(boneNames[i], needle)) {
             return static_cast<i32>(i);
         }
@@ -371,16 +372,55 @@ SkeletalRig SkeletalRig::buildUnifiedFpsWeaponRig(bool isSmg,
 }
 
 SkeletalAnimator::SkeletalAnimator() noexcept {
-    m_globalMatrices.fill(glm::mat4(1.0f));
+    m_fromPose.assign(kMaxSkeletonBones, BoneTRS{});
+    m_currPose.assign(kMaxSkeletonBones, BoneTRS{});
+    m_blendedPose.assign(kMaxSkeletonBones, BoneTRS{});
+    m_additiveRotations.assign(kMaxSkeletonBones, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    m_globalMatrices.assign(kMaxSkeletonBones, glm::mat4(1.0f));
     m_skinMatrices.fill(glm::mat4(1.0f));
-    m_additiveRotations.fill(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    m_topoOrder.reserve(kMaxSkeletonBones);
+    for (u32 i = 0; i < kMaxSkeletonBones; ++i) {
+        m_topoOrder.push_back(i);
+    }
 }
 
 void SkeletalAnimator::setRig(const SkeletalRig& rig) noexcept {
     m_rig = rig;
     m_rig.detectCameraBone();
-    m_state = AnimClipState::Idle;
-    m_prevState = AnimClipState::Idle;
+    const u32 n = std::max<u32>(m_rig.boneCount, 1u);
+    if (m_rig.boneNames.size() < n) m_rig.boneNames.resize(n);
+    if (m_rig.parentIndices.size() < n) m_rig.parentIndices.resize(n, -1);
+    if (m_rig.restPose.size() < n) m_rig.restPose.resize(n, BoneTRS{});
+
+    m_fromPose = m_rig.restPose;
+    m_currPose = m_rig.restPose;
+    m_blendedPose = m_rig.restPose;
+    m_additiveRotations.assign(n, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+    m_globalMatrices.assign(n, glm::mat4(1.0f));
+
+    // Compute topological parent-before-child ordering once at rig load time
+    m_topoOrder.clear();
+    m_topoOrder.reserve(n);
+    std::vector<u8> visited(n, 0u);
+    auto visit = [&](auto& self, u32 idx) -> void {
+        if (idx >= n || visited[idx] == 2u) return;
+        if (visited[idx] == 1u) return; // Cycle guard
+        visited[idx] = 1u;
+        const i32 p = m_rig.parentIndices[idx];
+        if (p >= 0 && static_cast<u32>(p) < n) {
+            self(self, static_cast<u32>(p));
+        }
+        visited[idx] = 2u;
+        m_topoOrder.push_back(idx);
+    };
+    for (u32 i = 0; i < n; ++i) {
+        if (visited[i] == 0u) {
+            visit(visit, i);
+        }
+    }
+
+    m_state = resolveClip(AnimClipState::Idle);
+    m_prevState = m_state;
     m_timeSec = 0.0f;
     m_prevTimeSec = 0.0f;
     m_blendTimer = 0.0f;
@@ -388,10 +428,6 @@ void SkeletalAnimator::setRig(const SkeletalRig& rig) noexcept {
     m_playbackRate = 1.0f;
     m_clipFinished = false;
     m_notetracksSuppressed = false;
-    m_fromPose = m_rig.restPose;
-    m_currPose = m_rig.restPose;
-    m_blendedPose = m_rig.restPose;
-    m_additiveRotations.fill(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
     m_hasAdditiveRotations = false;
     m_cameraDelta = CameraBoneDelta{};
     m_triggerCount = 0;
@@ -521,13 +557,90 @@ void SkeletalAnimator::applyNotetracks(AnimClipState clipState, const std::vecto
     }
 }
 
+bool SkeletalAnimator::hasClip(AnimClipState state) const noexcept {
+    const size_t idx = static_cast<size_t>(state);
+    return idx < static_cast<size_t>(AnimClipState::Count) && m_rig.hasClip[idx];
+}
+
+AnimClipState SkeletalAnimator::resolveClip(AnimClipState requested) const noexcept {
+    if (hasClip(requested)) {
+        return requested;
+    }
+    switch (requested) {
+        case AnimClipState::AdsFire:
+            if (hasClip(AnimClipState::Fire)) return AnimClipState::Fire;
+            break;
+        case AnimClipState::AdsIdle:
+            if (hasClip(AnimClipState::Idle)) return AnimClipState::Idle;
+            if (hasClip(AnimClipState::Walk)) return AnimClipState::Walk;
+            break;
+        case AnimClipState::AimIn:
+            if (hasClip(AnimClipState::AdsIdle)) return AnimClipState::AdsIdle;
+            if (hasClip(AnimClipState::Idle)) return AnimClipState::Idle;
+            break;
+        case AnimClipState::AimOut:
+            if (hasClip(AnimClipState::Idle)) return AnimClipState::Idle;
+            if (hasClip(AnimClipState::Walk)) return AnimClipState::Walk;
+            break;
+        case AnimClipState::ReloadTactical:
+            if (hasClip(AnimClipState::ReloadEmpty)) return AnimClipState::ReloadEmpty;
+            break;
+        case AnimClipState::ReloadEmpty:
+            if (hasClip(AnimClipState::ReloadTactical)) return AnimClipState::ReloadTactical;
+            break;
+        case AnimClipState::Sprint:
+            if (hasClip(AnimClipState::Walk)) return AnimClipState::Walk;
+            break;
+        case AnimClipState::SwapIn:
+            if (hasClip(AnimClipState::Cock)) return AnimClipState::Cock;
+            break;
+        case AnimClipState::SlideLock:
+            if (hasClip(AnimClipState::Fire)) return AnimClipState::Fire;
+            break;
+        case AnimClipState::Idle:
+            if (hasClip(AnimClipState::Walk)) return AnimClipState::Walk;
+            break;
+        default:
+            break;
+    }
+    return hasClip(AnimClipState::Idle) ? AnimClipState::Idle : requested;
+}
+
+const char* SkeletalAnimator::clipStateName(AnimClipState state) noexcept {
+    switch (state) {
+        case AnimClipState::Idle:           return "Idle";
+        case AnimClipState::Walk:           return "Walk";
+        case AnimClipState::Fire:           return "Fire";
+        case AnimClipState::ReloadTactical: return "Reload_Tactical";
+        case AnimClipState::ReloadEmpty:    return "Reload_Empty";
+        case AnimClipState::SwapOut:        return "Holster";
+        case AnimClipState::SwapIn:         return "Equip";
+        case AnimClipState::Inspect:        return "Inspect";
+        case AnimClipState::StrafeLeft:     return "StrafeLeft";
+        case AnimClipState::StrafeRight:    return "StrafeRight";
+        case AnimClipState::WalkBack:       return "WalkBack";
+        case AnimClipState::Death1:         return "Death1";
+        case AnimClipState::Death2:         return "Death2";
+        case AnimClipState::AdsIdle:        return "ADS_Idle";
+        case AnimClipState::AdsFire:        return "ADS_Fire";
+        case AnimClipState::AimIn:          return "Aim_In";
+        case AnimClipState::AimOut:         return "Aim_Out";
+        case AnimClipState::Sprint:         return "Sprint";
+        case AnimClipState::DryFire:        return "DryFire";
+        case AnimClipState::Cock:           return "Cock";
+        case AnimClipState::SlideLock:      return "Slide_Lock";
+        default:                            return "Unknown";
+    }
+}
+
 void SkeletalAnimator::transitionTo(AnimClipState nextState, f32 blendDurationSec, bool restartIfSame) noexcept {
-    if (nextState == m_state && !restartIfSame) {
+    const AnimClipState resolved = resolveClip(nextState);
+    if (resolved == m_state && !restartIfSame) {
         return;
     }
     m_fromPose = m_blendedPose;
     m_prevState = m_state;
-    m_state = nextState;
+    m_state = resolved;
     m_prevTimeSec = -0.001f; // Ensures t=0.0 notetracks trigger cleanly on first frame
     m_timeSec = 0.0f;
     m_blendTimer = 0.0f;
@@ -649,7 +762,7 @@ glm::vec3 SkeletalAnimator::quatToEulerXYZ(const glm::quat& qIn) noexcept {
 }
 
 void SkeletalAnimator::evaluateClipPose(AnimClipState state, f32 timeSec,
-                                        std::array<BoneTRS, kMaxSkeletonBones>& outPose) const noexcept {
+                                        std::vector<BoneTRS>& outPose) const noexcept {
     outPose = m_rig.restPose;
     const size_t idx = static_cast<size_t>(state);
     if (idx >= static_cast<size_t>(AnimClipState::Count) || !m_rig.hasClip[idx]) {
@@ -657,7 +770,8 @@ void SkeletalAnimator::evaluateClipPose(AnimClipState state, f32 timeSec,
     }
     const SkeletalAnimClip& clip = m_rig.clips[idx];
     for (const BoneAnimChannel& ch : clip.channels) {
-        if (ch.boneIndex < 0 || static_cast<u32>(ch.boneIndex) >= m_rig.boneCount) {
+        if (ch.boneIndex < 0 || static_cast<u32>(ch.boneIndex) >= m_rig.boneCount ||
+            static_cast<size_t>(ch.boneIndex) >= outPose.size()) {
             continue;
         }
         BoneTRS& dst = outPose[static_cast<u32>(ch.boneIndex)];
@@ -681,19 +795,15 @@ void SkeletalAnimator::pushTrigger(SoundId sound, f32 gain, f32 pitch) noexcept 
 
 void SkeletalAnimator::clearAdditiveRotations() noexcept {
     if (m_hasAdditiveRotations) {
-        for (u32 i = 0; i < kMaxSkeletonBones; ++i) {
-            m_additiveRotations[i] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-        }
+        std::fill(m_additiveRotations.begin(), m_additiveRotations.end(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
         m_hasAdditiveRotations = false;
     }
 }
 
 void SkeletalAnimator::setAdditiveBoneRotation(i32 boneIdx, const glm::quat& delta) noexcept {
-    if (boneIdx >= 0 && static_cast<u32>(boneIdx) < kMaxSkeletonBones) {
+    if (boneIdx >= 0 && static_cast<size_t>(boneIdx) < m_additiveRotations.size()) {
         if (!m_hasAdditiveRotations) {
-            for (u32 i = 0; i < kMaxSkeletonBones; ++i) {
-                m_additiveRotations[i] = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-            }
+            std::fill(m_additiveRotations.begin(), m_additiveRotations.end(), glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
             m_hasAdditiveRotations = true;
         }
         m_additiveRotations[static_cast<u32>(boneIdx)] = glm::normalize(delta);
@@ -733,6 +843,8 @@ void SkeletalAnimator::update(f32 dt) noexcept {
                 }
             }
         }
+    } else {
+        m_clipFinished = true;
     }
 
     evaluateClipPose(m_state, m_timeSec, m_currPose);
@@ -745,51 +857,50 @@ void SkeletalAnimator::update(f32 dt) noexcept {
         blendAlpha = u * u * (3.0f - 2.0f * u);
     }
 
-    const u32 count = std::min(m_rig.boneCount, kMaxSkeletonBones);
+    const u32 count = static_cast<u32>(std::min<size_t>(m_rig.boneCount, m_blendedPose.size()));
     for (u32 i = 0; i < count; ++i) {
-        if (blendAlpha < 0.9999f) {
+        if (blendAlpha < 0.9999f && i < m_fromPose.size()) {
             m_blendedPose[i].t = glm::mix(m_fromPose[i].t, m_currPose[i].t, blendAlpha);
             m_blendedPose[i].r = slerpShortest(m_fromPose[i].r, m_currPose[i].r, blendAlpha);
             m_blendedPose[i].s = glm::mix(m_fromPose[i].s, m_currPose[i].s, blendAlpha);
         } else {
             m_blendedPose[i] = m_currPose[i];
         }
-        if (m_hasAdditiveRotations) {
+        if (m_hasAdditiveRotations && i < m_additiveRotations.size()) {
             m_blendedPose[i].r = glm::normalize(m_blendedPose[i].r * m_additiveRotations[i]);
         }
     }
 
-    // Hierarchical forward kinematics + skinning palette (supports any bone ordering)
-    bool outOfOrderParent = false;
-    for (u32 i = 0; i < count; ++i) {
+    // Hierarchical forward kinematics in precomputed parent-before-child topological order (O(N), zero alloc)
+    for (const u32 i : m_topoOrder) {
+        if (i >= count) continue;
         const glm::mat4 localM = trsToMat4(m_blendedPose[i]);
         const i32 parent = m_rig.parentIndices[i];
         if (parent >= 0 && static_cast<u32>(parent) < count) {
-            if (static_cast<u32>(parent) < i) {
-                m_globalMatrices[i] = m_globalMatrices[static_cast<u32>(parent)] * localM;
-            } else {
-                m_globalMatrices[i] = localM;
-                outOfOrderParent = true;
-            }
+            m_globalMatrices[i] = m_globalMatrices[static_cast<u32>(parent)] * localM;
         } else {
             m_globalMatrices[i] = localM;
         }
     }
-    if (outOfOrderParent) {
-        for (u32 pass = 0; pass < 4u; ++pass) {
-            for (u32 i = 0; i < count; ++i) {
-                const i32 parent = m_rig.parentIndices[i];
-                if (parent >= 0 && static_cast<u32>(parent) < count) {
-                    m_globalMatrices[i] = m_globalMatrices[static_cast<u32>(parent)] * trsToMat4(m_blendedPose[i]);
-                }
-            }
+
+    const glm::mat4 meshInv = (m_rig.skinnedMeshNodeIndex >= 0 &&
+                               static_cast<u32>(m_rig.skinnedMeshNodeIndex) < count)
+        ? glm::inverse(m_globalMatrices[static_cast<u32>(m_rig.skinnedMeshNodeIndex)])
+        : glm::mat4(1.0f);
+    const u32 skinCount = (m_rig.skinJointCount > 0u)
+        ? std::min(m_rig.skinJointCount, kMaxSkeletonBones)
+        : std::min(count, kMaxSkeletonBones);
+    for (u32 i = 0; i < skinCount; ++i) {
+        const i32 nodeIdx = (m_rig.skinJointNodeIndices[i] >= 0)
+            ? m_rig.skinJointNodeIndices[i]
+            : static_cast<i32>(i);
+        if (nodeIdx >= 0 && static_cast<u32>(nodeIdx) < count) {
+            m_skinMatrices[i] = meshInv * m_globalMatrices[static_cast<u32>(nodeIdx)] * m_rig.inverseBindMatrices[i];
+        } else {
+            m_skinMatrices[i] = glm::mat4(1.0f);
         }
     }
-    for (u32 i = 0; i < count; ++i) {
-        m_skinMatrices[i] = m_globalMatrices[i] * m_rig.inverseBindMatrices[i];
-    }
-    for (u32 i = count; i < kMaxSkeletonBones; ++i) {
-        m_globalMatrices[i] = glm::mat4(1.0f);
+    for (u32 i = skinCount; i < kMaxSkeletonBones; ++i) {
         m_skinMatrices[i] = glm::mat4(1.0f);
     }
 

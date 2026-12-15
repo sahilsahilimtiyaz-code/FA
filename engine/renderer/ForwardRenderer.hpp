@@ -53,10 +53,10 @@ struct CombatRenderState {
     bool loadReady = true;
     GameMapId selectedMapId = GameMapId::ArborValeBr;
     GameMapId loadedMapId = GameMapId::ArborValeBr;
-    const char* primaryWeaponName = "MCW";
-    const char* secondaryWeaponName = "LACHMANN SUB";
-    WarzoneWeaponId primaryWeaponId = WarzoneWeaponId::Mcw;
-    WarzoneWeaponId secondaryWeaponId = WarzoneWeaponId::LachmannSub;
+    const char* primaryWeaponName = "M5K SMG";
+    const char* secondaryWeaponName = "P50 PISTOL";
+    WarzoneWeaponId primaryWeaponId = WarzoneWeaponId::M5kSmg;
+    WarzoneWeaponId secondaryWeaponId = WarzoneWeaponId::P50Heavy;
     i32 frontendFlashBtn = -1;
     f32 frontendFlashTimer = 0.0f;
 

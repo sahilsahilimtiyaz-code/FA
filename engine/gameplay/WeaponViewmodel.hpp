@@ -146,6 +146,10 @@ public:
     bool shouldSpawnShotSmoke() const noexcept { return m_spawnShotSmokeThisFrame; }
     u32 shotsFiredInBurst() const noexcept { return m_shotCounter; }
     bool hasExternalSkin() const noexcept { return m_slots[m_activeSlot].hasExternalSkin; }
+    bool hasExternalNodeAnim() const noexcept { return m_slots[m_activeSlot].hasExternalNodeAnim; }
+    bool hasBuiltInArms() const noexcept { return m_slots[m_activeSlot].hasBuiltInArms; }
+    const glm::mat4& fitTransform() const noexcept { return m_slots[m_activeSlot].fitTransform; }
+    const SkeletalAnimator& activeAnimator() const noexcept { return m_animators[m_activeSlot]; }
     const std::array<glm::mat4, kMaxSkeletonBones>& activeSkinMatrices() const noexcept {
         return m_animators[m_activeSlot].skinMatrices();
     }
@@ -188,10 +192,14 @@ public:
 private:
     struct SlotRuntime {
         WeaponSpec spec{};
-        char nameBuf[24] = "MCW";
+        char nameBuf[24] = "M5K SMG";
         u32 magAmmo = 30;
         u32 reserveAmmo = 150;
+        glm::mat4 fitTransform{1.0f};
         bool hasExternalSkin = false;
+        bool hasExternalNodeAnim = false;
+        bool hasBuiltInArms = false;
+        bool hasRootMotionAds = false;
         bool usesSmgInspectRig = false;
         bool hasSniperScopeOverlay = false;
         WeaponFireMode fireMode = WeaponFireMode::FullAuto;
@@ -249,6 +257,8 @@ private:
     f32 m_swayY = 0.0f;
     f32 m_bobX = 0.0f;
     f32 m_bobY = 0.0f;
+    f32 m_breathPhase = 0.0f;
+    bool m_prevAdsTarget = false;
     u32 m_shotCounter = 0;
     u32 m_rngState = 0x7A2B91C3u;
 
