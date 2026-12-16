@@ -203,6 +203,8 @@ private:
     std::vector<SceneInstance> m_worldInstances;
     std::vector<SceneInstance> m_hlodProxies;
     std::array<std::vector<SceneInstance>, LoadedSceneData::kMaxWeaponSlots> m_weaponSlotParts;
+    std::vector<SceneInstance> m_masterArmsParts;
+    glm::mat4 m_masterArmsToViewmodel{1.0f};
     std::string m_loadedMapName;
     RangeTargetMeshIndices m_rangeMeshes{};
     u32 m_shellSubmeshIndex = 0;

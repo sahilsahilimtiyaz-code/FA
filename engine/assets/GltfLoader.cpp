@@ -120,6 +120,34 @@ std::string toLowerAscii(std::string s) {
     return s;
 }
 
+bool isForeignArmOrBodyName(const std::string& lowerName) noexcept {
+    if (lowerName.empty()) {
+        return false;
+    }
+    // Protect real weapon sub-meshes whose names contain substrings like "hand" (Handguard, ChargingHandle)
+    static constexpr const char* kWeaponSafeWords[] = {
+        "handguard", "handstop", "charging", "handle", "grip", "trigger", "mag",
+        "magazine", "bolt", "slide", "barrel", "receiver", "muzzle", "sight",
+        "stock", "pistol", "beretta", "uzi", "akm", "ak_", "m5k", "p50", "p220",
+        "ammo", "bullet", "shell", "case", "round", "stopper", "selector", "lever"
+    };
+    for (const char* w : kWeaponSafeWords) {
+        if (lowerName.find(w) != std::string::npos) {
+            return false;
+        }
+    }
+    static constexpr const char* kArmStripKeywords[] = {
+        "arm", "hand", "sleeve", "glove", "finger", "body", "character",
+        "wrist", "forearm", "upperarm", "cloth", "watch", "manny", "rig"
+    };
+    for (const char* k : kArmStripKeywords) {
+        if (lowerName.find(k) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 SurfaceMaterial inferSurfaceMaterial(const std::string& nameLower) {
     if (nameLower.find("metal") != std::string::npos ||
         nameLower.find("steel") != std::string::npos ||
@@ -373,12 +401,16 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         const bool isAkmMat = (relLower.find("akm") != std::string::npos);
         const bool isBerettaMat = (relLower.find("animated_pistol") != std::string::npos);
         const bool isUziMat = (relLower.find("uzi") != std::string::npos);
+        const bool stripForeignArmsMat = asViewmodel && isForeignArmOrBodyName(mname);
         if (asViewmodel && ((mat.alphaMode == fastgltf::AlphaMode::Blend && md.baseColorFactor.a < 0.05f) ||
                             mname == "background" || mname == "aim_aim" || mname == "aimbottom" ||
-                            mname == "parallax" ||
+                            mname == "parallax" || stripForeignArmsMat ||
                             (isP9MannyMat && mname == "mi_manny_01"))) {
             matHidden[matLocalIdx] = true;
         }
+        (void)isAkmMat;
+        (void)isBerettaMat;
+        (void)isUziMat;
 
         if (asViewmodel) {
             const bool isUntexturedFlat = (md.albedoTexIndex < 0 && md.mrTexIndex < 0);
@@ -674,7 +706,10 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
         if (asViewmodel && (meshLower.find("background") != std::string::npos ||
                             meshLower.find("aim_aim") != std::string::npos ||
                             meshLower.find("aimbottom") != std::string::npos ||
-                            meshLower.find("parallax") != std::string::npos)) {
+                            meshLower.find("parallax") != std::string::npos ||
+                            isForeignArmOrBodyName(meshLower))) {
+            platform.logInfo("GltfLoader", "  [%s] Stripped foreign arm mesh '%s' (keeping skeleton active)",
+                             relativePath.c_str(), asset.meshes[mIdx].name.c_str());
             continue;
         }
         for (const auto& prim : asset.meshes[mIdx].primitives) {
@@ -1118,7 +1153,8 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
                 }
             }
 
-            if (node.meshIndex.has_value() && *node.meshIndex < meshToSubmeshes.size()) {
+            if (node.meshIndex.has_value() && *node.meshIndex < meshToSubmeshes.size() &&
+                !(asViewmodel && isForeignArmOrBodyName(lname))) {
                 if (asViewmodel && rawScopeInfo.valid && *node.meshIndex == rawScopeInfo.meshIdx) {
                     rawAnchors.scopeNodeModel = glmMat;
                 }
@@ -1606,10 +1642,10 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             };
         }
 
-        // Weapon-specific poses, muzzle/ejection anchors, and unified operator hands metadata
+        // Weapon-specific poses, muzzle/ejection anchors, and unified Master Arms IK metadata
         slot.useWhitePistolHands = false;
+        slot.hasBuiltInArms = false; // Unified Master Arms rig holds ALL weapons cleanly via Two-Bone IK
         if (isM5kSmg) {
-            slot.hasBuiltInArms = false;
             slot.hasRootMotionAds = true;
             slot.hipPose = {0.0f, 0.0f, 0.0f};
             slot.hasCustomHipPose = true;
@@ -1621,7 +1657,6 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.rightHandAnchor = {0.130f, -0.195f, -0.348f};
             slot.leftHandAnchor = {0.127f, -0.114f, -0.565f};
         } else if (isP50Pistol) {
-            slot.hasBuiltInArms = false;
             slot.hasRootMotionAds = true;
             slot.hipPose = {0.082f, -0.092f, -0.265f};
             slot.hasCustomHipPose = true;
@@ -1633,7 +1668,6 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.rightHandAnchor = {0.000f, -0.058f, 0.056f};
             slot.leftHandAnchor = {-0.012f, -0.056f, 0.044f};
         } else if (isBeretta) {
-            slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = false;
             slot.hipPose = {0.065f, -0.025f, -0.145f};
             slot.hasCustomHipPose = true;
@@ -1643,7 +1677,6 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.muzzleLocalPos = {0.065f, -0.055f, -0.420f};
             slot.ejectionPortLocalPos = {0.085f, -0.050f, -0.320f};
         } else if (isAkm) {
-            slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = false;
             slot.hipPose = {0.085f, -0.125f, -0.045f};
             slot.hasCustomHipPose = true;
@@ -1653,7 +1686,6 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.muzzleLocalPos = {0.010f, -0.025f, -0.760f};
             slot.ejectionPortLocalPos = {0.038f, -0.015f, -0.240f};
         } else if (isUzi) {
-            slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = true;
             slot.hipPose = {0.030f, -0.032f, -0.020f};
             slot.hasCustomHipPose = true;
@@ -1663,7 +1695,6 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.muzzleLocalPos = {0.074f, -0.060f, -0.660f};
             slot.ejectionPortLocalPos = {0.095f, -0.055f, -0.340f};
         } else if (isP9Manny) {
-            slot.hasBuiltInArms = true;
             slot.hasRootMotionAds = false;
             slot.hipPose = {0.025f, 0.035f, -0.085f};
             slot.hasCustomHipPose = true;
@@ -2176,6 +2207,21 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.displayName = "MP5-9MM";
         } else {
             slot.displayName = shortName;
+        }
+
+        // Load lightweight per-weapon *_ik.json config (mode: "sockets" vs "ghost_bones")
+        const size_t extPos = relativePath.find_last_of('.');
+        const std::string ikJsonPath = ((extPos == std::string::npos) ? relativePath : relativePath.substr(0, extPos)) + "_ik.json";
+        std::vector<u8> ikBytes;
+        if (platform.readBinaryAsset(ikJsonPath, ikBytes) && !ikBytes.empty()) {
+            const std::string jsonStr(reinterpret_cast<const char*>(ikBytes.data()), ikBytes.size());
+            if (parseWeaponIkJson(jsonStr, slot.rig, slot.ikConfig)) {
+                platform.logInfo("GltfLoader", "  [%s] Loaded IK config '%s' (mode=%s L=%d R=%d root=%d mag=%d bolt=%d)",
+                                 relativePath.c_str(), ikJsonPath.c_str(),
+                                 slot.ikConfig.mode == HandIkMode::GhostBones ? "ghost_bones" : "sockets",
+                                 slot.ikConfig.ghostLeftHandNode, slot.ikConfig.ghostRightHandNode,
+                                 slot.ikConfig.socketRootNode, slot.ikConfig.socketMagNode, slot.ikConfig.socketBoltNode);
+            }
         }
     } else {
         outScene.loadedMapName = shortName;
@@ -3036,6 +3082,384 @@ bool GltfLoader::loadBotOperatorFromAsset(const PlatformServices& platform,
         outScene.botMeshes = bm;
     }
     return bm.valid;
+}
+
+bool GltfLoader::parseWeaponIkJson(const std::string& jsonText,
+                                   const SkeletalRig& weaponRig,
+                                   WeaponIkConfig& outCfg) {
+    outCfg = WeaponIkConfig{};
+    auto extractStr = [&](const char* key) -> std::string {
+        const std::string pat = std::string("\"") + key + "\"";
+        const size_t kp = jsonText.find(pat);
+        if (kp == std::string::npos) return {};
+        const size_t colon = jsonText.find(':', kp + pat.size());
+        if (colon == std::string::npos) return {};
+        const size_t q0 = jsonText.find('"', colon + 1);
+        if (q0 == std::string::npos) return {};
+        const size_t q1 = jsonText.find('"', q0 + 1);
+        if (q1 == std::string::npos) return {};
+        return jsonText.substr(q0 + 1, q1 - (q0 + 1));
+    };
+    auto extractVec3 = [&](const char* key, glm::vec3& outV) -> bool {
+        const std::string pat = std::string("\"") + key + "\"";
+        const size_t kp = jsonText.find(pat);
+        if (kp == std::string::npos) return false;
+        const size_t b0 = jsonText.find('[', kp + pat.size());
+        const size_t b1 = jsonText.find(']', b0 == std::string::npos ? kp : b0);
+        if (b0 == std::string::npos || b1 == std::string::npos) return false;
+        const std::string arr = jsonText.substr(b0 + 1, b1 - b0 - 1);
+        f32 v[3] = {0.0f, 0.0f, 0.0f};
+        const char* p = arr.c_str();
+        for (int k = 0; k < 3; ++k) {
+            while (*p == ' ' || *p == ',' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+            if (*p == '\0') break;
+            char* endP = nullptr;
+            v[k] = std::strtof(p, &endP);
+            if (endP == p) break;
+            p = endP;
+        }
+        outV = {v[0], v[1], v[2]};
+        return true;
+    };
+    auto parsePreset = [](const std::string& s, FingerCurlPreset def) -> FingerCurlPreset {
+        const std::string ls = toLowerAscii(s);
+        if (ls == "pistol_grip") return FingerCurlPreset::PistolGrip;
+        if (ls == "rifle_handguard") return FingerCurlPreset::RifleHandguard;
+        if (ls == "pistol_support") return FingerCurlPreset::PistolSupport;
+        if (ls == "mag_grab") return FingerCurlPreset::MagGrab;
+        if (ls == "rest") return FingerCurlPreset::Rest;
+        return def;
+    };
+
+    const std::string modeStr = toLowerAscii(extractStr("mode"));
+    outCfg.mode = (modeStr == "ghost_bones") ? HandIkMode::GhostBones : HandIkMode::Sockets;
+
+    const std::string lBone = extractStr("leftHandBone");
+    const std::string rBone = extractStr("rightHandBone");
+    if (!lBone.empty()) outCfg.ghostLeftHandNode = weaponRig.findBoneByName(lBone.c_str());
+    if (!rBone.empty()) outCfg.ghostRightHandNode = weaponRig.findBoneByName(rBone.c_str());
+
+    const std::string rootBone = extractStr("rootNode");
+    const std::string magBone  = extractStr("magNode");
+    const std::string boltBone = extractStr("boltNode");
+    if (!rootBone.empty()) outCfg.socketRootNode = weaponRig.findBoneByName(rootBone.c_str());
+    if (!magBone.empty())  outCfg.socketMagNode  = weaponRig.findBoneByName(magBone.c_str());
+    if (!boltBone.empty()) outCfg.socketBoltNode = weaponRig.findBoneByName(boltBone.c_str());
+
+    extractVec3("rightPosOffset", outCfg.rightPosOffset);
+    extractVec3("rightRotDegOffset", outCfg.rightRotDegOffset);
+    extractVec3("leftPosOffset", outCfg.leftPosOffset);
+    extractVec3("leftRotDegOffset", outCfg.leftRotDegOffset);
+    extractVec3("magGrabPosOffset", outCfg.magGrabPosOffset);
+    extractVec3("magGrabRotDegOffset", outCfg.magGrabRotDegOffset);
+    extractVec3("boltGrabPosOffset", outCfg.boltGrabPosOffset);
+    extractVec3("boltGrabRotDegOffset", outCfg.boltGrabRotDegOffset);
+
+    outCfg.rightFingerPreset      = parsePreset(extractStr("rightFingerPreset"), FingerCurlPreset::PistolGrip);
+    outCfg.leftFingerPreset       = parsePreset(extractStr("leftFingerPreset"), FingerCurlPreset::RifleHandguard);
+    outCfg.reloadLeftFingerPreset = parsePreset(extractStr("reloadLeftFingerPreset"), FingerCurlPreset::MagGrab);
+    outCfg.loadedFromJson = true;
+    return true;
+}
+
+bool GltfLoader::loadMasterFpArmsFromAsset(const PlatformServices& platform,
+                                           const std::string& relativePath,
+                                           bool astcSupported,
+                                           LoadedSceneData& outScene) {
+    (void)astcSupported;
+    std::vector<u8> bytes;
+    if (!platform.readBinaryAsset(relativePath, bytes) || bytes.empty()) {
+        platform.logError("GltfLoader", "Failed to read Master FP Arms asset: %s", relativePath.c_str());
+        return false;
+    }
+
+    auto dataResult = fastgltf::GltfDataBuffer::FromBytes(
+        reinterpret_cast<const std::byte*>(bytes.data()), bytes.size());
+    if (dataResult.error() != fastgltf::Error::None) {
+        platform.logError("GltfLoader", "Failed to wrap bytes for %s", relativePath.c_str());
+        return false;
+    }
+
+    fastgltf::Parser parser(fastgltf::Extensions::KHR_materials_emissive_strength);
+    auto assetResult = parser.loadGltfBinary(dataResult.get(), std::filesystem::path("."),
+                                             fastgltf::Options::LoadExternalBuffers);
+    if (assetResult.error() != fastgltf::Error::None) {
+        platform.logError("GltfLoader", "Failed to parse Master FP Arms glTF: %s", relativePath.c_str());
+        return false;
+    }
+    const fastgltf::Asset& asset = assetResult.get();
+
+    const size_t texBase = outScene.textures.size();
+    std::vector<bool> imageIsSrgb(asset.images.size(), false);
+    for (const auto& mat : asset.materials) {
+        if (mat.pbrData.baseColorTexture.has_value()) {
+            const auto& tx = asset.textures[mat.pbrData.baseColorTexture->textureIndex];
+            if (tx.imageIndex.has_value() && *tx.imageIndex < imageIsSrgb.size()) {
+                imageIsSrgb[*tx.imageIndex] = true;
+            }
+        }
+        if (mat.emissiveTexture.has_value()) {
+            const auto& tx = asset.textures[mat.emissiveTexture->textureIndex];
+            if (tx.imageIndex.has_value() && *tx.imageIndex < imageIsSrgb.size()) {
+                imageIsSrgb[*tx.imageIndex] = true;
+            }
+        }
+    }
+
+    std::vector<bool> imgOk(asset.images.size(), false);
+    for (size_t i = 0; i < asset.images.size(); ++i) {
+        ImageData decoded = TextureLoader::makeSolidColor(255, 255, 255, 255, imageIsSrgb[i]);
+        bool ok = false;
+        std::visit(Overloaded{
+            [&](const fastgltf::sources::BufferView& view) {
+                const auto& bv = asset.bufferViews[view.bufferViewIndex];
+                const auto& buf = asset.buffers[bv.bufferIndex];
+                if (const auto* arr = std::get_if<fastgltf::sources::Array>(&buf.data)) {
+                    const u8* ptr = reinterpret_cast<const u8*>(arr->bytes.data()) + bv.byteOffset;
+                    ok = TextureLoader::parseStb(ptr, bv.byteLength, imageIsSrgb[i], decoded);
+                } else if (const auto* vec = std::get_if<fastgltf::sources::Vector>(&buf.data)) {
+                    const u8* ptr = reinterpret_cast<const u8*>(vec->bytes.data()) + bv.byteOffset;
+                    ok = TextureLoader::parseStb(ptr, bv.byteLength, imageIsSrgb[i], decoded);
+                }
+            },
+            [](const auto&) {}
+        }, asset.images[i].data);
+        if (!ok) {
+            decoded = TextureLoader::makeSolidColor(96, 86, 72, 255, imageIsSrgb[i]);
+        }
+        TextureLoader::generateRgba8Mips(decoded);
+        imgOk[i] = ok;
+        outScene.textures.push_back(std::move(decoded));
+    }
+
+    auto resolveTex = [&](const auto& optTexInfo) -> i32 {
+        if (!optTexInfo.has_value()) return -1;
+        const auto& tex = asset.textures[optTexInfo->textureIndex];
+        if (!tex.imageIndex.has_value() || !imgOk[*tex.imageIndex]) return -1;
+        return static_cast<i32>(texBase + *tex.imageIndex);
+    };
+
+    const u32 matBase = static_cast<u32>(outScene.materials.size());
+    for (const auto& mat : asset.materials) {
+        MaterialDesc md{};
+        const auto& pbr = mat.pbrData;
+        md.baseColorFactor = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
+                                       pbr.baseColorFactor[2], pbr.baseColorFactor[3]);
+        md.metallicFactor = pbr.metallicFactor;
+        md.roughnessFactor = std::max(0.68f, pbr.roughnessFactor);
+        md.albedoTexIndex = resolveTex(pbr.baseColorTexture);
+        md.normalTexIndex = resolveTex(mat.normalTexture);
+        md.mrTexIndex = resolveTex(pbr.metallicRoughnessTexture);
+        md.occlusionTexIndex = resolveTex(mat.occlusionTexture);
+        md.lightmapTexIndex = -1;
+        md.surfaceClass = 3u;
+        md.detailStrength = 0.45f;
+        md.grainScale = 240.0f;
+        outScene.materials.push_back(md);
+    }
+
+    MasterFpArmsData arms{};
+    if (!asset.skins.empty()) {
+        const auto& skin = asset.skins[0];
+        const u32 jointCount = static_cast<u32>(std::min<size_t>(skin.joints.size(), kMaxSkeletonBones));
+        arms.rig.hasExternalSkin = true;
+        arms.rig.hasNodeAnimations = false;
+        arms.rig.boneCount = jointCount;
+        arms.rig.skinJointCount = jointCount;
+        arms.rig.resizeNodes(jointCount);
+
+        std::vector<i32> nodeToBone(asset.nodes.size(), -1);
+        for (u32 bi = 0; bi < jointCount; ++bi) {
+            const size_t ni = skin.joints[bi];
+            if (ni < asset.nodes.size()) {
+                nodeToBone[ni] = static_cast<i32>(bi);
+                const auto& node = asset.nodes[ni];
+                arms.rig.boneNames[bi] = std::string(node.name.begin(), node.name.end());
+                arms.rig.skinJointNodeIndices[bi] = static_cast<i32>(bi);
+                if (const auto* trs = std::get_if<fastgltf::TRS>(&node.transform)) {
+                    arms.rig.restPose[bi].t = {trs->translation.x(), trs->translation.y(), trs->translation.z()};
+                    arms.rig.restPose[bi].r = glm::quat(trs->rotation.w(), trs->rotation.x(), trs->rotation.y(), trs->rotation.z());
+                    arms.rig.restPose[bi].s = {trs->scale.x(), trs->scale.y(), trs->scale.z()};
+                } else if (const auto* mat4x4 = std::get_if<fastgltf::math::fmat4x4>(&node.transform)) {
+                    glm::mat4 gm(1.0f);
+                    for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) gm[c][r] = (*mat4x4)[c][r];
+                    arms.rig.restMatrix[bi] = gm;
+                    arms.rig.hasRestMatrix[bi] = 1u;
+                }
+            }
+        }
+        for (size_t ni = 0; ni < asset.nodes.size(); ++ni) {
+            const i32 pBone = nodeToBone[ni];
+            if (pBone < 0) continue;
+            for (size_t childIdx : asset.nodes[ni].children) {
+                if (childIdx < nodeToBone.size() && nodeToBone[childIdx] >= 0) {
+                    arms.rig.parentIndices[static_cast<u32>(nodeToBone[childIdx])] = pBone;
+                }
+            }
+        }
+        if (skin.inverseBindMatrices.has_value()) {
+            const auto& ibmAcc = asset.accessors[*skin.inverseBindMatrices];
+            fastgltf::iterateAccessorWithIndex<fastgltf::math::fmat4x4>(
+                asset, ibmAcc, [&](fastgltf::math::fmat4x4 m, size_t idx) {
+                    if (idx < jointCount) {
+                        glm::mat4 gm(1.0f);
+                        for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) gm[c][r] = m[c][r];
+                        arms.rig.inverseBindMatrices[idx] = gm;
+                    }
+                });
+        }
+    }
+
+    // Locate mesh node world matrix -> place Mixamo shoulders ergonomically in 1P FPS camera-local space
+    glm::mat4 meshNodeMat(1.0f);
+    const size_t sceneIdx = asset.defaultScene.value_or(0);
+    if (sceneIdx < asset.scenes.size()) {
+        bool found = false;
+        fastgltf::iterateSceneNodes(asset, sceneIdx, fastgltf::math::fmat4x4(1.0f),
+            [&](const fastgltf::Node& node, const fastgltf::math::fmat4x4& matrix) {
+                if (!found && node.meshIndex.has_value()) {
+                    for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) meshNodeMat[c][r] = matrix[c][r];
+                    found = true;
+                }
+            });
+    }
+
+    // Scale arms 1.16x (~55 cm reach) and shift shoulders to (0, -0.22m, -0.08m) relative to FPS eye camera
+    const glm::mat4 faceNegZMat = glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), {0.0f, 1.0f, 0.0f}) * meshNodeMat;
+    constexpr f32 kFpArmScale = 1.16f;
+    arms.armatureToViewmodel =
+        glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.22f - 1.4793f * kFpArmScale, -0.08f - 0.058f * kFpArmScale)) *
+        glm::scale(glm::mat4(1.0f), glm::vec3(kFpArmScale)) *
+        faceNegZMat;
+
+    for (size_t mIdx = 0; mIdx < asset.meshes.size(); ++mIdx) {
+        for (const auto& prim : asset.meshes[mIdx].primitives) {
+            if (prim.type != fastgltf::PrimitiveType::Triangles) continue;
+            const auto posIt = prim.findAttribute("POSITION");
+            if (posIt == prim.attributes.end()) continue;
+            const auto& posAcc = asset.accessors[posIt->accessorIndex];
+            const size_t vertCount = posAcc.count;
+            std::vector<Vertex> localVerts(vertCount);
+            for (auto& v : localVerts) {
+                v.normal = {0.0f, 1.0f, 0.0f};
+                v.tangent = {1.0f, 0.0f, 0.0f, 1.0f};
+                v.uv1 = {0.5f, 0.5f};
+            }
+            fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                asset, posAcc, [&](fastgltf::math::fvec3 p, size_t idx) { localVerts[idx].pos = {p.x(), p.y(), p.z()}; });
+            if (const auto normIt = prim.findAttribute("NORMAL"); normIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec3>(
+                    asset, asset.accessors[normIt->accessorIndex],
+                    [&](fastgltf::math::fvec3 n, size_t idx) { localVerts[idx].normal = glm::normalize(glm::vec3(n.x(), n.y(), n.z())); });
+            }
+            if (const auto uvIt = prim.findAttribute("TEXCOORD_0"); uvIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec2>(
+                    asset, asset.accessors[uvIt->accessorIndex],
+                    [&](fastgltf::math::fvec2 uv, size_t idx) { localVerts[idx].uv0 = {uv.x(), uv.y()}; });
+            }
+            if (const auto jIt = prim.findAttribute("JOINTS_0"); jIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::u16vec4>(
+                    asset, asset.accessors[jIt->accessorIndex], [&](fastgltf::math::u16vec4 j4, size_t idx) {
+                        const u16 maxJ = static_cast<u16>(std::max<u32>(arms.rig.boneCount, 1u) - 1u);
+                        localVerts[idx].joints = {
+                            std::min<u16>(j4.x(), maxJ), std::min<u16>(j4.y(), maxJ),
+                            std::min<u16>(j4.z(), maxJ), std::min<u16>(j4.w(), maxJ)
+                        };
+                    });
+            }
+            if (const auto wIt = prim.findAttribute("WEIGHTS_0"); wIt != prim.attributes.end()) {
+                fastgltf::iterateAccessorWithIndex<fastgltf::math::fvec4>(
+                    asset, asset.accessors[wIt->accessorIndex],
+                    [&](fastgltf::math::fvec4 w, size_t idx) { localVerts[idx].weights = {w.x(), w.y(), w.z(), w.w()}; });
+            }
+            std::vector<u32> localIndices;
+            if (prim.indicesAccessor.has_value()) {
+                const auto& idxAcc = asset.accessors[*prim.indicesAccessor];
+                localIndices.reserve(idxAcc.count);
+                fastgltf::iterateAccessor<u32>(asset, idxAcc, [&](u32 iv) { localIndices.push_back(iv); });
+            }
+            if (localIndices.empty()) continue;
+            computeFallbackTangents(localVerts, localIndices, 0, static_cast<u32>(localIndices.size()));
+
+            const u32 matIdx = prim.materialIndex.has_value() ? (matBase + static_cast<u32>(*prim.materialIndex)) : 0u;
+            const u32 baseVert = static_cast<u32>(outScene.vertices.size());
+            const u32 firstIdx = static_cast<u32>(outScene.indices.size());
+            outScene.vertices.insert(outScene.vertices.end(), localVerts.begin(), localVerts.end());
+            outScene.indices.insert(outScene.indices.end(), localIndices.begin(), localIndices.end());
+
+            MeshSubmesh sub{};
+            sub.firstIndex = firstIdx;
+            sub.indexCount = static_cast<u32>(localIndices.size());
+            sub.vertexOffset = static_cast<i32>(baseVert);
+            sub.materialIndex = matIdx;
+            sub.localBounds = computeLocalAABB(localVerts.data(), localVerts.size());
+            const u32 subIdx = static_cast<u32>(outScene.submeshes.size());
+            outScene.submeshes.push_back(sub);
+
+            SceneInstance inst{};
+            inst.model = glm::mat4(1.0f);
+            inst.submeshIndex = subIdx;
+            inst.materialIndex = matIdx;
+            inst.worldBounds = sub.localBounds;
+            inst.isViewmodel = true;
+            inst.isSkinned = true;
+            arms.parts.push_back(inst);
+        }
+    }
+
+    auto mapFingerBones = [&](const char* prefix, std::array<i32, 15>& outFingers) {
+        static constexpr const char* kFingers[5] = {"Thumb", "Index", "Middle", "Ring", "Pinky"};
+        for (int f = 0; f < 5; ++f) {
+            for (int ph = 1; ph <= 3; ++ph) {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "%s%s%d", prefix, kFingers[f], ph);
+                outFingers[static_cast<size_t>(f * 3 + (ph - 1))] = arms.rig.findBoneByName(buf);
+            }
+        }
+    };
+
+    arms.leftArm.shoulderIdx = arms.rig.findBoneByName("LeftShoulder");
+    arms.leftArm.upperArmIdx = arms.rig.findBoneByName("LeftArm");
+    arms.leftArm.forearmIdx  = arms.rig.findBoneByName("LeftForeArm");
+    arms.leftArm.handIdx     = arms.rig.findBoneByName("LeftHand");
+    mapFingerBones("LeftHand", arms.leftArm.fingerBones);
+
+    arms.rightArm.shoulderIdx = arms.rig.findBoneByName("RightShoulder");
+    arms.rightArm.upperArmIdx = arms.rig.findBoneByName("RightArm");
+    arms.rightArm.forearmIdx  = arms.rig.findBoneByName("RightForeArm");
+    arms.rightArm.handIdx     = arms.rig.findBoneByName("RightHand");
+    mapFingerBones("RightHand", arms.rightArm.fingerBones);
+
+    SkeletalAnimator measureAnim;
+    measureAnim.setRig(arms.rig);
+    if (arms.leftArm.isValid()) {
+        const glm::vec3 pA = glm::vec3(arms.armatureToViewmodel * measureAnim.nodeGlobalMatrix(arms.leftArm.upperArmIdx)[3]);
+        const glm::vec3 pB = glm::vec3(arms.armatureToViewmodel * measureAnim.nodeGlobalMatrix(arms.leftArm.forearmIdx)[3]);
+        const glm::vec3 pC = glm::vec3(arms.armatureToViewmodel * measureAnim.nodeGlobalMatrix(arms.leftArm.handIdx)[3]);
+        arms.leftArm.upperLen = glm::length(pB - pA);
+        arms.leftArm.lowerLen = glm::length(pC - pB);
+    }
+    if (arms.rightArm.isValid()) {
+        const glm::vec3 pA = glm::vec3(arms.armatureToViewmodel * measureAnim.nodeGlobalMatrix(arms.rightArm.upperArmIdx)[3]);
+        const glm::vec3 pB = glm::vec3(arms.armatureToViewmodel * measureAnim.nodeGlobalMatrix(arms.rightArm.forearmIdx)[3]);
+        const glm::vec3 pC = glm::vec3(arms.armatureToViewmodel * measureAnim.nodeGlobalMatrix(arms.rightArm.handIdx)[3]);
+        arms.rightArm.upperLen = glm::length(pB - pA);
+        arms.rightArm.lowerLen = glm::length(pC - pB);
+    }
+
+    arms.valid = (!arms.parts.empty() && arms.leftArm.isValid() && arms.rightArm.isValid());
+    platform.logInfo("GltfLoader",
+                     "[%s] MasterFP Arms ready (valid=%d joints=%u parts=%zu): "
+                     "L_IK=(Sh:%d Up:%d Fo:%d Ha:%d reach=%.3fm) R_IK=(Sh:%d Up:%d Fo:%d Ha:%d reach=%.3fm)",
+                     relativePath.c_str(), arms.valid ? 1 : 0, arms.rig.boneCount, arms.parts.size(),
+                     arms.leftArm.shoulderIdx, arms.leftArm.upperArmIdx, arms.leftArm.forearmIdx, arms.leftArm.handIdx,
+                     arms.leftArm.upperLen + arms.leftArm.lowerLen,
+                     arms.rightArm.shoulderIdx, arms.rightArm.upperArmIdx, arms.rightArm.forearmIdx, arms.rightArm.handIdx,
+                     arms.rightArm.upperLen + arms.rightArm.lowerLen);
+    if (arms.valid) {
+        outScene.masterFpArms = std::move(arms);
+    }
+    return arms.valid;
 }
 
 } // namespace g68

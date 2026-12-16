@@ -1,0 +1,12 @@
+{
+  "mode": "ghost_bones",
+  "leftHandBone": "L_wrist_03",
+  "rightHandBone": "R_wrist_028",
+  "rightPosOffset": [0.0, 0.0, 0.0],
+  "rightRotDegOffset": [-92.0, -17.0, 8.0],
+  "leftPosOffset": [0.0, 0.0, 0.0],
+  "leftRotDegOffset": [-88.0, -17.0, -188.0],
+  "rightFingerPreset": "pistol_grip",
+  "leftFingerPreset": "pistol_support",
+  "reloadLeftFingerPreset": "mag_grab"
+}

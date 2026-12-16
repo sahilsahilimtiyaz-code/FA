@@ -809,8 +809,8 @@ void ProceduralArena::buildWeaponAttachments(LoadedSceneData& outScene, u32 slot
     if (slot.parts.empty() || outScene.textures.size() < 3) {
         return;
     }
-    // Skip procedural hand attachment ONLY if the GLB already embeds 1P arms; attach unified hands on handless GLBs!
-    if (slot.hasBuiltInArms) {
+    // Skip procedural hand attachment when Master FP Arms rig handles all weapons cleanly
+    if (slot.hasBuiltInArms || outScene.masterFpArms.valid) {
         return;
     }
 

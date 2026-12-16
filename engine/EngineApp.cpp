@@ -303,7 +303,8 @@ void EngineApp::stepLoadingStage(f32 dt) {
                 break;
             }
 
-            // Pass 2: Attach custom-fitted gloved operator hands & combat sleeves where needed
+            // Pass 2: Load permanent Master First-Person Arms & third-person Tactical Operator character
+            GltfLoader::loadMasterFpArmsFromAsset(*m_platform, "characters/master_fp_arms.glb", astc, *m_pendingScene);
             for (u32 i = 0; i < kWarzoneArsenalCount; ++i) {
                 ProceduralArena::buildWeaponAttachments(*m_pendingScene, i);
             }
@@ -367,6 +368,7 @@ void EngineApp::stepLoadingStage(f32 dt) {
             }
             std::snprintf(m_primaryWeaponName, sizeof(m_primaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(0u));
             std::snprintf(m_secondaryWeaponName, sizeof(m_secondaryWeaponName), "%s", m_viewmodel.loadoutWeaponName(1u));
+            m_viewmodel.configureMasterArms(m_pendingScene->masterFpArms);
             m_viewmodel.setUnlimitedReserveAmmo(m_manifest.isFiringRange);
             m_viewmodel.refillAllAmmo();
             m_bots.init(m_manifest, m_pendingScene->botMeshes, m_physics, m_manifest.recommendedBotCount);

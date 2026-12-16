@@ -27,7 +27,7 @@ abstract class SyncWeaponAssetsTask : DefaultTask() {
     fun sync() {
         fs.sync {
             from(sourceDir) {
-                include("*.glb", "*.gltf", "*.bin", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.ktx2")
+                include("*.glb", "*.gltf", "*.bin", "*.json", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.ktx2")
                 exclude("*.blend", "*.blend1", "*.fbx")
             }
             into(outputDir.dir("weapons"))

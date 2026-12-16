@@ -220,6 +220,8 @@ public:
     const BoneTRS& boneLocalPose(u32 boneIdx) const noexcept {
         return m_blendedPose[(boneIdx < m_blendedPose.size()) ? boneIdx : 0u];
     }
+    void setBoneLocalPose(i32 boneIdx, const BoneTRS& trs) noexcept;
+    void recomputeFkAndSkinMatrices() noexcept;
     const CameraBoneDelta& cameraBoneDelta() const noexcept { return m_cameraDelta; }
 
     u32 triggeredFoleyCount() const noexcept { return m_triggerCount; }

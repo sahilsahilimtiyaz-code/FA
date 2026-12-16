@@ -155,10 +155,11 @@ jobs:
           echo "=== 4. Manifest & native ABI badging ==="
           "$BUILD_TOOLS/aapt2" dump badging "$FINAL_APK" | head -n 40
 
-          echo "=== 5. Verify native libs, shaders & 6 weapon GLBs inside APK ==="
-          unzip -l "$FINAL_APK" | grep -E 'libg68_android\.so|libc\+\+_shared\.so|\.spv|M5K_SMG\.glb|P50_Heavy_Pistol\.glb|animated_pistol\.glb|akm_reload_animation\.glb|uzi_2026_remake\.glb|p9_manny_fps_animations\.glb|\.wav|sky\.hdr|concrete_barrier\.glb'
-          for w in M5K_SMG.glb P50_Heavy_Pistol.glb animated_pistol.glb akm_reload_animation.glb uzi_2026_remake.glb p9_manny_fps_animations.glb; do
-            unzip -l "$FINAL_APK" | grep -q "assets/weapons/${w}" || { echo "MISSING weapon in APK: ${w}"; exit 1; }
+          echo "=== 5. Verify native libs, shaders, master arms, 6 weapon GLBs & IK configs inside APK ==="
+          unzip -l "$FINAL_APK" | grep -E 'libg68_android\.so|libc\+\+_shared\.so|\.spv|master_fp_arms\.glb|M5K_SMG|P50_Heavy_Pistol|animated_pistol|akm_reload_animation|uzi_2026_remake|p9_manny_fps_animations|\.wav|sky\.hdr|concrete_barrier\.glb'
+          unzip -l "$FINAL_APK" | grep -q "assets/characters/master_fp_arms.glb" || { echo "MISSING characters/master_fp_arms.glb in APK"; exit 1; }
+          for w in M5K_SMG.glb M5K_SMG_ik.json P50_Heavy_Pistol.glb P50_Heavy_Pistol_ik.json animated_pistol.glb animated_pistol_ik.json akm_reload_animation.glb akm_reload_animation_ik.json uzi_2026_remake.glb uzi_2026_remake_ik.json p9_manny_fps_animations.glb p9_manny_fps_animations_ik.json; do
+            unzip -l "$FINAL_APK" | grep -q "assets/weapons/${w}" || { echo "MISSING weapon/IK asset in APK: ${w}"; exit 1; }
           done
 
           echo "=== 6. Final APK size & SHA-256 ==="

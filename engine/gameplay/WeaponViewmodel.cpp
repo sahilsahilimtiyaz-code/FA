@@ -144,6 +144,7 @@ void WeaponViewmodel::configureSlot(u32 slotIdx, const WeaponModelData& modelDat
     s.hasExternalNodeAnim = modelData.hasExternalNodeAnim || (modelData.hasExternalRig && modelData.rig.hasNodeAnimations);
     s.hasBuiltInArms = modelData.hasBuiltInArms;
     s.hasRootMotionAds = modelData.hasRootMotionAds;
+    s.ikConfig = modelData.ikConfig;
     s.rootMotionNodeIndex = modelData.rootMotionNodeIndex;
     s.invRestRootNodeMatrix = (modelData.rootMotionNodeIndex >= 0)
         ? glm::inverse(modelData.restRootNodeMatrix)
@@ -182,6 +183,16 @@ void WeaponViewmodel::configureArsenalSlot(u32 arsenalIdx, const WarzoneWeaponDe
     std::snprintf(m_slots[arsenalIdx].nameBuf, sizeof(m_slots[arsenalIdx].nameBuf), "%.20s", def.displayName);
     if (arsenalIdx == m_activeSlot) {
         m_feelCtrl.setSpec(makeDrydockFeelSpec(def));
+    }
+}
+
+void WeaponViewmodel::configureMasterArms(const MasterFpArmsData& armsData) noexcept {
+    m_masterArms = armsData;
+    m_leftAltTargetBlend = 0.0f;
+    m_leftAltTargetMode = 0u;
+    if (m_masterArms.valid) {
+        m_masterArmsAnimator.setRig(m_masterArms.rig);
+        m_masterArmsAnimator.recomputeFkAndSkinMatrices();
     }
 }
 
@@ -793,6 +804,11 @@ void WeaponViewmodel::update(f32 dt, const InputState& input, FpsController& fps
 
     m_posSpring.step(dt, spec.springStiffness, spec.springDamping);
     m_rotSpring.step(dt, spec.springStiffness * 0.92f, spec.springDamping * 0.90f);
+
+    // Solve Two-Bone IK & procedural finger curls for the unified Master FP Arms AFTER weapon recoil/animations settle
+    if (m_masterArms.valid) {
+        updateMasterArmsIK(dt, input, fps);
+    }
 }
 
 bool WeaponViewmodel::sampleLingeringSmoke(f32 dt, u32& outCount, f32& outHeat) noexcept {
@@ -837,28 +853,23 @@ f32 WeaponViewmodel::plateProgress() const noexcept {
     return std::clamp(m_plateTimer / kPlateDurationSec, 0.0f, 1.0f);
 }
 
-glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noexcept {
+glm::mat4 WeaponViewmodel::weaponRootCameraLocal(const FpsController& fps) const noexcept {
     const auto& slotRt = m_slots[m_activeSlot];
     const WeaponSpec& spec = slotRt.spec;
-    const glm::mat4 camWorld = glm::inverse(fps.viewMatrix());
     const AnimClipState activeClip = m_animators[m_activeSlot].currentState();
     const bool clipDrivesAds = slotRt.hasRootMotionAds &&
         (activeClip == AnimClipState::AdsIdle || activeClip == AnimClipState::AdsFire ||
          activeClip == AnimClipState::AimIn || activeClip == AnimClipState::AimOut);
     const f32 effectiveAds = clipDrivesAds ? 0.0f : m_adsBlend;
     glm::vec3 localPos = glm::mix(spec.hipPose, spec.adsPose, effectiveAds);
-    // Layer drydock7 spring-damper Z kickback delta without disturbing GLB optic sight alignment
     const f32 feelRestZ = drydock7::lerpf(m_feelCtrl.spec().hipOffset.z, m_feelCtrl.spec().adsOffset.z, m_feelOut.adsBlend);
     const f32 feelZKick = std::clamp(m_feelOut.viewmodelPosition.z - feelRestZ, -0.02f, 0.08f);
     localPos.x += m_swayX * 0.35f + m_bobX + m_posSpring.value.x;
     localPos.y += m_swayY * 0.35f + m_bobY + m_posSpring.value.y;
     localPos.z += m_posSpring.value.z + feelZKick * 0.65f;
 
-    // Angled normal sprint offset
     localPos += glm::vec3(-0.045f, -0.045f, 0.03f) * m_sprintBlend;
-    // Warzone vertical barrel-up Tactical Sprint pose
     localPos += glm::vec3(-0.085f, 0.035f, 0.075f) * m_tacSprintBlend;
-    // Dolphin-dive & Mantle tuck
     localPos += glm::vec3(-0.040f, -0.145f, 0.095f) * m_diveMantleBlend;
 
     f32 yawRad = m_rotSpring.value.y - m_swayX * 0.45f
@@ -875,7 +886,6 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
         + glm::radians(-18.0f) * m_slideBlend
         + glm::radians(24.0f) * m_diveMantleBlend;
 
-    // Armor Plating chest-plate tuck pose
     if (m_plateBlend > 0.001f) {
         const f32 p = plateProgress();
         const f32 lift = smoothBell(p, 0.55f, 0.85f);
@@ -885,7 +895,6 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
         rollRad += glm::radians(28.0f) * m_plateBlend;
     }
 
-    // Smooth weapon drop / raise swap curve
     if (isSwapping()) {
         const f32 t = std::clamp(m_swapTimer / kSwapHalfDurationSec, 0.0f, 1.0f);
         const f32 drop = (m_state == WeaponState::SwappingOut) ? smoothStep01(t) : (1.0f - smoothStep01(t));
@@ -894,7 +903,6 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
         rollRad += glm::radians(16.0f) * drop;
     }
 
-    // Smooth tactical / empty reload keyframe pose (skipped when GLB has authored reload animation)
     const auto& anim = m_animators[m_activeSlot];
     const bool extReloading = slotRt.hasExternalNodeAnim &&
         (anim.currentState() == AnimClipState::ReloadTactical || anim.currentState() == AnimClipState::ReloadEmpty);
@@ -910,60 +918,49 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
         pitchRad += glm::radians(16.0f) * tiltEnvelope + glm::radians(6.0f) * slamBump;
         yawRad += glm::radians(18.0f) * tiltEnvelope;
     } else if (isInspecting() && !extInspecting) {
-        // Distinct Warzone Mobile weapon inspection choreography per firearm
         const f32 p = inspectProgress();
-        struct Kf { f32 t; glm::vec3 pos; glm::vec3 deg; }; // deg = (pitch, yaw, roll)
-
+        struct Kf { f32 t; glm::vec3 pos; glm::vec3 deg; };
         static constexpr Kf kRifleFrames[] = {
             {0.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}},
-            {0.11f, {-0.058f,  0.030f,  0.062f}, {  9.0f, -34.0f, -28.0f}}, // Stage 1: Hero left-receiver cant
-            {0.20f, {-0.052f,  0.042f,  0.068f}, { 16.0f, -26.0f, -36.0f}}, // Stage 2a: Mag release angle
-            {0.30f, {-0.046f,  0.048f,  0.072f}, { 18.0f, -20.0f, -32.0f}}, // Stage 2b: Inspecting STANAG brass
-            {0.38f, {-0.054f,  0.038f,  0.064f}, { 13.0f, -28.0f, -30.0f}}, // Stage 2c: Firm STANAG mag reseat
-            {0.48f, {-0.028f,  0.026f,  0.058f}, { 10.0f,  34.0f,  36.0f}}, // Stage 3a: Flip right for chamber press-check
-            {0.58f, {-0.024f,  0.028f,  0.062f}, { 12.0f,  38.0f,  40.0f}}, // Stage 3b: Hold bolt open to view brass
-            {0.67f, {-0.034f,  0.024f,  0.054f}, {  8.0f,  26.0f,  28.0f}}, // Stage 3c: Bolt snap forward
-            {0.78f, {-0.056f,  0.018f,  0.044f}, {-13.0f, -18.0f,  12.0f}}, // Stage 4: Optic & barrel HDRI glint sweep
-            {0.89f, {-0.024f,  0.008f,  0.018f}, { -4.0f,  -7.0f,   4.0f}}, // Stage 5a: Handguard re-grip
-            {1.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}}, // Stage 5b: Tactical ready settle
+            {0.11f, {-0.058f,  0.030f,  0.062f}, {  9.0f, -34.0f, -28.0f}},
+            {0.20f, {-0.052f,  0.042f,  0.068f}, { 16.0f, -26.0f, -36.0f}},
+            {0.30f, {-0.046f,  0.048f,  0.072f}, { 18.0f, -20.0f, -32.0f}},
+            {0.38f, {-0.054f,  0.038f,  0.064f}, { 13.0f, -28.0f, -30.0f}},
+            {0.48f, {-0.028f,  0.026f,  0.058f}, { 10.0f,  34.0f,  36.0f}},
+            {0.58f, {-0.024f,  0.028f,  0.062f}, { 12.0f,  38.0f,  40.0f}},
+            {0.67f, {-0.034f,  0.024f,  0.054f}, {  8.0f,  26.0f,  28.0f}},
+            {0.78f, {-0.056f,  0.018f,  0.044f}, {-13.0f, -18.0f,  12.0f}},
+            {0.89f, {-0.024f,  0.008f,  0.018f}, { -4.0f,  -7.0f,   4.0f}},
+            {1.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}},
         };
-
         static constexpr Kf kSmgFrames[] = {
             {0.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}},
-            {0.10f, {-0.048f,  0.024f,  0.074f}, {  7.0f, -30.0f, -24.0f}}, // Stage 1: Agile CQB close-up raise
-            {0.18f, {-0.044f,  0.038f,  0.078f}, { 15.0f, -22.0f, -30.0f}}, // Stage 2a: Curved 9mm mag rock-out
-            {0.26f, {-0.038f,  0.044f,  0.082f}, { 18.0f, -16.0f, -26.0f}}, // Stage 2b: Glance at 9mm feed lips
-            {0.34f, {-0.048f,  0.034f,  0.074f}, { 12.0f, -26.0f, -28.0f}}, // Stage 2c: Paddle-latch mag lock-in
-            {0.44f, {-0.064f,  0.026f,  0.080f}, { 14.0f, -44.0f, -34.0f}}, // Stage 3a: Showcase forward MP5 cocking tube
-            {0.55f, {-0.068f,  0.030f,  0.084f}, { 16.0f, -46.0f, -38.0f}}, // Stage 3b: Handle locked, open-palm wind-up
-            {0.63f, {-0.056f,  0.012f,  0.070f}, {  4.0f, -32.0f, -16.0f}}, // Stage 3c: ICONIC HK SLAP follow-through!
-            {0.75f, {-0.022f,  0.022f,  0.060f}, {  8.0f,  36.0f,  32.0f}}, // Stage 4: Reverse right-receiver CQB twist
-            {0.87f, {-0.016f,  0.010f,  0.024f}, {  2.0f,   8.0f,   8.0f}}, // Stage 5a: Forend snap re-grip
-            {1.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}}, // Stage 5b: CQB ready settle
+            {0.10f, {-0.048f,  0.024f,  0.074f}, {  7.0f, -30.0f, -24.0f}},
+            {0.18f, {-0.044f,  0.038f,  0.078f}, { 15.0f, -22.0f, -30.0f}},
+            {0.26f, {-0.038f,  0.044f,  0.082f}, { 18.0f, -16.0f, -26.0f}},
+            {0.34f, {-0.048f,  0.034f,  0.074f}, { 12.0f, -26.0f, -28.0f}},
+            {0.44f, {-0.064f,  0.026f,  0.080f}, { 14.0f, -44.0f, -34.0f}},
+            {0.55f, {-0.068f,  0.030f,  0.084f}, { 16.0f, -46.0f, -38.0f}},
+            {0.63f, {-0.056f,  0.012f,  0.070f}, {  4.0f, -32.0f, -16.0f}},
+            {0.75f, {-0.022f,  0.022f,  0.060f}, {  8.0f,  36.0f,  32.0f}},
+            {0.87f, {-0.016f,  0.010f,  0.024f}, {  2.0f,   8.0f,   8.0f}},
+            {1.00f, { 0.000f,  0.000f,  0.000f}, {  0.0f,   0.0f,   0.0f}},
         };
-
         const bool useSmgFrames = m_slots[m_activeSlot].usesSmgInspectRig;
         const Kf* frames = !useSmgFrames ? kRifleFrames : kSmgFrames;
         const size_t kNum = !useSmgFrames
             ? (sizeof(kRifleFrames) / sizeof(kRifleFrames[0]))
             : (sizeof(kSmgFrames) / sizeof(kSmgFrames[0]));
-
         size_t i1 = 0;
         for (size_t i = 0; i + 1 < kNum; ++i) {
-            if (p <= frames[i + 1].t) {
-                i1 = i;
-                break;
-            }
+            if (p <= frames[i + 1].t) { i1 = i; break; }
             i1 = i;
         }
         const size_t i0 = (i1 > 0) ? (i1 - 1) : 0;
         const size_t i2 = std::min(i1 + 1, kNum - 1);
         const size_t i3 = std::min(i1 + 2, kNum - 1);
-
         const f32 span = std::max(frames[i2].t - frames[i1].t, 1e-4f);
         const f32 u = smoothStep01((p - frames[i1].t) / span);
-
-        // Tension-controlled Catmull-Rom spline gives silky organic arcs without robotic corner stops
         auto catmull = [](const glm::vec3& p0, const glm::vec3& p1,
                           const glm::vec3& p2, const glm::vec3& p3, f32 t) noexcept -> glm::vec3 {
             const f32 t2 = t * t;
@@ -975,27 +972,182 @@ glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noex
                    (-2.0f * t3 + 3.0f * t2) * p2 +
                    (t3 - t2) * m2;
         };
-
         glm::vec3 insPos = catmull(frames[i0].pos, frames[i1].pos, frames[i2].pos, frames[i3].pos, u);
         glm::vec3 insDeg = catmull(frames[i0].deg, frames[i1].deg, frames[i2].deg, frames[i3].deg, u);
-
-        // Organic handheld breathing micro-float (fades cleanly to zero at start & end)
         const f32 breathEnv = smoothBell(p, 0.04f, 0.96f);
         insPos.y += std::sin(m_inspectTimer * 2.4f) * 0.0028f * breathEnv;
         insDeg.z += std::cos(m_inspectTimer * 1.9f) * 0.85f * breathEnv;
-
         localPos += insPos;
         pitchRad += glm::radians(insDeg.x);
         yawRad += glm::radians(insDeg.y);
         rollRad += glm::radians(insDeg.z);
     }
 
-    glm::mat4 root = camWorld;
+    glm::mat4 root(1.0f);
     root = glm::translate(root, localPos);
     root = glm::rotate(root, yawRad, {0.0f, 1.0f, 0.0f});
     root = glm::rotate(root, pitchRad, {1.0f, 0.0f, 0.0f});
     root = glm::rotate(root, rollRad, {0.0f, 0.0f, 1.0f});
+    (void)fps;
     return root;
+}
+
+void WeaponViewmodel::updateMasterArmsIK(f32 dt, const InputState& /*input*/, const FpsController& fps) noexcept {
+    if (!m_masterArms.valid) {
+        return;
+    }
+    const auto& slotRt = m_slots[m_activeSlot];
+    const auto& cfg = slotRt.ikConfig;
+    const auto& anim = m_animators[m_activeSlot];
+    const glm::mat4 weaponCamLocal = weaponRootCameraLocal(fps);
+    const glm::mat4 fitM = slotRt.fitTransform;
+
+    auto extractBasisQuat = [](const glm::mat4& m) noexcept -> glm::quat {
+        glm::vec3 x = glm::vec3(m[0]);
+        glm::vec3 y = glm::vec3(m[1]);
+        glm::vec3 z = glm::vec3(m[2]);
+        if (glm::length(x) < 1e-6f || glm::length(y) < 1e-6f || glm::length(z) < 1e-6f) {
+            return glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        }
+        x = glm::normalize(x);
+        y = glm::normalize(y - x * glm::dot(y, x));
+        z = glm::normalize(glm::cross(x, y));
+        if (glm::dot(z, glm::vec3(m[2])) < 0.0f) z = -z;
+        return glm::normalize(glm::quat_cast(glm::mat3(x, y, z)));
+    };
+    auto eulerDegToQuat = [](const glm::vec3& deg) noexcept -> glm::quat {
+        return glm::quat(glm::radians(deg));
+    };
+    // Mixamo RightHand local rest basis aligned to grip: X=back-of-hand(+X), Z=thumb UP(+Y), Y=fingers fwd(-Z)
+    auto makeRightPistolHandRot = [&]() noexcept -> glm::quat {
+        glm::vec3 xCol = glm::normalize(glm::vec3( 0.96f, -0.06f,  0.27f));
+        glm::vec3 zCol = glm::normalize(glm::vec3( 0.05f,  0.96f, -0.28f));
+        glm::vec3 yCol = glm::normalize(glm::cross(zCol, xCol));
+        zCol = glm::normalize(glm::cross(xCol, yCol));
+        return glm::normalize(glm::quat_cast(glm::mat3(xCol, yCol, zCol)));
+    };
+    // Mixamo LeftHand local rest basis aligned to C-clamp / handguard: Y=fingers wrap (+X,+Y), Z=pinky(+Z), X=knuckles(-X,-Y)
+    auto makeLeftHandguardRot = [&](bool verticalMag) noexcept -> glm::quat {
+        glm::vec3 yCol = verticalMag
+            ? glm::normalize(glm::vec3( 0.94f,  0.10f,  0.32f))
+            : glm::normalize(glm::vec3( 0.65f,  0.72f, -0.24f));
+        glm::vec3 zCol = verticalMag
+            ? glm::normalize(glm::vec3( 0.04f, -0.96f,  0.28f))
+            : glm::normalize(glm::vec3( 0.22f, -0.20f,  0.95f));
+        glm::vec3 xCol = glm::normalize(glm::cross(yCol, zCol));
+        zCol = glm::normalize(glm::cross(xCol, yCol));
+        return glm::normalize(glm::quat_cast(glm::mat3(xCol, yCol, zCol)));
+    };
+
+    glm::vec3 rPosCam(0.12f, -0.20f, -0.34f);
+    glm::quat rRotCam = makeRightPistolHandRot();
+    glm::vec3 lPosCam(-0.04f, -0.15f, -0.50f);
+    glm::quat lRotCam = makeLeftHandguardRot(false);
+
+    bool useAltLeftMode = false;
+    u8 desiredAltMode = 0u; // 0 = handguard, 1 = mag, 2 = bolt
+    if (cfg.mode == HandIkMode::GhostBones &&
+        cfg.ghostRightHandNode >= 0 && cfg.ghostLeftHandNode >= 0) {
+        const glm::mat4 mR = weaponCamLocal * fitM * anim.nodeGlobalMatrix(cfg.ghostRightHandNode);
+        const glm::mat4 mL = weaponCamLocal * fitM * anim.nodeGlobalMatrix(cfg.ghostLeftHandNode);
+        const glm::quat baseRRot = extractBasisQuat(mR);
+        const glm::quat baseLRot = extractBasisQuat(mL);
+        rPosCam = glm::vec3(mR[3]) + baseRRot * cfg.rightPosOffset;
+        lPosCam = glm::vec3(mL[3]) + baseLRot * cfg.leftPosOffset;
+        rRotCam = glm::normalize(baseRRot * eulerDegToQuat(cfg.rightRotDegOffset));
+        lRotCam = glm::normalize(baseLRot * eulerDegToQuat(cfg.leftRotDegOffset));
+
+        // Detect active reload/inspect phase purely for LeftHand finger-curl preset blending
+        if (isReloading()) {
+            const f32 p = reloadProgress();
+            useAltLeftMode = (p >= 0.12f && p <= 0.72f);
+        } else if (isInspecting()) {
+            const f32 ip = inspectProgress();
+            useAltLeftMode = (ip >= 0.15f && ip <= 0.68f);
+        }
+        m_leftAltTargetBlend = glm::mix(m_leftAltTargetBlend, useAltLeftMode ? 1.0f : 0.0f, 1.0f - std::exp(-18.0f * dt));
+    } else {
+        // Mode B ("sockets"): lock RightHand onto rootNode grip, LeftHand onto handguard/support,
+        // and smoothly blend LeftHand (0.10s lerp) to animated PIV_Magazine / PIV_ChargingHandle during Reload & Inspect.
+        const glm::mat4 gunRootM = weaponCamLocal * fitM *
+            ((cfg.socketRootNode >= 0) ? anim.nodeGlobalMatrix(cfg.socketRootNode) : glm::mat4(1.0f));
+        const glm::quat gunRot = extractBasisQuat(gunRootM);
+        rPosCam = glm::vec3(gunRootM * glm::vec4(cfg.rightPosOffset, 1.0f));
+        rRotCam = glm::normalize(gunRot * makeRightPistolHandRot() * eulerDegToQuat(cfg.rightRotDegOffset));
+
+        const glm::vec3 baseLPos = glm::vec3(gunRootM * glm::vec4(cfg.leftPosOffset, 1.0f));
+        const glm::quat baseLRot = glm::normalize(gunRot * makeLeftHandguardRot(cfg.leftFingerPreset == FingerCurlPreset::PistolSupport) * eulerDegToQuat(cfg.leftRotDegOffset));
+
+        if (isReloading() && cfg.socketMagNode >= 0) {
+            const f32 p = reloadProgress();
+            if (p >= 0.10f && p <= 0.68f) {
+                desiredAltMode = 1u;
+            } else if (m_state == WeaponState::ReloadEmpty && p >= 0.72f && p <= 0.94f && cfg.socketBoltNode >= 0) {
+                desiredAltMode = 2u;
+            }
+        } else if (isInspecting()) {
+            const f32 ip = inspectProgress();
+            if (ip >= 0.15f && ip <= 0.36f && cfg.socketMagNode >= 0) {
+                desiredAltMode = 1u;
+            } else if (ip >= 0.43f && ip <= 0.67f && cfg.socketBoltNode >= 0) {
+                desiredAltMode = 2u;
+            }
+        }
+        if (desiredAltMode != 0u) {
+            m_leftAltTargetMode = desiredAltMode;
+        }
+        const f32 blendRate = 1.0f - std::exp(-18.0f * dt); // ~0.10s smooth crossfade
+        m_leftAltTargetBlend = glm::mix(m_leftAltTargetBlend, (desiredAltMode != 0u) ? 1.0f : 0.0f, blendRate);
+
+        glm::vec3 altPos = baseLPos;
+        glm::quat altRot = baseLRot;
+        if (m_leftAltTargetBlend > 0.005f) {
+            if (m_leftAltTargetMode == 1u && cfg.socketMagNode >= 0) {
+                const glm::mat4 magM = weaponCamLocal * fitM * anim.nodeGlobalMatrix(cfg.socketMagNode);
+                const glm::quat mq = extractBasisQuat(magM);
+                altPos = glm::vec3(magM * glm::vec4(cfg.magGrabPosOffset, 1.0f));
+                altRot = glm::normalize(mq * makeLeftHandguardRot(true) * eulerDegToQuat(cfg.magGrabRotDegOffset));
+            } else if (m_leftAltTargetMode == 2u && cfg.socketBoltNode >= 0) {
+                const glm::mat4 boltM = weaponCamLocal * fitM * anim.nodeGlobalMatrix(cfg.socketBoltNode);
+                const glm::quat bq = extractBasisQuat(boltM);
+                altPos = glm::vec3(boltM * glm::vec4(cfg.boltGrabPosOffset, 1.0f));
+                altRot = glm::normalize(bq * makeLeftHandguardRot(true) * eulerDegToQuat(cfg.boltGrabRotDegOffset));
+            }
+        }
+        lPosCam = glm::mix(baseLPos, altPos, m_leftAltTargetBlend);
+        const glm::quat adjAlt = (glm::dot(baseLRot, altRot) < 0.0f) ? -altRot : altRot;
+        lRotCam = glm::normalize(glm::slerp(baseLRot, adjAlt, m_leftAltTargetBlend));
+    }
+
+    // Transform camera-space targets & natural down/outward elbow pole hints into master_fp_arms armature space
+    const glm::mat4 invArmsBase = glm::inverse(m_masterArms.armatureToViewmodel);
+    const glm::quat invArmsRot = extractBasisQuat(invArmsBase);
+
+    const glm::vec3 rPoleCam( 0.34f, -0.45f, -0.06f);
+    const glm::vec3 lPoleCam(-0.36f, -0.45f, -0.08f);
+
+    const glm::vec3 rPosArm  = glm::vec3(invArmsBase * glm::vec4(rPosCam, 1.0f));
+    const glm::quat rRotArm  = glm::normalize(invArmsRot * rRotCam);
+    const glm::vec3 rPoleArm = glm::vec3(invArmsBase * glm::vec4(rPoleCam, 1.0f));
+
+    const glm::vec3 lPosArm  = glm::vec3(invArmsBase * glm::vec4(lPosCam, 1.0f));
+    const glm::quat lRotArm  = glm::normalize(invArmsRot * lRotCam);
+    const glm::vec3 lPoleArm = glm::vec3(invArmsBase * glm::vec4(lPoleCam, 1.0f));
+
+    m_lastRightIk = TwoBoneIK::solveArm(m_masterArmsAnimator, m_masterArms.rightArm, rPosArm, rRotArm, rPoleArm, 1.0f);
+    m_lastLeftIk  = TwoBoneIK::solveArm(m_masterArmsAnimator, m_masterArms.leftArm,  lPosArm, lRotArm, lPoleArm, 1.0f);
+
+    TwoBoneIK::applyFingerCurlPreset(
+        m_masterArmsAnimator, m_masterArms.rightArm, cfg.rightFingerPreset, cfg.rightFingerPreset, 0.0f, true);
+    TwoBoneIK::applyFingerCurlPreset(
+        m_masterArmsAnimator, m_masterArms.leftArm, cfg.leftFingerPreset, cfg.reloadLeftFingerPreset, m_leftAltTargetBlend, false);
+
+    m_masterArmsAnimator.recomputeFkAndSkinMatrices();
+}
+
+glm::mat4 WeaponViewmodel::weaponRootMatrix(const FpsController& fps) const noexcept {
+    const glm::mat4 camWorld = glm::inverse(fps.viewMatrix());
+    return camWorld * weaponRootCameraLocal(fps);
 }
 
 glm::mat4 WeaponViewmodel::partLocalTransform(WeaponPartRole role) const noexcept {

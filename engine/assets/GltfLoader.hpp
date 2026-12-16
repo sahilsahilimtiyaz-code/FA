@@ -4,6 +4,7 @@
 #include "engine/core/PlatformServices.hpp"
 #include "engine/assets/TextureLoader.hpp"
 #include "engine/animation/SkeletalAnimator.hpp"
+#include "engine/animation/TwoBoneIK.hpp"
 #include <glm/glm.hpp>
 #include <string>
 #include <vector>
@@ -93,6 +94,32 @@ struct CollisionTriangle {
     SurfaceMaterial surface = SurfaceMaterial::Concrete;
 };
 
+enum class HandIkMode : u8 {
+    Sockets = 0,     // Gun-only GLBs (M5K, P50): drive RightHand/LeftHand via sockets + animated PIV_Magazine/PIV_ChargingHandle
+    GhostBones = 1,  // Gun+Arms GLBs (AKM, UZI, Beretta, P9): strip foreign arms, drive Master Arms from hidden Hand_L/Hand_R
+};
+
+struct WeaponIkConfig {
+    HandIkMode mode = HandIkMode::Sockets;
+    i32 ghostLeftHandNode  = -1;
+    i32 ghostRightHandNode = -1;
+    i32 socketRootNode     = -1;
+    i32 socketMagNode      = -1;
+    i32 socketBoltNode     = -1;
+    glm::vec3 rightPosOffset{0.0f};
+    glm::vec3 rightRotDegOffset{0.0f};
+    glm::vec3 leftPosOffset{0.0f};
+    glm::vec3 leftRotDegOffset{0.0f};
+    glm::vec3 magGrabPosOffset{0.0f};
+    glm::vec3 magGrabRotDegOffset{0.0f};
+    glm::vec3 boltGrabPosOffset{0.0f};
+    glm::vec3 boltGrabRotDegOffset{0.0f};
+    FingerCurlPreset rightFingerPreset      = FingerCurlPreset::PistolGrip;
+    FingerCurlPreset leftFingerPreset       = FingerCurlPreset::RifleHandguard;
+    FingerCurlPreset reloadLeftFingerPreset = FingerCurlPreset::MagGrab;
+    bool loadedFromJson = false;
+};
+
 struct WeaponModelData {
     std::vector<SceneInstance> parts;
     std::string displayName = "M5K SMG";
@@ -121,6 +148,16 @@ struct WeaponModelData {
     i32 rootMotionNodeIndex = -1;
     glm::mat4 restRootNodeMatrix{1.0f};
     SkeletalRig rig{};
+    WeaponIkConfig ikConfig{};
+};
+
+struct MasterFpArmsData {
+    std::vector<SceneInstance> parts;
+    glm::mat4 armatureToViewmodel{1.0f};
+    SkeletalRig rig{};
+    ArmIkChain leftArm{};
+    ArmIkChain rightArm{};
+    bool valid = false;
 };
 
 struct BotMeshIndices {
@@ -222,6 +259,7 @@ struct LoadedSceneData {
     std::vector<CollisionTriangle> collisionTriangles;
 
     WeaponModelData weaponSlots[kMaxWeaponSlots];
+    MasterFpArmsData masterFpArms{};
     BotMeshIndices botMeshes{};
     RangeTargetMeshIndices rangeMeshes{};
     OperatorHandTextures handTextures{};
@@ -263,6 +301,17 @@ public:
                                   i32 defaultLightmapTexIdx,
                                   const std::vector<PropPlacement>& placements,
                                   LoadedSceneData& outScene);
+
+    // Loads the permanent rigged Master First-Person Arms (3-bone IK chains + 30 finger joints) from assets/characters/master_fp_arms.glb
+    static bool loadMasterFpArmsFromAsset(const PlatformServices& platform,
+                                          const std::string& relativePath,
+                                          bool astcSupported,
+                                          LoadedSceneData& outScene);
+
+    // Parses lightweight per-weapon *_ik.json config mapping sockets or ghost hand bones
+    static bool parseWeaponIkJson(const std::string& jsonText,
+                                  const SkeletalRig& weaponRig,
+                                  WeaponIkConfig& outCfg);
 
     // Loads an articulated humanoid tactical operator .glb (e.g. Mixamo Vanguard soldier),
     // splits joints around anatomical pivots for smooth procedural locomotion & aim,

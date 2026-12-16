@@ -4,6 +4,7 @@
 #include "engine/core/InputState.hpp"
 #include "engine/assets/GltfLoader.hpp"
 #include "engine/animation/SkeletalAnimator.hpp"
+#include "engine/animation/TwoBoneIK.hpp"
 #include "engine/gameplay/FpsController.hpp"
 #include "engine/gameplay/WarzoneArsenal.hpp"
 #include "drydock7/WeaponFeel.hpp"
@@ -90,6 +91,7 @@ public:
 
     void configureSlot(u32 slotIdx, const WeaponModelData& modelData) noexcept;
     void configureArsenalSlot(u32 arsenalIdx, const WarzoneWeaponDef& def, const WeaponModelData& modelData) noexcept;
+    void configureMasterArms(const MasterFpArmsData& armsData) noexcept;
     void equipLoadoutWeapon(u32 loadoutSlot, WarzoneWeaponId id) noexcept;
     void loadInspectNotetracksJson(u32 slotIdx, const std::string& jsonText);
     void setUnlimitedReserveAmmo(bool unlimited) noexcept { m_unlimitedReserve = unlimited; }
@@ -154,6 +156,17 @@ public:
     const std::array<glm::mat4, kMaxSkeletonBones>& activeSkinMatrices() const noexcept {
         return m_animators[m_activeSlot].skinMatrices();
     }
+    bool hasMasterArms() const noexcept { return m_masterArms.valid; }
+    const glm::mat4& masterArmsToViewmodel() const noexcept { return m_masterArms.armatureToViewmodel; }
+    const std::array<glm::mat4, kMaxSkeletonBones>& masterArmsSkinMatrices() const noexcept {
+        return m_masterArmsAnimator.skinMatrices();
+    }
+    const SkeletalAnimator& masterArmsAnimator() const noexcept { return m_masterArmsAnimator; }
+    const ArmIkChain& masterLeftArmChain() const noexcept { return m_masterArms.leftArm; }
+    const ArmIkChain& masterRightArmChain() const noexcept { return m_masterArms.rightArm; }
+    const TwoBoneIkResult& lastLeftIkResult() const noexcept { return m_lastLeftIk; }
+    const TwoBoneIkResult& lastRightIkResult() const noexcept { return m_lastRightIk; }
+    f32 leftIkBlendWeight() const noexcept { return m_leftAltTargetBlend; }
     u32 triggeredFoleyCount() const noexcept { return m_animators[m_activeSlot].triggeredFoleyCount(); }
     const FoleyTrigger& triggeredFoley(u32 idx) const noexcept { return m_animators[m_activeSlot].triggeredFoley(idx); }
     bool postShotSmokeActive() const noexcept { return m_postShotSmokeTimer > 0.0f && m_barrelHeat > 0.52f; }
@@ -205,6 +218,7 @@ private:
         bool hasRootMotionAds = false;
         bool usesSmgInspectRig = false;
         bool hasSniperScopeOverlay = false;
+        WeaponIkConfig ikConfig{};
         WeaponFireMode fireMode = WeaponFireMode::FullAuto;
         u32 smokeEveryNShots = 2;
     };
@@ -212,10 +226,18 @@ private:
     void applyArsenalDef(u32 arsenalIdx, const WarzoneWeaponDef& def) noexcept;
     void beginReload(bool emptyReload) noexcept;
     void beginInspect() noexcept;
+    void updateMasterArmsIK(f32 dt, const InputState& input, const FpsController& fps) noexcept;
+    glm::mat4 weaponRootCameraLocal(const FpsController& fps) const noexcept;
 
     ViewmodelAlignmentConfig m_config{};
     std::array<SlotRuntime, kSlotCount> m_slots{};
     std::array<SkeletalAnimator, kSlotCount> m_animators{};
+    MasterFpArmsData m_masterArms{};
+    SkeletalAnimator m_masterArmsAnimator{};
+    TwoBoneIkResult m_lastLeftIk{};
+    TwoBoneIkResult m_lastRightIk{};
+    f32 m_leftAltTargetBlend = 0.0f;
+    u8 m_leftAltTargetMode = 0; // 0 = handguard/support, 1 = mag, 2 = bolt/charging handle
     u32 m_loadoutArsenal[kLoadoutSlots] = {
         WarzoneArsenal::defaultPrimaryIndex(),
         WarzoneArsenal::defaultSecondaryIndex(),

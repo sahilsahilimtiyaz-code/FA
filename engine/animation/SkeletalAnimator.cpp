@@ -919,4 +919,47 @@ void SkeletalAnimator::update(f32 dt) noexcept {
     }
 }
 
+void SkeletalAnimator::setBoneLocalPose(i32 boneIdx, const BoneTRS& trs) noexcept {
+    if (boneIdx >= 0 && static_cast<size_t>(boneIdx) < m_blendedPose.size()) {
+        m_blendedPose[static_cast<size_t>(boneIdx)] = trs;
+    }
+}
+
+void SkeletalAnimator::recomputeFkAndSkinMatrices() noexcept {
+    const u32 count = static_cast<u32>(std::min<size_t>(m_rig.boneCount, m_blendedPose.size()));
+    for (const u32 i : m_topoOrder) {
+        if (i >= count) continue;
+        const glm::mat4 localM = (i < m_rig.hasRestMatrix.size() && m_rig.hasRestMatrix[i] != 0u)
+            ? m_rig.restMatrix[i]
+            : trsToMat4(m_blendedPose[i]);
+        const i32 parent = m_rig.parentIndices[i];
+        if (parent >= 0 && static_cast<u32>(parent) < count) {
+            m_globalMatrices[i] = m_globalMatrices[static_cast<u32>(parent)] * localM;
+        } else {
+            m_globalMatrices[i] = localM;
+        }
+    }
+
+    const glm::mat4 meshInv = (m_rig.skinnedMeshNodeIndex >= 0 &&
+                               static_cast<u32>(m_rig.skinnedMeshNodeIndex) < count)
+        ? glm::inverse(m_globalMatrices[static_cast<u32>(m_rig.skinnedMeshNodeIndex)])
+        : glm::mat4(1.0f);
+    const u32 skinCount = (m_rig.skinJointCount > 0u)
+        ? std::min(m_rig.skinJointCount, kMaxSkeletonBones)
+        : std::min(count, kMaxSkeletonBones);
+    for (u32 i = 0; i < skinCount; ++i) {
+        const i32 nodeIdx = (m_rig.skinJointNodeIndices[i] >= 0)
+            ? m_rig.skinJointNodeIndices[i]
+            : static_cast<i32>(i);
+        if (nodeIdx >= 0 && static_cast<u32>(nodeIdx) < count) {
+            m_skinMatrices[i] = meshInv * m_globalMatrices[static_cast<u32>(nodeIdx)] * m_rig.inverseBindMatrices[i];
+        } else {
+            m_skinMatrices[i] = glm::mat4(1.0f);
+        }
+    }
+    for (u32 i = skinCount; i < kMaxSkeletonBones; ++i) {
+        m_skinMatrices[i] = glm::mat4(1.0f);
+    }
+}
+
 } // namespace g68

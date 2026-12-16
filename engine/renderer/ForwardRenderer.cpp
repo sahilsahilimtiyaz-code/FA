@@ -268,6 +268,8 @@ void ForwardRenderer::unloadWorldScene() {
     for (auto& slotParts : m_weaponSlotParts) {
         slotParts.clear();
     }
+    m_masterArmsParts.clear();
+    m_masterArmsToViewmodel = glm::mat4(1.0f);
     m_rangeMeshes = RangeTargetMeshIndices{};
     m_hasShellMesh = false;
 }
@@ -295,6 +297,8 @@ bool ForwardRenderer::uploadWorldScene(const LoadedSceneData& sceneData, const M
     for (u32 s = 0; s < LoadedSceneData::kMaxWeaponSlots; ++s) {
         m_weaponSlotParts[s] = sceneData.weaponSlots[s].parts;
     }
+    m_masterArmsParts = sceneData.masterFpArms.parts;
+    m_masterArmsToViewmodel = sceneData.masterFpArms.armatureToViewmodel;
     m_loadedMapName = sceneData.loadedMapName;
     m_rangeMeshes = sceneData.rangeMeshes;
     m_shellSubmeshIndex = sceneData.shellSubmeshIndex;
@@ -2815,6 +2819,23 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
                     gpuInstances[slotIdx].materialAndFlags[3] = (part.isSkinned && slotHasSkin) ? 1u : 0u;
                     m_viewmodelBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, part.materialIndex, slotIdx, 1});
                 }
+
+                // Draw unified Master First-Person Arms using Two-Bone IK bone slot 17 (zero lag, identical gloves/sleeves on every gun)
+                if (viewmodel.hasMasterArms() && !m_masterArmsParts.empty()) {
+                    const glm::mat4 armsWorldModel = glm::inverse(fps.viewMatrix()) * m_masterArmsToViewmodel;
+                    constexpr u32 kMasterArmsBoneFlag = 1u + 17u * kBonesPerCharacter;
+                    for (const SceneInstance& armPart : m_masterArmsParts) {
+                        if (gpuInstCount >= kMaxVisibleInstances) break;
+                        const MeshSubmesh& sub = m_submeshes[armPart.submeshIndex];
+                        const u32 slotIdx = gpuInstCount++;
+                        std::memcpy(gpuInstances[slotIdx].model, &armsWorldModel[0][0], sizeof(f32) * 16);
+                        gpuInstances[slotIdx].materialAndFlags[0] = armPart.materialIndex;
+                        gpuInstances[slotIdx].materialAndFlags[1] = 0;
+                        gpuInstances[slotIdx].materialAndFlags[2] = 1; // isViewmodel
+                        gpuInstances[slotIdx].materialAndFlags[3] = kMasterArmsBoneFlag;
+                        m_viewmodelBatches.push_back({sub.firstIndex, sub.indexCount, sub.vertexOffset, armPart.materialIndex, slotIdx, 1});
+                    }
+                }
             }
         }
 
@@ -2992,6 +3013,13 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             std::memcpy(paletteDst + kBonesPerCharacter,
                         bots.skinBoneMatrices(),
                         sizeof(glm::mat4) * kBonesPerCharacter * botSlots);
+        }
+        // Upload multi-character skinning palette: slot 0 = 1P weapon, slots 1..16 = bots, slot 17 = Master FP Arms IK
+        if (viewmodel.hasMasterArms() && (17u < kMaxSkinnedCharacters)) {
+            const auto& armMats = viewmodel.masterArmsSkinMatrices();
+            std::memcpy(paletteDst + 17u * kBonesPerCharacter,
+                        armMats.data(),
+                        sizeof(glm::mat4) * kBonesPerCharacter);
         }
     }
 

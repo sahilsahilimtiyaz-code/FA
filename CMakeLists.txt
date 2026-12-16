@@ -122,6 +122,7 @@ g68_add_shader_compilation(g68_shaders "${G68_SHADER_OUT_DIR}" "${G68_ANDROID_SH
 add_library(engine_core STATIC
     engine/EngineApp.cpp
     engine/animation/SkeletalAnimator.cpp
+    engine/animation/TwoBoneIK.cpp
     engine/assets/TextureLoader.cpp
     engine/assets/GltfLoader.cpp
     engine/assets/MapLoader.cpp

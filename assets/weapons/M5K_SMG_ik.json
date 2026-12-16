@@ -1,0 +1,17 @@
+{
+  "mode": "sockets",
+  "rootNode": "PIV_WeaponRoot",
+  "magNode": "PIV_Magazine",
+  "boltNode": "PIV_ChargingHandle",
+  "rightPosOffset": [0.016, -0.052, 0.045],
+  "rightRotDegOffset": [0.0, 0.0, 0.0],
+  "leftPosOffset": [-0.016, 0.026, -0.170],
+  "leftRotDegOffset": [0.0, 0.0, 0.0],
+  "magGrabPosOffset": [-0.018, -0.125, 0.385],
+  "magGrabRotDegOffset": [0.0, 0.0, 0.0],
+  "boltGrabPosOffset": [-0.026, 0.005, 0.005],
+  "boltGrabRotDegOffset": [0.0, 0.0, 0.0],
+  "rightFingerPreset": "pistol_grip",
+  "leftFingerPreset": "rifle_handguard",
+  "reloadLeftFingerPreset": "mag_grab"
+}
