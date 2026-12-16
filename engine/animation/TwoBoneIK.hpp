@@ -59,7 +59,8 @@ public:
                                       FingerCurlPreset presetA,
                                       FingerCurlPreset presetB,
                                       f32 blendAlpha,
-                                      bool isRightHand) noexcept;
+                                      bool isRightHand,
+                                      f32 triggerPull = 0.0f) noexcept;
 };
 
 } // namespace g68

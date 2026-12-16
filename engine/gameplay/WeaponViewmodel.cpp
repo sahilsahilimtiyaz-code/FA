@@ -1018,23 +1018,23 @@ void WeaponViewmodel::updateMasterArmsIK(f32 dt, const InputState& /*input*/, co
     auto eulerDegToQuat = [](const glm::vec3& deg) noexcept -> glm::quat {
         return glm::quat(glm::radians(deg));
     };
-    // Mixamo RightHand local rest basis aligned to grip: X=back-of-hand(+X), Z=thumb UP(+Y), Y=fingers fwd(-Z)
+    // Mixamo RightHand grip basis: palm (-X) faces LEFT & forward into back-right of pistol grip, Z = thumb UP & left, Y = fingers wrap left around grip
     auto makeRightPistolHandRot = [&]() noexcept -> glm::quat {
-        glm::vec3 xCol = glm::normalize(glm::vec3( 0.96f, -0.06f,  0.27f));
-        glm::vec3 zCol = glm::normalize(glm::vec3( 0.05f,  0.96f, -0.28f));
+        glm::vec3 xCol = glm::normalize(glm::vec3( 0.88f, -0.05f,  0.47f));
+        glm::vec3 zCol = glm::normalize(glm::vec3(-0.25f,  0.94f,  0.22f));
         glm::vec3 yCol = glm::normalize(glm::cross(zCol, xCol));
         zCol = glm::normalize(glm::cross(xCol, yCol));
         return glm::normalize(glm::quat_cast(glm::mat3(xCol, yCol, zCol)));
     };
-    // Mixamo LeftHand local rest basis aligned to C-clamp / handguard: Y=fingers wrap (+X,+Y), Z=pinky(+Z), X=knuckles(-X,-Y)
+    // Mixamo LeftHand basis: under-barrel handguard grip keeps palm UP-RIGHT & fingers below sight line (zero crosshair occlusion); vertical/mag grips cup right
     auto makeLeftHandguardRot = [&](bool verticalMag) noexcept -> glm::quat {
-        glm::vec3 yCol = verticalMag
-            ? glm::normalize(glm::vec3( 0.94f,  0.10f,  0.32f))
-            : glm::normalize(glm::vec3( 0.65f,  0.72f, -0.24f));
+        glm::vec3 xCol = verticalMag
+            ? glm::normalize(glm::vec3(-0.88f, -0.44f, -0.18f))
+            : glm::normalize(glm::vec3(-0.55f, -0.82f, -0.15f));
         glm::vec3 zCol = verticalMag
-            ? glm::normalize(glm::vec3( 0.04f, -0.96f,  0.28f))
-            : glm::normalize(glm::vec3( 0.22f, -0.20f,  0.95f));
-        glm::vec3 xCol = glm::normalize(glm::cross(yCol, zCol));
+            ? glm::normalize(glm::vec3( 0.18f,  0.06f,  0.98f))
+            : glm::normalize(glm::vec3( 0.15f, -0.18f,  0.97f));
+        glm::vec3 yCol = glm::normalize(glm::cross(zCol, xCol));
         zCol = glm::normalize(glm::cross(xCol, yCol));
         return glm::normalize(glm::quat_cast(glm::mat3(xCol, yCol, zCol)));
     };
@@ -1138,7 +1138,7 @@ void WeaponViewmodel::updateMasterArmsIK(f32 dt, const InputState& /*input*/, co
     m_lastLeftIk  = TwoBoneIK::solveArm(m_masterArmsAnimator, m_masterArms.leftArm,  lPosArm, lRotArm, lPoleArm, 1.0f);
 
     TwoBoneIK::applyFingerCurlPreset(
-        m_masterArmsAnimator, m_masterArms.rightArm, cfg.rightFingerPreset, cfg.rightFingerPreset, 0.0f, true);
+        m_masterArmsAnimator, m_masterArms.rightArm, cfg.rightFingerPreset, cfg.rightFingerPreset, 0.0f, true, m_triggerPull);
     TwoBoneIK::applyFingerCurlPreset(
         m_masterArmsAnimator, m_masterArms.leftArm, cfg.leftFingerPreset, cfg.reloadLeftFingerPreset, m_leftAltTargetBlend, false);
 

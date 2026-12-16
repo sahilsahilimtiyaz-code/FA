@@ -221,42 +221,44 @@ void TwoBoneIK::applyFingerCurlPreset(SkeletalAnimator& animator,
                                       FingerCurlPreset presetA,
                                       FingerCurlPreset presetB,
                                       f32 blendAlpha,
-                                      bool isRightHand) noexcept {
+                                      bool isRightHand,
+                                      f32 triggerPull) noexcept {
     // 5 fingers x 3 joints: Thumb(0..2), Index(3..5), Middle(6..8), Ring(9..11), Pinky(12..14)
+    // Tuned for portrait-derived ergonomic gloves (resting at ~30 deg natural cup), + live trigger pull squeeze on fire
     auto poseAngles = [isRightHand](FingerCurlPreset p) -> std::array<f32, 15> {
         switch (p) {
             case FingerCurlPreset::PistolGrip:
-                // Thumb opposes up/inward; Index ready/lightly curved on trigger; Middle/Ring/Pinky wrap tightly
                 return isRightHand
-                    ? std::array<f32, 15>{0.32f, 0.42f, 0.28f,  0.34f, 0.56f, 0.45f,  0.88f, 1.12f, 0.72f,  0.94f, 1.15f, 0.75f,  0.96f, 1.10f, 0.70f}
-                    : std::array<f32, 15>{0.36f, 0.44f, 0.30f,  0.65f, 0.85f, 0.58f,  0.76f, 0.92f, 0.62f,  0.80f, 0.96f, 0.65f,  0.84f, 0.96f, 0.64f};
+                    ? std::array<f32, 15>{0.28f, 0.36f, 0.22f,  0.14f, 0.24f, 0.18f,  0.48f, 0.62f, 0.42f,  0.52f, 0.65f, 0.45f,  0.54f, 0.65f, 0.45f}
+                    : std::array<f32, 15>{0.24f, 0.30f, 0.18f,  0.42f, 0.54f, 0.36f,  0.48f, 0.58f, 0.40f,  0.50f, 0.60f, 0.42f,  0.52f, 0.60f, 0.42f};
             case FingerCurlPreset::RifleHandguard:
-                // Authentic C-clamp: thumb extended slightly up/forward over top rail, four fingers curl evenly under handguard
-                return {0.22f, 0.30f, 0.18f,  0.58f, 0.78f, 0.52f,  0.66f, 0.84f, 0.58f,  0.70f, 0.88f, 0.60f,  0.72f, 0.85f, 0.56f};
+                return {0.14f, 0.18f, 0.10f,  0.34f, 0.44f, 0.30f,  0.38f, 0.48f, 0.34f,  0.42f, 0.52f, 0.36f,  0.44f, 0.52f, 0.36f};
             case FingerCurlPreset::PistolSupport:
-                // Cupping support palm under pistol trigger guard / grip front
-                return {0.26f, 0.34f, 0.22f,  0.72f, 0.92f, 0.62f,  0.82f, 0.98f, 0.66f,  0.84f, 0.98f, 0.66f,  0.82f, 0.95f, 0.62f};
+                return {0.18f, 0.22f, 0.12f,  0.44f, 0.56f, 0.38f,  0.48f, 0.60f, 0.40f,  0.50f, 0.62f, 0.42f,  0.48f, 0.58f, 0.40f};
             case FingerCurlPreset::MagGrab:
-                // Firm pinch wrap around magazine / charging handle
-                return {0.48f, 0.62f, 0.40f,  0.78f, 0.96f, 0.68f,  0.82f, 1.00f, 0.70f,  0.84f, 1.02f, 0.70f,  0.82f, 0.96f, 0.66f};
+                return {0.38f, 0.48f, 0.32f,  0.50f, 0.62f, 0.44f,  0.54f, 0.66f, 0.46f,  0.56f, 0.68f, 0.46f,  0.54f, 0.64f, 0.44f};
             case FingerCurlPreset::Rest:
             default:
-                return {0.10f, 0.14f, 0.08f,  0.22f, 0.28f, 0.18f,  0.26f, 0.32f, 0.20f,  0.28f, 0.34f, 0.22f,  0.30f, 0.34f, 0.22f};
+                return {0.06f, 0.08f, 0.05f,  0.14f, 0.18f, 0.12f,  0.16f, 0.20f, 0.14f,  0.18f, 0.22f, 0.14f,  0.18f, 0.22f, 0.14f};
         }
     };
 
     const auto a = poseAngles(presetA);
     const auto b = poseAngles(presetB);
     const f32 alpha = std::clamp(blendAlpha, 0.0f, 1.0f);
+    const f32 trig = std::clamp(triggerPull, 0.0f, 1.0f);
     const auto& rest = animator.rig().restPose;
 
     for (size_t i = 0; i < 15; ++i) {
         const i32 boneIdx = chain.fingerBones[i];
         if (boneIdx < 0 || static_cast<size_t>(boneIdx) >= rest.size()) continue;
-        const f32 angle = glm::mix(a[i], b[i], alpha);
+        f32 angle = glm::mix(a[i], b[i], alpha);
+        if (isRightHand && i >= 3 && i <= 5) {
+            angle += trig * ((i == 4) ? 0.38f : 0.26f);
+        }
         const bool isThumb = (i < 3);
         const glm::vec3 axis = isThumb
-            ? glm::normalize(glm::vec3(0.35f, isRightHand ? -0.35f : 0.35f, 1.0f))
+            ? glm::normalize(glm::vec3(isRightHand ? -0.75f : 0.75f, 0.0f, 0.66f))
             : glm::vec3(0.0f, 0.0f, 1.0f);
         BoneTRS trs = animator.boneLocalPose(static_cast<u32>(boneIdx));
         trs.r = glm::normalize(rest[static_cast<size_t>(boneIdx)].r * glm::angleAxis(angle, axis));

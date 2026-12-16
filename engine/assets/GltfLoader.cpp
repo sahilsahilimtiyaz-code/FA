@@ -3310,7 +3310,7 @@ bool GltfLoader::loadMasterFpArmsFromAsset(const PlatformServices& platform,
         }
     }
 
-    // Locate mesh node world matrix -> place Mixamo shoulders ergonomically in 1P FPS camera-local space
+    // Map mesh node world matrix -> compute natural reach scale & anchor shoulder midpoint ergonomically at (0, -0.22m, -0.05m) facing -Z
     glm::mat4 meshNodeMat(1.0f);
     const size_t sceneIdx = asset.defaultScene.value_or(0);
     if (sceneIdx < asset.scenes.size()) {
@@ -3324,13 +3324,8 @@ bool GltfLoader::loadMasterFpArmsFromAsset(const PlatformServices& platform,
             });
     }
 
-    // Scale arms 1.16x (~55 cm reach) and shift shoulders to (0, -0.22m, -0.08m) relative to FPS eye camera
     const glm::mat4 faceNegZMat = glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), {0.0f, 1.0f, 0.0f}) * meshNodeMat;
-    constexpr f32 kFpArmScale = 1.16f;
-    arms.armatureToViewmodel =
-        glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.22f - 1.4793f * kFpArmScale, -0.08f - 0.058f * kFpArmScale)) *
-        glm::scale(glm::mat4(1.0f), glm::vec3(kFpArmScale)) *
-        faceNegZMat;
+    arms.armatureToViewmodel = faceNegZMat;
 
     for (size_t mIdx = 0; mIdx < asset.meshes.size(); ++mIdx) {
         for (const auto& prim : asset.meshes[mIdx].primitives) {
@@ -3432,6 +3427,22 @@ bool GltfLoader::loadMasterFpArmsFromAsset(const PlatformServices& platform,
 
     SkeletalAnimator measureAnim;
     measureAnim.setRig(arms.rig);
+    if (arms.leftArm.isValid() && arms.rightArm.isValid()) {
+        const glm::vec3 lSh = glm::vec3(faceNegZMat * measureAnim.nodeGlobalMatrix(arms.leftArm.upperArmIdx)[3]);
+        const glm::vec3 lEl = glm::vec3(faceNegZMat * measureAnim.nodeGlobalMatrix(arms.leftArm.forearmIdx)[3]);
+        const glm::vec3 lHa = glm::vec3(faceNegZMat * measureAnim.nodeGlobalMatrix(arms.leftArm.handIdx)[3]);
+        const glm::vec3 rSh = glm::vec3(faceNegZMat * measureAnim.nodeGlobalMatrix(arms.rightArm.upperArmIdx)[3]);
+        const glm::vec3 rEl = glm::vec3(faceNegZMat * measureAnim.nodeGlobalMatrix(arms.rightArm.forearmIdx)[3]);
+        const glm::vec3 rHa = glm::vec3(faceNegZMat * measureAnim.nodeGlobalMatrix(arms.rightArm.handIdx)[3]);
+        const f32 rawReach = 0.5f * ((glm::length(lEl - lSh) + glm::length(lHa - lEl)) +
+                                     (glm::length(rEl - rSh) + glm::length(rHa - rEl)));
+        const f32 armScale = (rawReach > 1e-4f) ? (0.56f / rawReach) : 1.0f;
+        const glm::vec3 shMidScaled = ((lSh + rSh) * 0.5f) * armScale;
+        arms.armatureToViewmodel =
+            glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -0.22f, -0.09f) - shMidScaled) *
+            glm::scale(glm::mat4(1.0f), glm::vec3(armScale)) *
+            faceNegZMat;
+    }
     if (arms.leftArm.isValid()) {
         const glm::vec3 pA = glm::vec3(arms.armatureToViewmodel * measureAnim.nodeGlobalMatrix(arms.leftArm.upperArmIdx)[3]);
         const glm::vec3 pB = glm::vec3(arms.armatureToViewmodel * measureAnim.nodeGlobalMatrix(arms.leftArm.forearmIdx)[3]);
