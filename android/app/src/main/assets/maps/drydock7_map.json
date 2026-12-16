@@ -23,15 +23,15 @@
     "trenchFloorDepth": -1.6
   },
   "lighting": {
-    "sunDirection": [0.44, 0.81, 0.39],
-    "sunColor": [1.0, 0.96, 0.88],
-    "sunIntensity": 4.6,
-    "skyHemisphereColor": [0.46, 0.72, 0.98],
-    "groundHemisphereColor": [0.44, 0.42, 0.38],
-    "ambientIntensity": 0.68,
-    "fogColor": [0.74, 0.87, 0.97],
-    "fogDensity": 0.0085,
-    "fogHeightFalloff": 0.14
+    "sunDirection": [0.50, 0.70, 0.51],
+    "sunColor": [1.0, 0.94, 0.84],
+    "sunIntensity": 3.85,
+    "skyHemisphereColor": [0.28, 0.58, 0.96],
+    "groundHemisphereColor": [0.32, 0.30, 0.26],
+    "ambientIntensity": 0.48,
+    "fogColor": [0.54, 0.76, 0.95],
+    "fogDensity": 0.0052,
+    "fogHeightFalloff": 0.16
   },
   "materials": [
     { "id": "concrete_weathered",        "albedo": [0.68, 0.66, 0.61], "metallic": 0.0,  "roughness": 0.86, "surfaceType": "concrete" },

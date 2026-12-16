@@ -191,22 +191,40 @@ TwoBoneIkResult TwoBoneIK::solveArm(SkeletalAnimator& animator,
     setLocalRot(animator, chain.upperArmIdx, slerpSafe(origRootLocal, solvedRootLocal, ikWeight));
     animator.recomputeFkAndSkinMatrices();
 
-    // 2. Solve Forearm swing cleanly from live elbow to target wrist
+    // 2. Solve Forearm swing cleanly from live elbow to target wrist, and distribute ~62% of pronation/supination twist
+    //    along ForeArm so the wrist joint never suffers candy-wrapper pinching on C-clamp or pistol grips.
     const glm::vec3 pB_now = glm::vec3(animator.nodeGlobalMatrix(chain.forearmIdx)[3]);
     const glm::vec3 pC_now = glm::vec3(animator.nodeGlobalMatrix(chain.handIdx)[3]);
     const glm::vec3 curForeDir = glm::normalize(pC_now - pB_now);
     const glm::vec3 goalForeDir = glm::normalize(pT - pB_now);
     const glm::quat qSwing2 = shortestArcQuat(curForeDir, goalForeDir);
     const glm::quat rMidCur = extractOrthonormalRot(animator.nodeGlobalMatrix(chain.forearmIdx));
-    const glm::quat rMidNew = qSwing2 * rMidCur;
+    glm::quat rMidNew = qSwing2 * rMidCur;
+
+    const glm::quat qTargetArm = glm::normalize(targetArmatureRot);
+    const glm::vec3 midDorsal = rMidNew * glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 tgtDorsal = qTargetArm * glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 midProj = midDorsal - goalForeDir * glm::dot(midDorsal, goalForeDir);
+    const glm::vec3 tgtProj = tgtDorsal - goalForeDir * glm::dot(tgtDorsal, goalForeDir);
+    const f32 midLen2 = glm::dot(midProj, midProj);
+    const f32 tgtLen2 = glm::dot(tgtProj, tgtProj);
+    if (midLen2 > 0.0025f && tgtLen2 > 0.0025f) {
+        const glm::vec3 aN = midProj * glm::inversesqrt(midLen2);
+        const glm::vec3 bN = tgtProj * glm::inversesqrt(tgtLen2);
+        const f32 cosT = std::clamp(glm::dot(aN, bN), -1.0f, 1.0f);
+        const f32 sinT = glm::dot(goalForeDir, glm::cross(aN, bN));
+        const f32 twistRad = std::atan2(sinT, cosT);
+        rMidNew = glm::normalize(glm::angleAxis(twistRad * 0.62f, goalForeDir) * rMidNew);
+    }
+
     const glm::quat rMidParent = extractOrthonormalRot(animator.nodeGlobalMatrix(chain.upperArmIdx));
     const glm::quat solvedMidLocal = glm::normalize(glm::inverse(rMidParent) * rMidNew);
     setLocalRot(animator, chain.forearmIdx, slerpSafe(origMidLocal, solvedMidLocal, ikWeight));
     animator.recomputeFkAndSkinMatrices();
 
-    // 3. Orient Hand wrist to targetArmatureRot cleanly
+    // 3. Orient Hand wrist to targetArmatureRot cleanly (remaining ~38% twist only)
     const glm::quat rTipParent = extractOrthonormalRot(animator.nodeGlobalMatrix(chain.forearmIdx));
-    const glm::quat solvedTipLocal = glm::normalize(glm::inverse(rTipParent) * glm::normalize(targetArmatureRot));
+    const glm::quat solvedTipLocal = glm::normalize(glm::inverse(rTipParent) * qTargetArm);
     setLocalRot(animator, chain.handIdx, slerpSafe(origTipLocal, solvedTipLocal, ikWeight));
     animator.recomputeFkAndSkinMatrices();
 

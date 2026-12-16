@@ -605,40 +605,50 @@ ImageData TextureLoader::makeConcreteAlbedo(u32 size) {
     img.format = TextureFormat::R8G8B8A8_SRGB;
     img.pixels.resize(size * size * 4);
 
+    // Rich poured architectural concrete with organic aggregate, hairline weathering & soft recessed joints (zero checkerboard tiling)
     for (u32 y = 0; y < size; ++y) {
+        const f32 v = static_cast<f32>(y) / static_cast<f32>(size);
         for (u32 x = 0; x < size; ++x) {
-            const u32 panelId = hash2D(x / 128, y / 64);
-            const i32 panelTint = static_cast<i32>(panelId % 14u) - 7;
+            const f32 u = static_cast<f32>(x) / static_cast<f32>(size);
+            const u32 cellW = std::max(32u, size / 2u);
+            const u32 cellH = std::max(32u, size / 2u);
+            const u32 panelId = hash2D(x / cellW, y / cellH);
+            const i32 panelTint = static_cast<i32>(panelId % 9u) - 4;
             const u32 n0 = hash2D(x, y) & 0xFFu;
             const u32 n1 = hash2D(x >> 2, y >> 2) & 0xFFu;
             const u32 n2 = hash2D(x >> 4, y >> 4) & 0xFFu;
-            const u32 lx = x % 128;
-            const u32 ly = y % 64;
-            const bool seam = (lx < 2) || (ly < 2);
-            const bool bevel = (lx == 2 || ly == 2);
-            // Architectural formwork tie-rod dimples
-            const i32 dx1 = static_cast<i32>(lx) - 24;
-            const i32 dx2 = static_cast<i32>(lx) - 104;
-            const i32 dy = static_cast<i32>(ly) - 32;
-            const bool tieHole = (dx1 * dx1 + dy * dy <= 9) || (dx2 * dx2 + dy * dy <= 9);
+            const u32 n3 = hash2D(x >> 5, y >> 5) & 0xFFu;
+            const u32 lx = x % cellW;
+            const u32 ly = y % cellH;
+            const bool seam = (lx == 0 || ly == 0);
+            const bool bevel = (lx == 1 || ly == 1);
+            // Subtle architectural formwork tie dimples scaled to texture size
+            const f32 dimpScale = static_cast<f32>(size) / 256.0f;
+            const i32 dx1 = static_cast<i32>(lx) - static_cast<i32>(26.0f * dimpScale);
+            const i32 dx2 = static_cast<i32>(lx) - static_cast<i32>(static_cast<f32>(cellW) - 26.0f * dimpScale);
+            const i32 dy = static_cast<i32>(ly) - static_cast<i32>(cellH / 2u);
+            const i32 radSq = static_cast<i32>(4.0f * dimpScale * dimpScale);
+            const bool tieHole = (dx1 * dx1 + dy * dy <= radSq) || (dx2 * dx2 + dy * dy <= radSq);
 
-            // Subtle vertical rain-streak weathering
-            const i32 streak = static_cast<i32>(hash2D(x >> 1, y >> 5) % 14u) - 7;
+            // Multi-scale mineral blotches + subtle rain runoff drip patina
+            const f32 waveMottle = std::sin(u * 6.28318f * 2.0f + std::cos(v * 6.28318f * 3.0f) * 0.7f) * 4.5f;
+            const i32 streak = static_cast<i32>(hash2D(x >> 2, y >> 5) % 12u) - 6;
 
-            i32 val = 128 + panelTint + static_cast<i32>(n0 % 18) + static_cast<i32>(n1 % 16) +
-                      static_cast<i32>(n2 % 14) - 24 + streak;
+            i32 val = 108 + panelTint + static_cast<i32>(n0 % 14) + static_cast<i32>(n1 % 14) +
+                      static_cast<i32>(n2 % 16) + static_cast<i32>(n3 % 12) - 28 + streak +
+                      static_cast<i32>(waveMottle);
             if (seam) {
-                val -= 34;
+                val -= 18;
             } else if (bevel) {
-                val += 10;
+                val += 5;
             }
             if (tieHole) {
-                val -= 30;
+                val -= 18;
             }
             const size_t idx = (static_cast<size_t>(y) * size + x) * 4;
-            img.pixels[idx + 0] = clampU8(val + 3); // Slightly warm sandstone-concrete hue
+            img.pixels[idx + 0] = clampU8(val + 2);
             img.pixels[idx + 1] = clampU8(val);
-            img.pixels[idx + 2] = clampU8(val - 5);
+            img.pixels[idx + 2] = clampU8(val - 4);
             img.pixels[idx + 3] = 255;
         }
     }
@@ -656,16 +666,21 @@ ImageData TextureLoader::makeConcreteNormal(u32 size) {
     auto heightAt = [size](u32 x, u32 y) -> f32 {
         x %= size;
         y %= size;
-        const u32 lx = x % 128;
-        const u32 ly = y % 64;
+        const u32 cellW = std::max(32u, size / 2u);
+        const u32 cellH = std::max(32u, size / 2u);
+        const u32 lx = x % cellW;
+        const u32 ly = y % cellH;
         const f32 fine = static_cast<f32>(hash2D(x, y) & 0xFFu) / 255.0f;
         const f32 med = static_cast<f32>(hash2D(x >> 2, y >> 2) & 0xFFu) / 255.0f;
-        const bool seam = (lx < 2) || (ly < 2);
-        const i32 dx1 = static_cast<i32>(lx) - 24;
-        const i32 dx2 = static_cast<i32>(lx) - 104;
-        const i32 dy = static_cast<i32>(ly) - 32;
-        const bool tieHole = (dx1 * dx1 + dy * dy <= 9) || (dx2 * dx2 + dy * dy <= 9);
-        return fine * 0.22f + med * 0.14f - (seam ? 0.55f : 0.0f) - (tieHole ? 0.35f : 0.0f);
+        const f32 coarse = static_cast<f32>(hash2D(x >> 4, y >> 4) & 0xFFu) / 255.0f;
+        const bool seam = (lx == 0 || ly == 0);
+        const f32 dimpScale = static_cast<f32>(size) / 256.0f;
+        const i32 dx1 = static_cast<i32>(lx) - static_cast<i32>(26.0f * dimpScale);
+        const i32 dx2 = static_cast<i32>(lx) - static_cast<i32>(static_cast<f32>(cellW) - 26.0f * dimpScale);
+        const i32 dy = static_cast<i32>(ly) - static_cast<i32>(cellH / 2u);
+        const i32 radSq = static_cast<i32>(4.0f * dimpScale * dimpScale);
+        const bool tieHole = (dx1 * dx1 + dy * dy <= radSq) || (dx2 * dx2 + dy * dy <= radSq);
+        return fine * 0.20f + med * 0.16f + coarse * 0.10f - (seam ? 0.34f : 0.0f) - (tieHole ? 0.24f : 0.0f);
     };
 
     for (u32 y = 0; y < size; ++y) {

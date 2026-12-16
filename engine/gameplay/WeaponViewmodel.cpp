@@ -1123,8 +1123,8 @@ void WeaponViewmodel::updateMasterArmsIK(f32 dt, const InputState& /*input*/, co
     const glm::mat4 invArmsBase = glm::inverse(m_masterArms.armatureToViewmodel);
     const glm::quat invArmsRot = extractBasisQuat(invArmsBase);
 
-    const glm::vec3 rPoleCam( 0.34f, -0.45f, -0.06f);
-    const glm::vec3 lPoleCam(-0.36f, -0.45f, -0.08f);
+    const glm::vec3 rPoleCam( 0.34f, -0.44f,  0.08f);
+    const glm::vec3 lPoleCam(-0.44f, -0.34f,  0.05f);
 
     const glm::vec3 rPosArm  = glm::vec3(invArmsBase * glm::vec4(rPosCam, 1.0f));
     const glm::quat rRotArm  = glm::normalize(invArmsRot * rRotCam);
@@ -1141,6 +1141,73 @@ void WeaponViewmodel::updateMasterArmsIK(f32 dt, const InputState& /*input*/, co
         m_masterArmsAnimator, m_masterArms.rightArm, cfg.rightFingerPreset, cfg.rightFingerPreset, 0.0f, true, m_triggerPull);
     TwoBoneIK::applyFingerCurlPreset(
         m_masterArmsAnimator, m_masterArms.leftArm, cfg.leftFingerPreset, cfg.reloadLeftFingerPreset, m_leftAltTargetBlend, false);
+
+    // Apply calibrated Warzone anatomical grip wrap & thumb opposition so fingers hug pistol/rifle grips without poking through
+    auto refineFingerWrap = [&](const ArmIkChain& ch, FingerCurlPreset presetA, FingerCurlPreset presetB,
+                                f32 blendAlpha, bool isRight, f32 trigPull) {
+        auto presetAngles = [&](FingerCurlPreset pr, int fingerIdx, glm::vec3& outDeg) {
+            // fingerIdx: 0=Thumb, 1=Index, 2=Middle, 3=Ring, 4=Pinky -> returns {j1Deg, j2Deg, j3Deg} curl toward palm (+Z)
+            if (pr == FingerCurlPreset::PistolGrip) {
+                switch (fingerIdx) {
+                    case 0: outDeg = {20.0f, 22.0f, 14.0f}; break;
+                    case 1: outDeg = {28.0f + 16.0f * trigPull, 44.0f + 22.0f * trigPull, 28.0f + 14.0f * trigPull}; break;
+                    case 2: outDeg = {58.0f, 78.0f, 52.0f}; break;
+                    case 3: outDeg = {62.0f, 80.0f, 54.0f}; break;
+                    default: outDeg = {64.0f, 78.0f, 52.0f}; break;
+                }
+            } else if (pr == FingerCurlPreset::PistolSupport) {
+                switch (fingerIdx) {
+                    case 0: outDeg = {16.0f, 18.0f, 12.0f}; break;
+                    case 1: outDeg = {38.0f, 54.0f, 36.0f}; break;
+                    case 2: outDeg = {48.0f, 66.0f, 44.0f}; break;
+                    case 3: outDeg = {52.0f, 68.0f, 46.0f}; break;
+                    default: outDeg = {54.0f, 66.0f, 44.0f}; break;
+                }
+            } else if (pr == FingerCurlPreset::MagGrab) {
+                switch (fingerIdx) {
+                    case 0: outDeg = {24.0f, 26.0f, 18.0f}; break;
+                    case 1: outDeg = {44.0f, 58.0f, 40.0f}; break;
+                    case 2: outDeg = {48.0f, 62.0f, 44.0f}; break;
+                    case 3: outDeg = {50.0f, 64.0f, 44.0f}; break;
+                    default: outDeg = {52.0f, 62.0f, 42.0f}; break;
+                }
+            } else { // RifleHandguard
+                switch (fingerIdx) {
+                    case 0: outDeg = {16.0f, 18.0f, 14.0f}; break;
+                    case 1: outDeg = {32.0f, 48.0f, 32.0f}; break;
+                    case 2: outDeg = {38.0f, 54.0f, 36.0f}; break;
+                    case 3: outDeg = {42.0f, 58.0f, 38.0f}; break;
+                    default: outDeg = {46.0f, 60.0f, 38.0f}; break;
+                }
+            }
+        };
+        const f32 opposeSign = isRight ? -1.0f : 1.0f;
+        const f32 aClamp = std::clamp(blendAlpha, 0.0f, 1.0f);
+        for (int fi = 0; fi < 5; ++fi) {
+            glm::vec3 dA(0.0f), dB(0.0f);
+            presetAngles(presetA, fi, dA);
+            presetAngles(presetB, fi, dB);
+            const glm::vec3 deg = glm::mix(dA, dB, aClamp);
+            for (int ph = 0; ph < 3; ++ph) {
+                const i32 bIdx = ch.fingerBones[fi * 3 + ph];
+                if (bIdx < 0) continue;
+                BoneTRS trs = m_masterArmsAnimator.boneLocalPose(static_cast<u32>(bIdx));
+                const f32 curlRad = glm::radians(deg[ph]);
+                if (fi == 0) {
+                    // Thumb tucks inward across palm (-Z for RightHand, +Z for LeftHand) and curls toward palm (-X)
+                    const f32 oppDeg = (ph == 0) ? (18.0f * opposeSign) : ((ph == 1) ? (10.0f * opposeSign) : 0.0f);
+                    trs.r = glm::normalize(
+                        glm::angleAxis(curlRad, glm::vec3(0.0f, 0.0f, 1.0f)) *
+                        glm::angleAxis(glm::radians(oppDeg), glm::vec3(1.0f, 0.0f, 0.0f)));
+                } else {
+                    trs.r = glm::angleAxis(curlRad, glm::vec3(0.0f, 0.0f, 1.0f));
+                }
+                m_masterArmsAnimator.setBoneLocalPose(bIdx, trs);
+            }
+        }
+    };
+    refineFingerWrap(m_masterArms.rightArm, cfg.rightFingerPreset, cfg.rightFingerPreset, 0.0f, true, m_triggerPull);
+    refineFingerWrap(m_masterArms.leftArm, cfg.leftFingerPreset, cfg.reloadLeftFingerPreset, m_leftAltTargetBlend, false, 0.0f);
 
     m_masterArmsAnimator.recomputeFkAndSkinMatrices();
 }

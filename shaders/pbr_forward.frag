@@ -313,12 +313,27 @@ void main() {
     vec3 V = vec3(inViewVec * invDist);
     vec3 L = frame.sunDir.xyz;
 
-    // Micro-surface detail & coastal sunken-trench weathering
+    // Micro-surface detail, multi-scale tiling breakup & coastal damp puddle speculars
     if (surfaceClass < 0.5 && !isViewmodel) {
-        float macro = fastBreakup2D(inWorldPos.xz * 0.085 + inWorldPos.y * 0.06);
-        float verticalDirt = smoothstep(2.4, -1.6, inWorldPos.y) * (1.0 - abs(Ngeom.y));
-        baseColor.rgb *= mix(0.91, 1.05, macro) * (1.0 - verticalDirt * 0.14);
-        roughness = clamp(roughness + (macro - 0.5) * 0.10 + verticalDirt * 0.07, 0.08, 0.98);
+        float macroLow = fastBreakup2D(inWorldPos.xz * 0.072 + inWorldPos.y * 0.045);
+        float macroMid = fastBreakup2D(inWorldPos.xz * 0.23 - inWorldPos.y * 0.11);
+        float verticalDirt = smoothstep(1.9, -1.6, inWorldPos.y) * (1.0 - abs(Ngeom.y));
+        float baseSeamGrime = (1.0 - smoothstep(0.0, 0.42, max(inWorldPos.y, 0.0))) * (1.0 - abs(Ngeom.y));
+        baseColor.rgb *= mix(0.84, 1.08, macroLow) * mix(0.93, 1.04, macroMid) *
+                         (1.0 - verticalDirt * 0.16) * (1.0 - baseSeamGrime * 0.14);
+        roughness = clamp(roughness + (macroLow - 0.5) * 0.14 + (macroMid - 0.5) * 0.08 + verticalDirt * 0.06, 0.08, 0.98);
+        // Subtle damp tarmac / courtyard rain-puddle specular catchlights on flat decks (Ngeom.y > 0.85)
+        if (Ngeom.y > 0.85 && inWorldPos.y > -0.2) {
+            float puddleNoise = fastBreakup2D(inWorldPos.xz * 0.14 + vec2(3.1, 7.4));
+            float puddleMask = smoothstep(0.68, 0.84, puddleNoise);
+            roughness = mix(roughness, 0.16, puddleMask * 0.88);
+            baseColor.rgb *= mix(1.0, 0.74, puddleMask);
+        }
+    } else if (!isViewmodel && surfaceClass > 0.5 && surfaceClass < 1.5) {
+        // Subtle world-scale grime & weather streaks on metal containers, steel beams & facades
+        float macroMetal = fastBreakup2D(inWorldPos.xz * 0.12 + vec2(inWorldPos.y * 0.09, -inWorldPos.y * 0.06));
+        baseColor.rgb *= mix(0.86, 1.05, macroMetal);
+        roughness = clamp(roughness + (0.5 - macroMetal) * 0.12, 0.07, 0.94);
     } else if (detailStr > 0.001) {
         highp vec2 grainCoord = (inObjPos.xz + vec2(inObjPos.y * 0.73, -inObjPos.y * 0.41)) * grainScale;
         float grain = fastBreakup2D(grainCoord);
@@ -460,12 +475,15 @@ void main() {
     }
 
     // Calibrated directional relief (warm coastal sun vs cool shaded interior ambient fill)
-    float vmCavity = isViewmodel ? mix(0.66, 1.0, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) : 1.0;
-    float shadowAmbientLift = isViewmodel ? 1.0 : mix(0.84, 1.0, shadow);
-    vec3 shadowCoolTint = mix(vec3(0.84, 0.93, 1.08), vec3(1.0), shadow);
-    float specularOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * specRoughness - 1.0)) - 1.0 + ao, 0.14, 1.0);
+    float vmCavity = isViewmodel ? mix(0.72, 1.0, clamp(N.y * 0.5 + 0.5, 0.0, 1.0)) : 1.0;
+    float shadowAmbientLift = isViewmodel ? 1.0 : mix(0.80, 1.0, shadow);
+    vec3 shadowCoolTint = mix(vec3(0.74, 0.86, 1.08), vec3(1.0), shadow);
+    float specularOcclusion = clamp(pow(NdotV + ao, exp2(-16.0 * specRoughness - 1.0)) - 1.0 + ao, 0.18, 1.0);
+    // Crisp viewmodel grazing edge rim so dark black gunmetal receivers (Uzi, M5K) show sleek beveled silhouettes
+    vec3 vmEdgeLift = isViewmodel ? (vec3(0.18, 0.24, 0.34) * pow(1.0 - NdotV, 3.2) * (0.35 + 0.65 * clamp(N.y * 0.5 + 0.5, 0.0, 1.0))) : vec3(0.0);
+    vec3 wetSkyBoost = (!isViewmodel && specRoughness < 0.32) ? envSpec * 0.25 : vec3(0.0);
     vec3 ambient = (kD_ibl * baseColor.rgb * envDiffuse * lightmapBounce * shadowCoolTint * ao +
-                    F_ibl * envSpec * envBrdfScale * specBoost * specularOcclusion) *
+                    F_ibl * (envSpec + wetSkyBoost) * envBrdfScale * specBoost * specularOcclusion + vmEdgeLift) *
                    contactAo * shadowAmbientLift * vmCavity * frame.sunColor.w;
 
     vec3 emissive = vec3(0.0);

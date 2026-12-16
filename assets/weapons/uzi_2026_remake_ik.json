@@ -2,7 +2,7 @@
   "mode": "ghost_bones",
   "leftHandBone": "DEF-hand.L_0459",
   "rightHandBone": "DEF-hand.R_0583",
-  "rightPosOffset": [0.0, 0.0, 0.0],
+  "rightPosOffset": [0.014, -0.008, 0.010],
   "rightRotDegOffset": [-174.0, -161.0, -182.0],
   "leftPosOffset": [0.0, 0.0, 0.0],
   "leftRotDegOffset": [-186.0, -19.0, -178.0],

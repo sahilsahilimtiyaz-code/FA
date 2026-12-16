@@ -1658,9 +1658,9 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.leftHandAnchor = {0.127f, -0.114f, -0.565f};
         } else if (isP50Pistol) {
             slot.hasRootMotionAds = true;
-            slot.hipPose = {0.082f, -0.092f, -0.265f};
+            slot.hipPose = {0.078f, -0.072f, -0.255f};
             slot.hasCustomHipPose = true;
-            slot.adsPose = {0.075f, -0.072f, -0.240f};
+            slot.adsPose = {0.048f, -0.038f, -0.232f};
             slot.hasCustomAdsPose = true;
             slot.adsFovDeg = 60.0f;
             slot.muzzleLocalPos = {0.082f, -0.070f, -0.484f};
@@ -1680,7 +1680,7 @@ bool GltfLoader::loadFromAsset(const PlatformServices& platform,
             slot.hasRootMotionAds = false;
             slot.hipPose = {0.085f, -0.125f, -0.045f};
             slot.hasCustomHipPose = true;
-            slot.adsPose = {-0.032f, -0.034f, -0.020f};
+            slot.adsPose = {-0.020f, -0.100f, 0.000f};
             slot.hasCustomAdsPose = true;
             slot.adsFovDeg = 52.0f;
             slot.muzzleLocalPos = {0.010f, -0.025f, -0.760f};
@@ -3243,18 +3243,32 @@ bool GltfLoader::loadMasterFpArmsFromAsset(const PlatformServices& platform,
     for (const auto& mat : asset.materials) {
         MaterialDesc md{};
         const auto& pbr = mat.pbrData;
+        std::string mLower = toLowerAscii(std::string(mat.name.c_str()));
         md.baseColorFactor = glm::vec4(pbr.baseColorFactor[0], pbr.baseColorFactor[1],
                                        pbr.baseColorFactor[2], pbr.baseColorFactor[3]);
         md.metallicFactor = pbr.metallicFactor;
-        md.roughnessFactor = std::max(0.68f, pbr.roughnessFactor);
         md.albedoTexIndex = resolveTex(pbr.baseColorTexture);
         md.normalTexIndex = resolveTex(mat.normalTexture);
         md.mrTexIndex = resolveTex(pbr.metallicRoughnessTexture);
         md.occlusionTexIndex = resolveTex(mat.occlusionTexture);
         md.lightmapTexIndex = -1;
-        md.surfaceClass = 3u;
-        md.detailStrength = 0.45f;
-        md.grainScale = 240.0f;
+        if (mLower.find("watch") != std::string::npos || mLower.find("titanium") != std::string::npos) {
+            md.roughnessFactor = pbr.roughnessFactor;
+            md.surfaceClass = 1u;
+            md.detailStrength = 0.25f;
+            md.edgeWear = 0.35f;
+            md.grainScale = 180.0f;
+        } else if (mLower.find("skin") != std::string::npos || mLower.find("forearm") != std::string::npos) {
+            md.roughnessFactor = (md.mrTexIndex >= 0) ? 1.0f : std::clamp(pbr.roughnessFactor, 0.48f, 0.70f);
+            md.surfaceClass = 0u;
+            md.detailStrength = 0.14f;
+            md.grainScale = 220.0f;
+        } else {
+            md.roughnessFactor = (md.mrTexIndex >= 0) ? 1.0f : std::max(0.62f, pbr.roughnessFactor);
+            md.surfaceClass = 3u;
+            md.detailStrength = 0.35f;
+            md.grainScale = 260.0f;
+        }
         outScene.materials.push_back(md);
     }
 

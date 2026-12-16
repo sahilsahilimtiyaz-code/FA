@@ -2900,11 +2900,11 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         const bool skyOpen = physics.castLineOfSight(eyePos, eyePos + glm::vec3(0.0f, 14.0f, 0.0f));
         const bool sunVisible = physics.castLineOfSight(eyePos, eyePos + sunDir * 24.0f);
         indoorFactor = (!skyOpen && !sunVisible) ? 1.0f : ((!skyOpen || !sunVisible) ? 0.45f : 0.0f);
-        const f32 targetExposure = glm::mix(1.16f, 1.54f, indoorFactor);
+        const f32 targetExposure = glm::mix(0.95f, 1.22f, indoorFactor);
         const f32 adaptRate = (targetExposure > m_autoExposure) ? 2.1f : 3.4f;
         m_autoExposure = glm::mix(m_autoExposure, targetExposure, 1.0f - std::exp(-adaptRate * frameDt));
     } else {
-        m_autoExposure = 1.18f;
+        m_autoExposure = 0.98f;
     }
 
     GPUFrameUBO ubo{};
@@ -2924,8 +2924,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         ubo.sunColor[0] = m_coastalLighting.sunColor.r;
         ubo.sunColor[1] = m_coastalLighting.sunColor.g;
         ubo.sunColor[2] = m_coastalLighting.sunColor.b;
-        ubo.sunColor[3] = glm::mix(m_coastalLighting.ambientIntensity + 0.14f,
-                                   m_coastalLighting.ambientIntensity + 0.32f, indoorFactor);
+        ubo.sunColor[3] = glm::mix(m_coastalLighting.ambientIntensity + 0.04f,
+                                   m_coastalLighting.ambientIntensity + 0.22f, indoorFactor);
 
         ubo.shCoeffs[0][0] = m_coastalLighting.skyHemisphere.r;
         ubo.shCoeffs[0][1] = m_coastalLighting.skyHemisphere.g;
@@ -2944,12 +2944,12 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
         ubo.shCoeffs[3][2] = m_coastalLighting.fogColor.b;
         ubo.shCoeffs[3][3] = m_coastalLighting.fogDensity;
     } else {
-        ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 5.15f;
+        ubo.sunDir[0] = sunDir.x; ubo.sunDir[1] = sunDir.y; ubo.sunDir[2] = sunDir.z; ubo.sunDir[3] = 3.95f;
 
         ubo.sunColor[0] = 1.00f;
-        ubo.sunColor[1] = 0.96f;
-        ubo.sunColor[2] = 0.89f;
-        ubo.sunColor[3] = glm::mix(0.92f, 1.10f, indoorFactor); // Cool interior ambient lift when under cover
+        ubo.sunColor[1] = 0.94f;
+        ubo.sunColor[2] = 0.85f;
+        ubo.sunColor[3] = glm::mix(0.56f, 0.78f, indoorFactor); // Cool interior ambient lift when under cover
 
         // Coastal midday SH sky/ground/horizon/haze palette (azure sky + sunlit concrete bounce + coastal sea mist)
         ubo.shCoeffs[0][0] = 0.22f; ubo.shCoeffs[0][1] = 0.56f; ubo.shCoeffs[0][2] = 0.96f; ubo.shCoeffs[0][3] = 1.0f;
@@ -3536,8 +3536,8 @@ void ForwardRenderer::renderFrame(const FpsController& fps,
             },
             {
                 resolveFlags,
-                (drawWorld3D && m_quality.bloomEnabled) ? 0.25f : 0.0f,
-                (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored) ? 0.70f : 0.0f,
+                (drawWorld3D && m_quality.bloomEnabled) ? 0.18f : 0.0f,
+                (drawWorld3D && m_quality.ssaoEnabled && m_offscreenDepthStored) ? 0.88f : 0.0f,
                 (scopeBlend > 0.01f) ? swayPx : rotBlurX
             },
             {

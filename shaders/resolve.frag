@@ -104,17 +104,17 @@ vec3 sampleFxaa(highp vec2 uv, highp vec2 invSize) {
 vec3 warzonePerceptualGrade(vec3 cLin) {
     vec3 p = pow(max(cLin, vec3(0.0)), vec3(1.0 / 2.2));
     float lum = luma(p);
-    vec3 shadowTint = vec3(0.95, 0.985, 1.035);
-    vec3 midTint    = vec3(1.01, 1.00, 0.99);
-    vec3 hiTint     = vec3(1.045, 1.015, 0.96);
+    vec3 shadowTint = vec3(0.93, 0.975, 1.045);
+    vec3 midTint    = vec3(1.005, 1.00, 0.99);
+    vec3 hiTint     = vec3(1.035, 1.01, 0.96);
     vec3 grade = mix(shadowTint, midTint, smoothstep(0.08, 0.48, lum));
     grade = mix(grade, hiTint, smoothstep(0.48, 0.92, lum));
     p *= grade;
-    // Warzone punchy filmic S-curve + rich surface saturation
+    // Warzone punchy filmic S-curve + rich surface saturation without highlight clipping
     vec3 scurve = p * p * (3.0 - 2.0 * p);
-    p = mix(p, scurve, 0.26);
+    p = mix(p, scurve, 0.24);
     float gLum = luma(p);
-    p = clamp(mix(vec3(gLum), p, 1.14), 0.0, 1.0);
+    p = clamp(mix(vec3(gLum), p, 1.16), 0.0, 1.0);
     return pow(p, vec3(2.2));
 }
 
@@ -205,13 +205,13 @@ void main() {
         hdr.b = mix(hdr.b, texture(sceneTex, sampleUv - caOff).b, 0.68);
     }
 
-    // Ambient-Weighted GTAO + Screen-Space Contact Shadows (bright sunlit faces stay 100% crisp)
+    // Ambient-Weighted GTAO + Screen-Space Contact Shadows (grounds walls, barriers & props cleanly)
     if (ssaoSt > 0.005) {
         vec2 aoSss = texture(ssaoTex, inUv).rg;
         float hdrLum = luma(hdr);
-        float ambientMask = 1.0 - smoothstep(0.32, 1.15, hdrLum);
-        hdr *= mix(1.0, aoSss.r, ssaoSt * (0.28 + 0.72 * ambientMask));
-        hdr *= mix(1.0, aoSss.g, 0.45);
+        float ambientMask = 1.0 - smoothstep(0.55, 2.05, hdrLum);
+        hdr *= mix(1.0, aoSss.r, ssaoSt * (0.40 + 0.60 * ambientMask));
+        hdr *= mix(1.0, aoSss.g, 0.56);
     }
 
     // Add 13-Tap Karis-Weighted Kawase HDR Bloom
@@ -221,7 +221,7 @@ void main() {
     }
 
     // Calibrated Daylight Exposure + Lifted IW9 Filmic ACES Tone Mapping
-    float exposure = (pc.invSceneSize.z > 0.05) ? float(pc.invSceneSize.z) : 1.22;
+    float exposure = (pc.invSceneSize.z > 0.05) ? float(pc.invSceneSize.z) : 0.96;
     vec3 col = warzoneFilmicLifted(hdr * exposure);
 
     if (gradeOn) {

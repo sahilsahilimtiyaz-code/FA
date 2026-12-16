@@ -75,17 +75,17 @@ void main() {
 
     // Rich deep azure-sapphire zenith -> crisp cerulean mid-sky -> bright Rayleigh horizon
     float up = clamp(dir.y, 0.0, 1.0);
-    vec3 deepZenith   = vec3(0.022, 0.145, 0.620);
-    vec3 azureMidSky  = vec3(0.115, 0.435, 0.885);
-    vec3 horizonBlue  = vec3(0.450, 0.720, 0.960);
+    vec3 deepZenith   = vec3(0.014, 0.115, 0.565);
+    vec3 azureMidSky  = vec3(0.092, 0.395, 0.875);
+    vec3 horizonBlue  = vec3(0.410, 0.695, 0.955);
 
-    vec3 richSky = mix(horizonBlue, azureMidSky, smoothstep(0.00, 0.26, up));
-    richSky = mix(richSky, deepZenith, pow(up, 0.56));
+    vec3 richSky = mix(horizonBlue, azureMidSky, smoothstep(0.00, 0.24, up));
+    richSky = mix(richSky, deepZenith, pow(up, 0.52));
 
     // Preserve upper HDRI specular/sun highlights while anchoring sky chromaticity in rich deep blue
     vec3 sunDir = normalize(frame.sunDir.xyz);
     float sunDot = max(dot(dir, sunDir), 0.0);
-    vec3 sky = mix(envSky, richSky, 0.72);
+    vec3 sky = mix(envSky, richSky, 0.80);
     // Warm forward Mie atmospheric glow near solar azimuth
     sky += vec3(0.32, 0.42, 0.60) * pow(sunDot, 4.0) * (1.0 - smoothstep(0.15, 0.85, up)) * 0.28;
 

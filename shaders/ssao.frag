@@ -44,7 +44,7 @@ float multiBounceGtao(float visibility, float albedoLuma) {
     float b = -4.7951 * albedoLuma + 0.6417;
     float c = 2.7552 * albedoLuma + 0.6903;
     float v = clamp(visibility, 0.0, 1.0);
-    return clamp(max(v, ((v * a + b) * v + c) * v), 0.32, 1.0);
+    return clamp(max(v, ((v * a + b) * v + c) * v), 0.24, 1.0);
 }
 
 void main() {

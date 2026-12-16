@@ -373,9 +373,9 @@ void ProceduralArena::buildEnvironment(bool buildFallbackMap,
         outScene.textures.push_back(TextureLoader::makeSolidColor(128, 128, 255, 255, false)); // 1: flat normal
         outScene.textures.push_back(TextureLoader::makeSolidColor(0, 0, 0, 255, true));        // 2: black
         outScene.textures.push_back(TextureLoader::makeProceduralLightmap(256));                 // 3: lightmap (UNORM)
-        outScene.textures.push_back(TextureLoader::makeConcreteAlbedo(256));                   // 4
-        outScene.textures.push_back(TextureLoader::makeConcreteNormal(256));                   // 5
-        outScene.textures.push_back(TextureLoader::makeConcreteMR(256, 212, 6));               // 6
+        outScene.textures.push_back(TextureLoader::makeConcreteAlbedo(512));                   // 4
+        outScene.textures.push_back(TextureLoader::makeConcreteNormal(512));                   // 5
+        outScene.textures.push_back(TextureLoader::makeConcreteMR(512, 206, 6));               // 6
         outScene.textures.push_back(TextureLoader::makeGridFloorAlbedo(256));                  // 7: weathered urban asphalt
         outScene.textures.push_back(TextureLoader::makeConcreteMR(256, 198, 10));              // 8: asphalt roughness
         outScene.textures.push_back(TextureLoader::makeMetalCrateAlbedo(256));                 // 9
